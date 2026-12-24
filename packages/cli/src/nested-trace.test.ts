@@ -90,6 +90,8 @@ export default CI.on({ Push: () => build })
 // Vite+ 1.9 and earlier can't ("os error 22"): untraceable.oracle.ts covers that path by version.
 test("a traced command that starts a cached vp run still runs its task, traced", { skip: !tracer && "no effect-ci-trace for this platform" }, () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-nested-vite-plus-"))
+  // An empty temporary folder: Vite+ unpacks its native module there on first use, while the trace watches.
+  const temporary = mkdtempSync(join(tmpdir(), "effect-ci-first-use-"))
   try {
     mkdirSync(join(root, ".agents"), { recursive: true })
     mkdirSync(join(root, "node_modules"))
@@ -117,7 +119,7 @@ export default CI.on({ Push: () => check })
       return copy
     }).join(":")
     const result = spawnSync(process.execPath, [bin, "run", "check", "--format=text", "-v"], {
-      cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, PATH: path, AI_AGENT: "", EFFECT_CI_TRACED: "", FSPY: "" }, timeout: 120_000,
+      cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, PATH: path, AI_AGENT: "", EFFECT_CI_TRACED: "", FSPY: "", TMPDIR: temporary }, timeout: 120_000,
     })
     const output = result.stdout + result.stderr
     assert.equal(result.status, 0, output)
@@ -125,6 +127,6 @@ export default CI.on({ Push: () => check })
     assert.doesNotMatch(output, /not cached/)
     assert.equal(readFileSync(join(root, "linted.txt"), "utf8"), "linted")
   } finally {
-    rmSync(root, { force: true, recursive: true })
+    for (const folder of [root, temporary]) rmSync(folder, { force: true, recursive: true })
   }
 })

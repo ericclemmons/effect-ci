@@ -29,10 +29,12 @@ const storage = () => {
 }
 const types: Readonly<Record<string, string>> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink" }
 
+/** On a Mac these run Git, pnpm 11's `xattr` and the CLI's `ps`: with any of them, nothing is reused. A host's checks run on Linux. */
+const hidden = process.platform === "darwin" && "macOS hides what this install and check read"
 for (const program of [false, true]) for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"],
   // A first `npm ci` links no program that a script of the workspace builds after it.
   ...(program ? [] : [["npm", "11.0.0"] as const])] as const) test(`${manager} ${version}: ${program
-  ? "a check has the program a workspace package's own install script builds" : "a check keeps the image's node_modules"}, and another commit reuses its pass`, { skip: !traceBinary() && "no tracer here" }, async t => {
+  ? "a check has the program a workspace package's own install script builds" : "a check keeps the image's node_modules"}, and another commit reuses its pass`, { skip: !traceBinary() ? "no tracer here" : hidden }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-kept-"))), origin = join(base, "origin")
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim()
@@ -75,7 +77,7 @@ process.exit(require("child_process").spawnSync(${JSON.stringify(real)}, process
   /** How it ended, and how often it started the package manager. */
   const push = async (revision: string, fits = true) => {
     const root = "/workspace/repository", check = { stepId: "test", root, cwd: root, commit: revision, run: `run ${revision}`,
-      command: `EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json '${process.execPath}' '${bin}' run test --format=text` }
+      command: `EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json '${process.execPath}' the-cli run test --format=text` }
     const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", ref: "refs/heads/topic", revision, defaultBranch: "main", environment: "image",
       changes: async (from, to) => Supersede.commitChanges(origin, from, to), landed: async () => [] })!, subscribe: async () => async () => {} }
     if (await reusedResult(options, check)) return "reused"
@@ -83,7 +85,7 @@ process.exit(require("child_process").spawnSync(${JSON.stringify(real)}, process
     const at = mkdtempSync(join(base, "container-")), workspace = join(at, "workspace"), directory = join(workspace, "repository"), home = join(at, "home")
     mkdirSync(directory, { recursive: true }); mkdirSync(home)
     const shell = (command: string, env: Readonly<Record<string, string>> = {}) => {
-      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/home/node", home).replaceAll("/mnt/source", origin).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")],
+      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/home/node", home).replaceAll("/mnt/source", origin).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("the-cli", `'${bin}'`).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")],
       { cwd: directory, encoding: "utf8", env: { ...inherited, HOME: home, AI_AGENT: "", PATH: `${cli}:${process.env.PATH}`, ...env } })
       return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
     }

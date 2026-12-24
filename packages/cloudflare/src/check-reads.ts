@@ -3,9 +3,10 @@
  * in the check's Container (check-reads-main.ts): the traces of a big project are many megabytes, and its Objects
  * share 128 MB. Only the compressed record leaves it.
  */
-import type { GitAnswers } from "@effect-ci/ci/supersede"
+import { dockerFiles, type GitAnswers } from "@effect-ci/ci/supersede"
 import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
-import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { packagesFolder, rawTrace, tracedInputs, unreadableName, type RawTrace } from "@effect-ci/ci/trace"
+import { keptLimit } from "@effect-ci/ci/kept-build"
 import { packedLimit, packReads, type PackedReads } from "./packed-reads.ts"
 
 /** What a check read, by path. Cloudflare keeps paths only: changes come from commits, not digests. */
@@ -55,7 +56,7 @@ export const checkoutBefore = async (text: string | undefined, readFile: (path: 
   const trace = JSON.parse(install!) as InstallTrace | null
   const earlier = await Promise.all(lines.filter(line => line.startsWith("//")).map(async line => {
     const text = await readFile(line.slice(2))
-    return text ? JSON.parse(text) as RawTrace : { incomplete: "what an earlier check did in this checkout isn't known", exitCode: 1, reads: [], readDirs: [], writes: [] }
+    return text ? rawTrace(text) : { incomplete: "what an earlier check did in this checkout isn't known", exitCode: 1, reads: [], readDirs: [], writes: [] }
   }))
   const paths = lines.filter(line => !line.startsWith("//"))
   return { ...(earlier.length ? { earlier } : {}), untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}) }
@@ -107,6 +108,8 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   if (![raw, ...before.earlier ?? []].every(trace => trace.followed)) return "where the links it read through lead isn't known"
   const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
   if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
+  const docker = [trace, ...before.earlier ?? []].some(trace => trace.docker), untracked = before.untracked.find(path => path !== ".effect-ci/")
+  if (docker && !install && untracked) return `Docker may have read '${untracked}', which no commit has and no traced install made`
   // An install script may write anything, anywhere: every check depends on all that the install read. So does
   // a check on what ran in its checkout before it.
   const all = [...[trace, ...before.earlier ?? []].map(trace => tracedInputs(root, cwd, trace)), ...(install?.scripts ?? []).map(script => {
@@ -115,6 +118,9 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   })]
   const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
     writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
+  // Such as what an install read: in no trace here.
+  const odd = [...inputs.files, ...inputs.dirs, ...inputs.writes, ...inputs.packages].find(unreadableName)
+  if (odd !== undefined) return `it used ${odd}, a name that can't be read back`
   // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
   // change below one the check read or wrote in is an input. What was installed there is in no commit:
   // what the install read stands for it.
@@ -130,9 +136,10 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
     // the Container's, which the check's key covers (`SupersedeOptions.environment`).
     files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
-      .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
+      .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const).concat(docker ? [[dockerFiles, true]] : [])),
     dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
-    ...(raw.answers ? { answers: raw.answers } : {}),
+    // A container may have read the commit's name too, which counts for a check that may ship under it (`changesFor`).
+    ...(raw.answers || docker ? { answers: { ...raw.answers, ...(docker ? { "its commit": "" } : {}) } } : {}),
   }
   return reads
 }
@@ -161,6 +168,8 @@ export interface ReadsSummary {
   /** The exact versions of the tools it ran with, by name: `node`, `pnpm`, `git`. The check's own Container says them, after
    * the project's code ran there: they are only shown, and decide nothing. */
   readonly tools?: Readonly<Record<string, string>>
+  /** How big the pack of all it wrote is, or why there is none. */
+  readonly files?: { readonly size: number } | { readonly no: string }
 }
 export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined, before: CheckoutBefore | undefined): ReadsSummary => {
   if (!trace) return { unknown: noTrace }
@@ -175,16 +184,20 @@ export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined
 export const readsFile = (trace: string) => `${trace}.reads`
 /** The CLI's own file that writes it, as a shell word. Without that file (an older CLI), nothing does. */
 export const summarizer = `"$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"`
+/** Starts the helper that looks at the checkout for the CLI beside its trace, once the CLI asks (@effect-ci/ci's folder-look.ts), and ends it: an older bash that didn't wait for it says "Terminated" in the check's output. An older CLI has none. */
+export const startLook = `look=; m="$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/folder-look-main.js"; if [ -f "$m" ] && l=$(mktemp -d) && mkfifo "$l/ask" "$l/answer"; then (read -r _ < "$l/ask" && exec node "$m" "$l") </dev/null >/dev/null 2>&1 & look=$!; export EFFECT_CI_LOOK="$l"; fi; `
+export const endLook = `[ -z "$look" ] || { { kill "$look"; wait "$look"; } 2>/dev/null; rm -rf "$EFFECT_CI_LOOK"; unset EFFECT_CI_LOOK; }; `
 export const summaryText = ({ reads, ...summary }: ReadsSummary): string =>
   JSON.stringify({ version: 1, ...summary, ...(reads ? { reads: Buffer.from(reads).toString("base64") } : {}) })
 /** Undefined for anything else than a whole summary. */
 export const summaryOf = (text: string | undefined): ReadsSummary | undefined => {
   if (!text || text.length > 2 * packedLimit) return undefined
   try {
-    const { version, reads, unknown, incomplete, tools } = JSON.parse(text) as Record<string, unknown>
+    const { version, reads, unknown, incomplete, tools, files } = JSON.parse(text) as Record<string, unknown>
     if (version !== 1 || (typeof reads === "string") === (typeof unknown === "string")) return undefined
     const ran = Object.entries(tools ?? {}).filter((entry): entry is [string, string] => /^[a-z0-9.+-]{1,30}$/.test(entry[0]) && typeof entry[1] === "string" && /^[\w.+:~-]{1,60}$/.test(entry[1])).slice(0, 30)
-    const known = ran.length ? { tools: Object.fromEntries(ran) } : {}
+    const { size, no } = (files ?? {}) as Record<string, unknown>
+    const known = { ...(ran.length ? { tools: Object.fromEntries(ran) } : {}), ...(Number.isSafeInteger(size) && size as number > 0 && size as number <= keptLimit ? { files: { size: size as number } } : typeof no === "string" ? { files: { no: no.slice(0, 300) } } : {}) }
     return typeof reads === "string" ? { ...known, reads: new Uint8Array(Buffer.from(reads, "base64")) }
       : { ...known, unknown: String(unknown).slice(0, 500), ...(typeof incomplete === "string" ? { incomplete: incomplete.slice(0, 500) } : {}) }
   } catch { return undefined }

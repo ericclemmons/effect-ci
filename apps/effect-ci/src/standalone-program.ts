@@ -8,9 +8,11 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
-import { checkFailure, type CheckFailure } from "./check-failure.ts";
+import { checkFailure } from "./check-failure.ts";
+import type { CheckEnd } from "./run-events.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
-import { hostSteps, type HostStep } from "./run-steps.ts";
+import { hostSteps } from "./run-steps.ts";
+import { opensToSsh, sshCommand, sshRefusal, sshShell, waitForSsh, writeSshShell, type SshRequest, type SshSays } from "./ssh.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { approvalHoldMs } from "../../../packages/cloudflare/src/approval-hold.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
@@ -18,6 +20,8 @@ import { keptInstallName } from "../../../packages/cloudflare/src/source-checkou
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
+/** What the run's questions answered, for the check that is given them. */
+const answersPath = "/tmp/effect-ci-answers.json";
 // Where the run's CLI reports its own passing checks: inside `.git`, which no traced
 // directory listing includes, and which a workspace snapshot carries to the host.
 const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
@@ -34,6 +38,8 @@ interface WorkspaceApprovalRequest {
   readonly summary: string;
   readonly approveLabel?: string;
   readonly rejectLabel?: string;
+  /** The channel of the workflow's `Slack.layer`: the host posts the question there. */
+  readonly slack?: string;
   /** The request's hash (every field): the decision is bound to it. */
   readonly key: string;
 }
@@ -69,8 +75,8 @@ export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequ
     // From the workspace: only a short hex hash reaches the rerun's command line.
     const key = typeof value.key === "string" && /^[a-f0-9]{8,64}$/.test(value.key) ? value.key : undefined;
     if (!stepId || !title || !key || CIInternal.approvalEnvironmentName(stepId) === "EFFECT_CI_APPROVAL_") return undefined;
-    const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
-    return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), key };
+    const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64), slack = text(value.slack, 80);
+    return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(slack ? { slack } : {}), key };
   } catch { return undefined; }
 };
 
@@ -198,7 +204,7 @@ export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker
  * mapping larger than RAM + swap, and a 4 GiB Container has ~3–4 GiB and no swap: oxlint with
  * JS plugins (Vite+ ≤ 1.9) maps 6 GiB per thread up front and panicked in oxc_allocator (#847).
  * ubuntu-latest passes it (16 GiB + 4 GiB swap). Pages are still charged when touched: a step
- * that really runs out is OOM-killed (137, the "set memory" hint), never refused an address. */
+ * that really runs out is OOM-killed (137, the hint to give more), never refused an address. */
 export const overcommitPath = "/proc/sys/vm/overcommit_memory"
 export const startOvercommit = `[ "$(cat ${overcommitPath} 2>/dev/null)" = 1 ] || echo 1 2>/dev/null > ${overcommitPath} || true`
 
@@ -270,6 +276,7 @@ export const isCheckRun = (_stepId: string, command: string) => command.includes
 export const defaultRunContainers = 20;
 // Inside `.git`, like the evidence file: never part of a traced listing.
 const planFile = ".git/effect-ci-plan.json";
+const answerFile = ".git/effect-ci-answer.json";
 
 /** One check the host forks: a project action, with the checks it must wait for. */
 export interface PlannedCheck {
@@ -277,6 +284,8 @@ export interface PlannedCheck {
   readonly target: string;
   /** `target` is an id. */
   readonly byId?: true;
+  /** It and all it `needs` are as ci.ts made them: the CLI runs them without running the workflow's own code. */
+  readonly loaded?: true;
   /** Its id in the project's workflow. */
   readonly id?: string;
   /** The host's step: the action's id, renamed only when it clashes with the host's own steps. */
@@ -301,15 +310,29 @@ export interface PlannedCheck {
   readonly untraced?: true;
   /** It runs a `CI.always` step, prerequisites included: no earlier pass stands in for it. */
   readonly always?: true;
+  /** It is a step the workflow asks something every time, and what it returns is an input of the checks that `ask` it. */
+  readonly answers?: true;
+  /** Those it is given, by step id. */
+  readonly asks?: ReadonlyArray<string>;
+  /** What they answered, as JSON. Without it the check always runs, and asks for itself. */
+  readonly given?: Readonly<Record<string, string>>;
+  /** Which of its steps makes it always run, for people. */
+  readonly why?: string;
+  /** A step it needs always runs: what a script of it did with another answer never counts here. */
+  readonly noReceipts?: true;
   /** The secrets its steps declare, prerequisites included: the host grants its `effect-ci run`
    * these and no others, and nothing else in its Container any. */
   readonly secrets: ReadonlyArray<string>;
-  /** The most `memory` any of its steps asks for, prerequisites included: its Container's size. */
-  readonly memory?: CI.StepOptions["memory"];
+  /** The largest size any of its steps is asked for with (`CI.container`), prerequisites included: its Container's. */
+  readonly container?: CI.ContainerSize;
+  /** What it does, by hash, when a check that starts with it may use the files it wrote (`keptWork`). */
+  readonly work?: string;
+  /** The check it starts with, as a run that has it as a check of its own gives it. Its files may be brought instead of made again. */
+  readonly brings?: PlannedCheck;
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs" | "approval">> & {
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "loaded" | "followed" | "needs" | "approval" | "answers" | "asks" | "given" | "why" | "noReceipts" | "work" | "brings">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
   /** The checks that wait for it, maybe through others; undefined when what comes next can change. */
@@ -320,6 +343,7 @@ interface PlanNodeShape {
   readonly id: string;
   readonly target?: unknown;
   readonly inline?: boolean;
+  readonly loaded?: boolean;
   readonly always?: boolean;
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
@@ -329,20 +353,22 @@ interface PlanNodeShape {
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
+  readonly dependencies?: ReadonlyArray<string>;
+  readonly artifacts?: ReadonlyArray<unknown>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
-  readonly options?: { readonly memory?: unknown };
+  readonly container?: { readonly memory?: unknown };
 }
 
-/** The most memory `ids` ask for: one Container runs them all. A malformed value asks for none. */
-const largestMemory = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): CI.StepOptions["memory"] | undefined => {
+/** The largest Container `ids` ask for: one runs them all. A malformed size asks for none. */
+const largestContainer = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): CI.ContainerSize | undefined => {
   let largest: number | undefined;
   for (const id of ids) {
-    const memory = nodes.get(id)?.options?.memory;
-    const mib = (() => { try { return CIInternal.memoryMib(memory as CI.StepOptions["memory"]); } catch { return undefined; } })();
+    const memory = nodes.get(id)?.container?.memory;
+    const mib = (() => { try { return CIInternal.memoryMib(memory as CI.ContainerSize["memory"]); } catch { return undefined; } })();
     if (mib !== undefined && (largest === undefined || mib > largest)) largest = mib;
   }
-  return largest === undefined ? undefined : `${largest / 1024} GiB`;
+  return largest === undefined ? undefined : { memory: `${largest / 1024} GiB` };
 };
 
 const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -359,6 +385,10 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   const byId = new Map((nodes as ReadonlyArray<PlanNodeShape>).filter(node => typeof node?.id === "string").map(node => [node.id, node] as const));
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
+
+/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own.
+ * Yarn's note of what it built goes too: with it, Yarn doesn't build a deleted package again. */
+const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**' ':(glob)**/.yarn/install-state.gz'";
 
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
@@ -390,6 +420,8 @@ const traceInstall = [
   "    if [ $c -ge 127 ]; then echo \"the install ended with $c while it was traced: not run again, as something it started may still run\" >&2; return $c; fi",
   // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
   "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
+  // From nothing: pnpm keeps a package file it finds here, also one the failed try only half copied, and then passes.
+  `    ${dropInstalled} || :`,
   "  fi",
   // Nothing it left may live on beside the check, whose record of what it read it could change.
   "  if [ -d /proc/self ] && [ -x /usr/local/bin/effect-ci-trace ] && /usr/local/bin/effect-ci-trace --untraced /bin/sh -c : 2>/dev/null; then",
@@ -428,7 +460,7 @@ const link = file => { try {
   const real = path.relative(root, fs.realpathSync(file))
   if (real && !real.startsWith("..") && !real.split("/").includes("node_modules")) links[path.relative(root, file)] = real
 } catch {} }
-for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--directory"], { encoding: "utf8", maxBuffer: 2 ** 28 }).split("\\n")) if (/(^|\\/)node_modules\\/$/.test(entry))
+for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--directory", "-z"], { encoding: "utf8", maxBuffer: 2 ** 28 }).split("\\0")) if (/(^|\\/)node_modules\\/$/.test(entry))
   for (const name of fs.readdirSync(path.join(root, entry))) {
     const file = path.join(root, entry, name)
     if (name.startsWith("@") && fs.statSync(file).isDirectory()) for (const inner of fs.readdirSync(file)) link(path.join(file, inner))
@@ -444,9 +476,6 @@ export const installedNode = "/workspace/.effect-ci-installed-node";
 /** The CLI's own file that puts the project's Node.js in `projectNodeHome` (@effect-ci/ci's project-node-main.ts). */
 export const findProjectNode = `p="$(dirname "$(readlink -f "$(command -v effect-ci)")")/project-node-main.js"`;
 export const useProjectNode = `if [ -d ${projectNodeHome}/current ]; then PATH="${projectNodeHome}/current/bin:$PATH"; export PATH; fi`;
-
-/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own. */
-const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
 
 /** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
  * already here that another Node.js installed go: their native addons may not load in this one. */
@@ -558,7 +587,7 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   const plan = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown; readonly next?: CIInternal.PlanChecks } } } | undefined)?.plan?.plan;
   if (planFailure(planned) !== undefined || !Array.isArray(plan?.nodes) || !Array.isArray(plan.next?.checks)) return undefined;
   const byId = new Map((plan.nodes as ReadonlyArray<PlanNodeShape>).map(node => [node.id, node] as const)), { checks: next, passes, asked } = plan.next;
-  const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && targetName.test(target) ? target : undefined; };
+  const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && target.split(" ").every(name => targetName.test(name)) ? target : undefined; };
   const made = next.filter(({ id }) => !targetOf(id) && byId.get(id)?.inline === true).map(({ id }) => id);
   // A value only a run knows may decide what comes after it (`if (changed) yield* approve`), so only a run asks for that.
   const unsure = [...byId.values()].some(node => node.unsure && !node.rollbackFor && !isSkipped(node, event));
@@ -570,19 +599,44 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     const [only, ...more] = runs.flatMap(node => (byId.get(node)?.approvals ?? []).map(({ key, guessed }) => ({ stepId: node, key, guessed })));
     return only && !more.length && !only.guessed ? { question: { stepId: only.stepId, key: only.key } } : {};
   };
-  const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
+  /** What makes it run every time, besides what it `asks`. */
+  const alwaysIn = (id: string, runs: ReadonlyArray<string>, asks: ReadonlyArray<string> = []): Partial<PlannedCheck> => {
+    const always = runs.filter(node => byId.get(node)?.always), other = always.find(node => node !== id && !asks.includes(node));
+    return { ...(always.some(node => node !== id) ? { noReceipts: true as const } : {}), ...(always.some(node => !asks.includes(node)) ? { always: true as const } : {}),
+      ...(other && !byId.get(id)?.always ? { why: usesAlways(other, byId.get(other)?.commands?.length ? CIInternal.askedByCommand : undefined) } : {}) };
+  };
+  /** The commands `id` and all it uses run, by hash. Only when those say all it depends on that its trace doesn't: ci.ts made each as it
+   * loaded, once, and none asks a person or always runs. */
+  const keptWork = (id: string, runs: ReadonlyArray<string>): { readonly work?: string } => {
+    const nodes = runs.map(each => byId.get(each));
+    if ([...byId.values()].some(({ rollbackFor }) => rollbackFor && runs.includes(rollbackFor))) return {};
+    return nodes.some(node => node?.commands?.length) && nodes.every(node => node && (targetOf(node.id) || node.loaded) && !node.inline && !node.always && !node.unsure && !node.sets && !node.condition &&
+      !node.approvals?.length && !node.artifacts?.length && !node.rollbackFor && !node.commands?.some(({ trace }) => trace === false))
+      ? { work: createHash("sha256").update(JSON.stringify([id, [...runs].sort().map(each => [each, byId.get(each)!.commands])])).digest("hex") } : {};
+  };
+  const used = (id: string, all = new Set([id])): ReadonlyArray<string> => {
+    for (const other of byId.get(id)?.dependencies ?? []) if (!all.has(other)) { all.add(other); used(other, all); }
+    return [...all];
+  };
+  /** `runs`, and what undoes them in the same Container when it fails. */
+  const withUndo = (runs: ReadonlyArray<string>) => [...runs, ...[...byId.values()].filter(({ rollbackFor }) => rollbackFor && runs.includes(rollbackFor)).flatMap(({ id }) => used(id))];
+  const checkOf = ({ id, after, runs, recovers, looks, needs, answers, asks, opens }: CIInternal.PlanChecks["checks"][number]): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const, ...([id, ...needs ?? []].every(each => targetOf(each) || byId.get(each)?.loaded) ? { loaded: true as const } : {}) }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
-    ...(runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
-    ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
+    ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
+    ...(largestContainer(byId, withUndo(runs)) ? { container: largestContainer(byId, withUndo(runs))! } : {}),
+    ...(!needs && !asks ? keptWork(id, runs) : {}), ...(opens && keptWork(opens, used(opens)).work ? { brings: checkOf({ id: opens, after: [], runs: used(opens) }) } : {}) });
+  const checks = next.map(checkOf);
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
   for (let count = -1; count !== asking.size;) { count = asking.size; for (const check of checks) if (check.after.some(id => asking.has(id))) asking.add(check.stepId); }
   return { passes, asked: asked.map(hostStep), checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}) })) };
 };
+/** Why a check that uses step `id` always runs. `no`: why nothing compares its answer. */
+const usesAlways = (id: string, no?: string) => `"${id}" ${no ?? "always runs"}`;
 /** The host's step for one of the project's: renamed only when it clashes with the host's own. */
 const hostStep = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
 
@@ -639,6 +693,14 @@ const quoted = (names: ReadonlyArray<string>) => names.map(name => `"${name}"`).
 /** Another version made the plan: running it whole would be a guess. */
 export const unreadablePlan = (planned: unknown, event?: CI.Event): PlanFailed | undefined => splitPlan(planned, event) ? undefined
   : new PlanFailed({ message: "no check ran: this host can't read the workflow's plan. Update the host: ci setup" });
+/** A workflow that runs whole does so in one Container, started before ci.ts was read: a size in it would be ignored. */
+export const sizeLost = (planned: unknown, event?: CI.Event, defaultMib = 4096): PlanFailed | undefined => {
+  const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes ?? [];
+  const byId = new Map(nodes.map(node => [node.id, node])), sizeOf = (id: string) => largestContainer(byId, [id])?.memory;
+  const lost = nodes.filter(node => !isSkipped(node, event) && !(node.rollbackFor && isSkipped(byId.get(node.rollbackFor), event))).map(({ id }) => id).find(id => { const size = sizeOf(id); return size !== undefined && CIInternal.memoryMib(size) > defaultMib; });
+  return lost === undefined ? undefined : new PlanFailed({ message: `no check ran: step ${lost} asks for ${sizeOf(lost)!}, but this workflow's steps can't run as checks of their own, so all of it would run in one Container with ${defaultMib / 1024} GiB. ` +
+    "That happens when ci.ts has code around a step that only a run can answer. Move that code into a step, or leave CI.container out" });
+};
 /** The project can't be planned: nothing of it ran, so nothing of it passed. */
 export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
 const planFailed = (why: string, versions?: CliVersions) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}${versions ? `\n${versionsText(versions)}` : ""}` });
@@ -684,40 +746,6 @@ const maxLost = 2;
 /** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
 const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
 
-/** A check's exact command, as the host runs it, and its folder: what `reuse` looks up. */
-export interface CheckCommand {
-  readonly stepId: string;
-  readonly command: string;
-  readonly cwd: string;
-  /** The secrets its command is granted, by name. */
-  readonly secrets: ReadonlyArray<string>;
-}
-
-/** How one check ended, as the host saw it. For people only: nothing is decided from it. */
-export interface CheckEnd {
-  readonly check: string;
-  /** `cancelled`: a newer commit has it, or a check it follows failed. */
-  readonly result: "passed" | "failed" | "reused" | "cancelled";
-  /** A failure that doesn't fail the run (`CI.optional`). */
-  readonly optional?: true;
-  /** Its Container had the project's dependencies, or installed them. */
-  readonly dependencies?: "ready" | "installed";
-  /** Why it was cancelled, reused, or why it installed. */
-  readonly why?: string;
-  /** The commit whose run a reused check's pass is. */
-  readonly commit?: string;
-  /** Failed as the answer to its approval was no: `rejected by <who>`. */
-  readonly rejected?: string;
-  /** How it failed, and the target that runs it (`ci run <target>`). */
-  readonly failure?: CheckFailure & { readonly target: string };
-  /** The checks it waited for. */
-  readonly after?: ReadonlyArray<string>;
-  /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
-  readonly because?: HostStep["because"];
-  /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
-  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
-}
-
 /** The project's folder, and the command that installs what it needs. */
 interface Installed { readonly workspace: CI.Workspace; readonly first?: CI.CommandBefore }
 /** Its exit code is the package manager's, not one of `effect-ci run`'s. */
@@ -737,6 +765,11 @@ export interface StandaloneOptions {
   readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** `ci ssh`: the run is this one check, then the machine it failed in. `open` cuts that machine off from all the host gives it. */
+  readonly ssh?: Pick<SshRequest, "check" | "yes"> & { readonly say: (says: SshSays) => Promise<unknown>;
+    readonly open: (stepId: string) => Promise<{ readonly container: string; readonly account?: string }> };
+  /** The memory of a Container no step asked a size for. */
+  readonly memoryMib?: number;
   /** The host signs no receipt for what this run proves, so nobody reads what its checks report. */
   readonly unsigned?: boolean;
   /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
@@ -745,12 +778,12 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none.
    * `waits`: it is about to run, so while another run still checks the same, that one's result comes first. */
-  readonly reuse?: (check: CheckCommand, waits?: true) => Promise<boolean | { readonly commit: string; readonly why: string }>;
+  readonly reuse?: (check: AskedCommand, waits?: true) => Promise<boolean | { readonly commit: string; readonly why: string; readonly notes?: ReadonlyArray<string> }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
    * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
    * `ahead`: asked before the step starts, so its question isn't in this run yet. */
-  readonly approved?: (check: CheckCommand & { readonly ahead?: true; readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
+  readonly approved?: (check: AskedCommand & { readonly ahead?: true; readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -800,12 +833,14 @@ const checksAfter = (check: PlannedCheck & Pick<CheckMarks, "failed">, all: Read
   return checks.filter(({ stepId }) => stepId !== check.stepId && later.has(stepId));
 };
 
-/** A command as the host's reuse question names it (`options.reuse`). */
-export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
+/** A check's exact command, as the host runs it, and its folder, with the secrets it is granted by name: what `reuse` looks up. */
+export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string>;
+  /** What it is given of this run's own questions (`PlannedCheck.given`). Only this run compares it: nothing keeps it. */
+  readonly answers?: Readonly<Record<string, string>> }
 /** A check the run starts with: it waits for no other, and asks for no approval. */
-export type FirstCheck = Pick<PlannedCheck, "stepId" | "memory" | "conditional">;
+export type FirstCheck = Pick<PlannedCheck, "stepId" | "container" | "conditional">;
 const planOf = (checks: ReadonlyArray<PlannedCheck>) => ({ checks: checks.map(check => check.stepId),
-  first: checks.filter(({ after, approval }) => !after.length && !approval).map(({ stepId, memory, conditional }): FirstCheck => ({ stepId, ...(memory ? { memory } : {}), ...(conditional ? { conditional } : {}) })) });
+  first: checks.filter(({ after, approval }) => !after.length && !approval).map(({ stepId, container, conditional }): FirstCheck => ({ stepId, ...(container ? { container } : {}), ...(conditional ? { conditional } : {}) })) });
 /** A run's plan: its checks, and what it depends on: files the sandbox read, or the command a Container ran, traced as a check is. */
 export type RunPlan = { readonly checks: ReadonlyArray<string>; readonly first: ReadonlyArray<FirstCheck> } & (
   | { readonly reads: ReadonlyArray<string>; readonly dirs: ReadonlyArray<string> }
@@ -841,28 +876,34 @@ export const checkCommands = ({ root, targets = [], workflow, verbose, force, re
   // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
   // A check's first line names it: the branch coordinator labels its decisions with it.
   const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
-    marks: CheckMarks = {}) =>
+    marks: CheckMarks = {}): string =>
     // A step without an export runs by its id, out of what this run was asked for.
-    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
+    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []),
+      // For its Container's Object, and no part of what a pass is looked up by (branch-supersede.ts `checkKey`).
+      ...(check && marks.work ? [`${CIInternal.keptWorkMark}${marks.work}\n`] : []),
+      ...(check && marks.brings && !approved.length && !force ? [`${CIInternal.broughtMark}${JSON.stringify({ id: marks.brings.id, stepId: marks.brings.stepId, command: goalsCommand([marks.brings.target], true, trusted, [], marks.brings) })}\n`] : []),
+      ...cli,
       // In another image than the host chose, nothing is reused and nothing it proves is recorded.
       `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
       // An approval of a scheduled run never counts for a push: the step may do something else there.
       ...(approved.length && event && event._tag !== "Push" ? [`: ${event._tag};`] : []),
       // Steps that passed before a question keep their receipts: they don't run again after the yes.
-      ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
-      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
+      ...(reporting && !marks.noReceipts ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
+      ...(named && !marks.noReceipts ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
-      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
+      ...(marks.answers ? [`${CIInternal.answerVariable}="$PWD/${root === "." ? answerFile : `${root.split("/").map(() => "..").join("/")}/${answerFile}`}"`] : []),
+      ...(marks.asks && marks.given ? [`${CIInternal.answersVariable}=${answersPath}`] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always || (marks.asks && !marks.given) ? [CIInternal.alwaysCheckMarker, ...(marks.why ? [`${CIInternal.alwaysCheckWhy}${shellQuote(marks.why)}`] : [])] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
       ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
-      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
+      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...(marks.loaded ? ["--loaded"] : []), ...flags,
       "--format=text"].join(" ");
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** A check as the host's reuse question names it. */
   const askedCheck = (check: PlannedCheck): AskedCommand =>
-    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted, [], check), cwd: checkDirectory, secrets: check.secrets });
+    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted, [], check), cwd: checkDirectory, secrets: check.secrets, ...(check.given ? { answers: check.given } : {}) });
   return { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory };
 };
 
@@ -941,9 +982,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const text = yield* workspace.readFile(`.agents/ci.${extension}`);
       if (typeof text === "string" && text.trim() !== "") return targets;
     }
-    const manifest = yield* workspace.readFile("package.json");
-    const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
-    return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");
+    const [text, config, jsonc, pnpm] = yield* Effect.forEach(["package.json", "turbo.json", "turbo.jsonc", "pnpm-workspace.yaml"], name => workspace.readFile(name));
+    const manifest = text === undefined ? {} : JSON.parse(text) as CIInternal.TurboManifest;
+    const names = yield* Effect.try(() => ({ ...manifest.scripts, ...CIInternal.turboProject(manifest, config ?? jsonc, pnpm) })).pipe(Effect.orElseSucceed(() => manifest.scripts ?? {}));
+    return CIInternal.usualScripts(names);
   });
   const { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory } = checkCommands({ root, targets, workflow, verbose, force, reports: report !== undefined, trusted: trusted !== undefined, event: options.event });
 
@@ -963,7 +1005,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
    * as when a run asks. */
   const approvedBefore = async (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Promise<boolean> => {
     const { question, stepId } = check, later = checksAfter(check, all), next = question && nextApproval([], question);
-    if (!next || !later || !options.approved || !options.reuse || force || check.always || !asksNow.has(stepId)) return false;
+    if (!next || !later || !options.approved || !options.reuse || force || check.always || check.asks || later.some(({ asks }) => asks) || !asksNow.has(stepId)) return false;
     let sameFiles = false;
     for (const each of later) if (!await options.reuse(askedCheck(each))) { sameFiles = true; if (!await approvedBefore(each, all)) return false; }
     const { command: asked, ...rest } = askedCheck(check);
@@ -973,15 +1015,18 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** Evidence from receipts this host signed and verified, as the command that writes it. The CLI reads it once at
    * startup, before any project module, and reuses a check only when this checkout still has every input it names.
    * A check's command is the same on every commit (its supersede key), so it always names the file. */
-  type Evidence = { readonly write: string };
+  type Evidence = { readonly write: string; readonly named: boolean };
   /** What a check's first command starts with. */
   type CheckStart = { readonly evidence: Evidence | undefined; readonly first: CI.CommandBefore | undefined };
-  const evidenceFor = (check: boolean): Effect.Effect<Evidence | undefined> => Effect.gen(function* () {
-    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted));
-    if (!evidence || (!check && !evidence.length)) return undefined;
-    const body = JSON.stringify(evidence);
-    if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
-    return { write: `cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF` };
+  const evidenceFor = (check: boolean, given?: PlannedCheck["given"]): Effect.Effect<Evidence | undefined> => Effect.gen(function* () {
+    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted)), named = !!evidence && (check || evidence.length > 0);
+    if (!named && !given) return undefined;
+    const file = (path: string, content: unknown) => {
+      const body = JSON.stringify(content);
+      if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
+      return `cat > ${path} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`;
+    };
+    return { named, write: [...(named ? [file(trustedEvidencePath, evidence)] : []), ...(given ? [file(answersPath, given)] : [])].join("\n") };
   });
 
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
@@ -997,7 +1042,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
     held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks, start?: CheckStart) => Effect.gen(function* () {
-    const evidence = start ? start.evidence : yield* evidenceFor(check), named = evidence !== undefined;
+    const evidence = start ? start.evidence : yield* evidenceFor(check), named = evidence?.named === true;
     const writeEvidence = (target: CI.Workspace) => evidence ? target.exec(evidence.write, { diagnostic: true }) : Effect.succeed(target);
     if (!start) yield* writeEvidence(workspace);
     const command = (approved: ReadonlyArray<HostApproval>) => goalsCommand(goals, check, named, approved, marks);
@@ -1009,7 +1054,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // The first question is asked before that: a quick yes goes on in the same container.
     // Rejection fails the run.
     const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, first?: CI.CommandBefore, lost = 0): Effect.Effect<CI.Workspace, unknown, any> =>
-      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.catchIf(
+      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets, ...(marks.given ? { [CIInternal.givenAnswers]: marks.given } : {}), ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && !ofInstall(error) && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
@@ -1018,7 +1063,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
           // What waits for it would be reused too: nothing new ships. Else only the same files count.
-          if (check && marks.stepId && options.approved && !force && (yield* Effect.promise(async () => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets,
+          if (check && marks.stepId && options.approved && !force && !marks.asks && !marks.later?.some(({ asks }) => asks) && (yield* Effect.promise(async () => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets,
             sameFiles: marks.followed === true && !await allReused(marks.later), later: marks.later?.map(askedCheck) }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
@@ -1043,6 +1088,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+            ...(request.slack ? { [CIInternal.slackChannel]: request.slack } : {}),
           }), () => gone ? Effect.void : Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
             const undo = undoOf(error);
             if (!undo.length) return;
@@ -1068,7 +1114,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ));
     const passed = yield* attempt(workspace, [], start?.first);
     // Reading it is a step of the run (~80 ms).
-    if (reporting && !options.unsigned) {
+    if (reporting && !options.unsigned && !marks.noReceipts) {
       // A workspace reads only below itself: read from the repository root.
       const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
       const repository = root === "." ? passed : passed.kind === "remote"
@@ -1099,6 +1145,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     });
     return { asked, planIn, text: () => text };
   };
+  /** `ci ssh` can't do it: nothing of the project's ran. */
+  const refuseSsh = (message: string) => Effect.promise(() => options.ssh!.say({ is: "refused", message })).pipe(Effect.andThen(Effect.fail(new PlanFailed({ message }))));
+  const noChecks = "this workflow runs whole, in one Container: ci ssh only opens a check that runs by itself";
   const noticedWith = (lines: ReadonlyArray<string>) => lines.length ? { notice: lines.join("\n") } : {};
   /** Plans the project here. A workflow that can't be planned fails the run with its error: nothing runs, lands or deploys.
    * One whose plan lists a check the workflow makes as it runs, runs whole here instead. */
@@ -1130,8 +1179,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (!next || !("checks" in next)) {
         const unreadable = unreadablePlan(isolated.planned, options.event);
         if (unreadable) return yield* unreadable;
+        const lost = sizeLost(isolated.planned, options.event, options.memoryMib);
+        if (lost) return yield* lost;
         // What comes next isn't known ahead, or there are no checks: it runs whole, with nothing left to plan. Each command
         // gets only the secrets its own step declares (packages/ci/SECRET.md).
+        if (options.ssh) return yield* refuseSsh(noChecks);
         yield* Effect.logInfo("planned with no Container: no check runs by itself, so the whole workflow runs here");
         const repository = yield* checkout;
         yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned, options.event));
@@ -1188,7 +1240,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       const unreadable = unreadablePlan(plan, options.event);
       if (unreadable) return yield* unreadable;
+      const lost = sizeLost(plan, options.event, options.memoryMib);
+      if (lost) return yield* lost;
     }
+    if (options.ssh) return yield* refuseSsh(noChecks);
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
     return skipped;
   });
@@ -1203,22 +1258,35 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
    * Container was lost, or a step failed that the workflow asks for before it. */
   const prerequisiteFailures = new Set<string>();
   const saw = (check: PlannedCheck, what: Partial<CheckEnd>) => { seen.set(check.stepId, { ...seen.get(check.stepId), ...what }); };
+  /** What a question's command left for its run. */
+  const answerIn = (repository: CI.Workspace): Effect.Effect<CIInternal.Answer, never, any> => repository.readFile(answerFile).pipe(
+    Effect.flatMap(text => Effect.try(() => JSON.parse(text ?? "") as CIInternal.Answer)), Effect.orElseSucceed((): CIInternal.Answer => ({ no: "gave no answer" })));
+  /** `check`, given what the run's own questions answered. One that gave nothing to compare: it always runs, and asks for itself. */
+  const withAnswers = (check: PlannedCheck, answered: ReadonlyMap<string, CIInternal.Answer>): PlannedCheck => {
+    if (!check.asks || check.always) return check;
+    const given = check.asks.map(id => [id, answered.get(hostStep(id)) ?? { no: "gave no answer" }] as const);
+    for (const [id, answer] of given) if (!("value" in answer)) return { ...check, always: true, why: usesAlways(id, answer.no) };
+    return { ...check, given: Object.fromEntries(given.map(([id, answer]) => [id, JSON.stringify((answer as { readonly value: unknown }).value)])) };
+  };
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
+    const step = CI.step<{ readonly check: string; readonly replaced?: string; readonly answer?: CIInternal.Answer }>(check.stepId, function* () {
+      const answered = new Map<string, CIInternal.Answer>();
       const already = replacedCommit(options.alreadyReplaced, check.stepId);
       if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
         const previous = all.get(before);
         const done = previous && (yield* checkAction(previous, all).pipe(Effect.tapError(() => Effect.sync(() =>
-          saw(check, { result: "cancelled", why: `${previous.stepId} ${seen.get(previous.stepId)?.result === "cancelled" ? "was cancelled" : "failed"}` }))))) as { readonly replaced?: string } | undefined;
+          saw(check, { result: "cancelled", why: `${previous.stepId} ${seen.get(previous.stepId)?.result === "cancelled" ? "was cancelled" : "failed"}` }))))) as { readonly replaced?: string; readonly answer?: CIInternal.Answer } | undefined;
         // What it follows is live from a newer commit: this one has nothing of its own to check.
         if (done?.replaced) return { check: check.target, replaced: done.replaced };
+        if (done?.answer) answered.set(before, done.answer);
       }
+      const asking = withAnswers(check, answered);
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const reused = yield* Effect.promise(() => options.reuse!(askedCheck(check), true).catch(() => false as const));
+        const reused = yield* Effect.promise(() => options.reuse!(askedCheck(asking), true).catch(() => false as const));
         if (reused) {
           yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
           saw(check, { result: "reused", ...(reused === true ? {} : reused) });
@@ -1235,10 +1303,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
         // Both go with the check's own command: one of their own takes 0.2 s each.
-        const evidence = yield* evidenceFor(true);
+        const evidence = yield* evidenceFor(true, asking.given);
         const { workspace, first } = yield* installOf(repository, ({ stderr }) => saw(check, installedBy(stderr)), evidence?.write);
-        return yield* runGoals(workspace, [check.target], true, check.secrets, { ...check, later: checksAfter(check, all) }, { evidence, first }).pipe(
-          Effect.as({ check: check.target }),
+        const passed = runGoals(workspace, [check.target], true, check.secrets, { ...asking, later: checksAfter(check, all) }, { evidence, first });
+        return yield* (check.answers ? passed.pipe(Effect.andThen(answerIn(repository)), Effect.map(answer => ({ check: check.target, answer }))) : passed.pipe(Effect.as({ check: check.target }))).pipe(
           Effect.tapError(error => Effect.sync(() => {
             if (error instanceof CI.CommandError && ofInstall(error)) return;
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);
@@ -1255,9 +1323,33 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (no) saw(check, { rejected: no });
         else if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
       }))), release);
-    }, check.memory ? { memory: check.memory } : {});
-    checks.set(check.stepId, action = step);
+    });
+    checks.set(check.stepId, action = check.container ? step.pipe(Effect.provide(CI.container(check.container))) : step);
     return action;
+  };
+  /** `ci ssh`: this check alone, then its machine for whoever asked, once it failed. Its result is the run's. */
+  const checkAndOpen = (check: PlannedCheck) => {
+    const { say, open } = options.ssh!, ended = (end: Partial<CheckEnd>) => options.ended?.({ check: check.stepId, result: "passed", ...seen.get(check.stepId), ...end });
+    const step = CI.step(check.stepId, function* () {
+      return yield* Effect.ensuring(Effect.gen(function* () {
+        const { workspace, first } = yield* installOf(options.checkout ?? (yield* checkout), ({ stderr }) => saw(check, installedBy(stderr)));
+        const { given: _, work: _work, brings: _brings, ...marks } = check;
+        const failed = yield* workspace.exec(goalsCommand([check.target], true, false, [], { ...marks, noReceipts: true }),
+          { [CIInternal.grantedSecrets]: check.secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.as(undefined),
+          Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError, error => Effect.succeed(error)));
+        if (!failed) return ended({});
+        if (!ofInstall(failed) && failed.exitCode === approvalExitCode) return yield* refuseSsh(sshRefusal({ ...check, approval: true }, true)!);
+        ended({ result: "failed", failure: { ...checkFailure(failed), target: check.target } });
+        yield* workspace.exec(writeSshShell, { diagnostic: true });
+        const machine = yield* Effect.promise(() => open(check.stepId));
+        yield* Effect.promise(() => say({ is: "open", ...machine, shell: sshShell, unset: check.secrets }));
+        // It ends when nobody is in it any more, or with its Container.
+        yield* workspace.exec(waitForSsh(), { diagnostic: true }).pipe(Effect.ignore);
+        yield* Effect.promise(() => say({ is: "closed" }));
+        return yield* Effect.fail(failed);
+      }), Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve()));
+    });
+    return check.container ? step.pipe(Effect.provide(CI.container(check.container))) : step;
   };
   /** What the workflow asks for once these checks failed: its code runs again with them failed. */
   const nextChecks = (failed: ReadonlyArray<CIInternal.FailedCheck>) => Effect.gen(function* () {
@@ -1289,6 +1381,15 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         options.askImage?.({ message: image!, checked, replaced });
         return Effect.fail(new PlanImageRequired({ message: image! }));
       });
+      if (options.ssh && (yield* CI.executionMode) !== "plan") {
+        const { check: name, yes } = options.ssh, checks = planned.checks ?? [];
+        const check = checks.find(({ stepId }) => stepId === name) ?? checks.find(({ target }) => target === name);
+        if (!check && image) return yield* ask([]);
+        const refused = check ? sshRefusal(check, yes === true)
+          : `there is no check ${name}${checks.length ? `. The checks: ${checks.map(({ stepId }) => stepId).join(", ")}` : ""}`;
+        if (refused) return yield* refuseSsh(refused);
+        return yield* checkAndOpen(check!);
+      }
       if (image && !planned.checks) return yield* ask([]);
       if (!planned.checks) return;
       // Those that passed in the run's first image, before it started again in this one.
@@ -1305,7 +1406,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
           options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...(check.after.length ? { after: check.after } : {}), ...what,
-            ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}) });
+            ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}),
+            ...(what.failure && opensToSsh(check) && (!options.event || ["Push", "MergeQueue"].includes(options.event._tag)) ? { debug: { command: sshCommand(check.stepId) } } : {}) });
         }
         if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }
         // What comes first in this image runs again in the next one, where its failure counts.
@@ -1343,7 +1445,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if (image) {
         if (errors.length) return yield* Effect.failCause(errors[0]!);
-        return yield* ask(next.checks!.map(check => check.stepId).filter(stepId => passed.has(stepId) && !replacedCommit(replaced, stepId)), replaced);
+        return yield* ask(next.checks!.filter(check => !check.answers).map(check => check.stepId).filter(stepId => passed.has(stepId) && !replacedCommit(replaced, stepId)), replaced);
       }
       if (!planning) {
         if (lost || !next.passes || next.checks!.some(({ stepId }) => !passed.has(stepId))) return yield* errors.length ? Effect.failCause(errors[0]!) : planFailed("its workflow doesn't pass");

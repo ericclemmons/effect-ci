@@ -24,12 +24,12 @@ test("the host mints a deploy token only for a command granted it", () => {
 });
 
 test("the host's own deploy credentials (HOST_*) reach only a run of a commit the host landed", () => {
-  const secrets = { HOST_DEPLOY_TOKEN: "deploy", NTFY_TOPIC: "topic" };
-  assert.deepEqual(grantedSecrets(runSecrets(secrets, false), ["HOST_DEPLOY_TOKEN", "NTFY_TOPIC", "HOST_OTHER"], name => name in secrets),
-    { NTFY_TOPIC: "topic", EFFECT_CI_ENV: "NTFY_TOPIC", EFFECT_CI_ENV_WITHHELD: "HOST_DEPLOY_TOKEN", EFFECT_CI_ENV_UNSET: "HOST_OTHER" });
+  const secrets = { HOST_DEPLOY_TOKEN: "deploy", API_KEY: "key" };
+  assert.deepEqual(grantedSecrets(runSecrets(secrets, false), ["HOST_DEPLOY_TOKEN", "API_KEY", "HOST_OTHER"], name => name in secrets),
+    { API_KEY: "key", EFFECT_CI_ENV: "API_KEY", EFFECT_CI_ENV_WITHHELD: "HOST_DEPLOY_TOKEN", EFFECT_CI_ENV_UNSET: "HOST_OTHER" });
   assert.deepEqual(grantedSecrets(runSecrets(secrets, true), ["HOST_DEPLOY_TOKEN"], none),
     { HOST_DEPLOY_TOKEN: "deploy", EFFECT_CI_ENV: "HOST_DEPLOY_TOKEN" });
-  assert.equal(needsLanded(["NTFY_TOPIC"]), false);
+  assert.equal(needsLanded(["API_KEY"]), false);
   assert.equal(needsLanded(["HOST_NAME"]), true);
   assert.equal(needsLanded(["CLOUDFLARE_API_TOKEN"]), true);
 });

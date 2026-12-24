@@ -17,6 +17,7 @@ import {
 import AgentDirective from "@/components/AgentDirective.astro";
 import { SearchDialog } from "@/components/ui/search";
 import NimbusHead from "@cloudflare/nimbus-docs/components/NimbusHead.astro";
+import ExactTitle from "@/components/ExactTitle.astro";
 import WebMCP from "@/components/WebMCP.astro";
 import type { BasePageProps } from "@cloudflare/nimbus-docs/types";
 
@@ -36,6 +37,9 @@ const {
   apiVersion,
   coordinate,
 } = Astro.props;
+
+const isHome = entryId === "index";
+const Head = isHome ? ExactTitle : Fragment;
 
 const lang = config.locale ?? "en";
 // Per-page agent-index pointer. For pages in non-primary or version
@@ -122,6 +126,7 @@ const resolvedMarkdownUrl =
       })();
     </script>
 
+    <Head {...(isHome ? { title } : {})}>
     <NimbusHead
       title={title}
       description={description}
@@ -136,6 +141,7 @@ const resolvedMarkdownUrl =
       apiVersion={apiVersion}
       coordinate={coordinate}
     />
+    </Head>
     <ClientRouter />
   </head>
   <body class="min-h-screen bg-background text-foreground antialiased">

@@ -69,7 +69,7 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 - A Cloudflare account on the Workers Paid plan (Containers).
 - Zero Trust: setup creates the account's Zero Trust organization if it has none,
   and leaves an existing one as it is.
-- Node 24.11+ and Git. No Docker: runs use the Cloudflare-managed
+- Node 22.19+ and Git. No Docker: runs use the Cloudflare-managed
   `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf), installed above and
   signed in with `cf auth login`.
@@ -195,7 +195,7 @@ For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFF
 | --- | --- |
 | A new host | `ci setup`: every member of the Cloudflare account, whatever their role, and you |
 | A teammate | [Add them to the account](https://developers.cloudflare.com/fundamentals/manage-members/manage/) |
-| Someone outside it | `ci setup --email them@example.com` |
+| Someone outside it | `ci setup --email them@example.com`: they sign in with a code by email |
 | Only people you name | `ci setup --no-members --email you@example.com` |
 | A host set up with a list of emails | keeps it, until `ci setup --members` |
 
@@ -207,7 +207,8 @@ Added the One-time PIN login, which emails a code, to this account.
 Who may sign in to effect-ci is now: every member of this Cloudflare account, them@example.com, you@example.com; added them@example.com
 ```
 
-Setup asks the same before it adds the Cloudflare login, which members need. Without it, a new host is yours only.
+Setup asks the same before it adds the Cloudflare login, which members need: on a new host, and on one with a list of
+emails when some of them are in the account. Without it, a new host is yours only. `ci teardown` removes neither login.
 
 `--email` names everyone outside the account: repeat it for each. Remove someone, there or in the
 Cloudflare dashboard, and they stay out: only these flags change the list. A session they already have ends within 24 hours.
@@ -301,18 +302,18 @@ Background processes end with the check that started them, and an install's end 
 That is as many vCPUs as a public GitHub `ubuntu-latest` runner has. Their speed depends on the
 machine Cloudflare picks. Memory and disk are billed on what a container is given, used or not.
 
-A check that needs more asks for it on its step:
+A step that needs more gets another size provided, as any layer. Around `CI.all([…])` it is for each step in it:
 
 ```ts
 export const test = CI.step("test", function* () {
   const workspace = yield* install
   return yield* workspace.exec("pnpm test")
-}, { memory: "8 GiB" })
+}).pipe(Effect.provide(CI.container({ memory: "8 GiB" })))
 ```
 
-A check's container gets the most `memory` any step it runs asks for, from
-1 to 12 GiB. A command killed for memory (exit 137), or a container that dies
-without a result, fails the check with a message to set `memory`. The host does
+The innermost size counts, from 1 to 12 GiB. Steps that share a container get the largest. A size a host
+can't give, such as one ci.ts only comes to after a command, stops the step and says so. A command killed for memory (exit 137), or a container that dies
+without a result, fails the check with a message to give it more. The host does
 not retry it.
 
 `EFFECT_CI_INSTANCE_TYPE` replaces the default with a named size for every check:
@@ -392,7 +393,7 @@ Each push streams the commit's run back as `remote:` lines until it finishes.
 The default branch moves only to a commit that passed. Any other branch is stored first
 and may fail: only `ci push` exits 1 then, not `git push` (see
 [Push to your host](../../packages/cli/README.md#push-to-your-host)). A run that
-reaches `approval.request(…)` prints the request and a link to answer it in Cloudflare's dashboard;
+reaches `approval.request(…)` prints the request and the link to its page;
 `effect-ci push` also asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
 
@@ -478,12 +479,11 @@ git push origin my-branch             # the helper trades the service token for 
 > This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
 > run with `--force` or pipe the step through `CI.always`.
 
-The host can reuse a step one of its own runs already passed for the same traced
-files, with no configuration: zero-config scripts (`ci run lint`, `ci run build`…)
-and every step that runs a package.json script with `workspace.exec("pnpm lint")`.
-That runs through Vite+, which traces what it reads and writes. A step that wrote
-nothing is skipped on its receipt; a step that wrote files is restored from the
-Vite+ task cache. Only
+The host reuses a step that one of its own runs already passed, with no
+configuration, while nothing the step read has changed. The host traces every file
+the step reads, and keeps the pass and that list in its own record (a Durable
+Object). It compares the list with each new commit before it starts a container, so
+a reused step starts none. The record isn't signed: only the host can write to it. Only
 `CI.always` steps run every time
 ([CI.always](../../packages/ci/ALWAYS.md)):
 
@@ -494,24 +494,20 @@ export const lint = CI.step("lint", function* () {
 });
 ```
 
-1. A whole-project host run reports what Vite+ traced each passing check reading:
-   a SHA-256 for each file the trace saw it read, its directory listings and env vars.
-2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY` (`host-run:<run>`). Setup
-   generates that key once, as a Worker secret. The receipt binds the repository,
-   the check, the evidence digest, and the run.
-3. When the merge queue lands that commit, the default branch's run of it prints
-   `◆ lint … verified by the receipt for host-run:…` instead of running lint again.
+When the merge queue lands a commit, the default branch's run of it takes the queue's passes:
 
-A receipt counts for one commit: its merge-queue run writes it, and the default
-branch's run of that same commit reads it. No other run writes or reads any. The
-evidence comes from the run's own container, where the project's code runs beside
-the CLI that reports it, so a branch could forge it. The queue therefore runs every
-check again, unless an earlier commit that landed passed it there with the same inputs, or
+```
+remote: effect-ci: ⚡ lint: reused from 1de112c: same commit
+```
+
+The queue runs a check again unless an earlier commit that landed passed it with the same inputs, or
 the branch whose files are landing passed it, and nothing it read changed since the commit it
 ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
-branch. When main moved, the files differ, and the check runs if anything it reads changed since it
-last passed on main.
-The price: someone who can push could fake a pass on a branch, and main would take it, even when
+branch. When main moved, the queue rebases the commit, and a check runs only if main changed something it read.
+A deploy on main ships the files the build wrote on the branch or in the queue
+([what makes a build run again](../../packages/ci/ALWAYS.md#what-makes-a-build-run-again)).
+The price: the project's code runs beside the tracer, so someone who can push could fake a pass on a
+branch, and main would take it, and ship the files of such a build, even when
 the commit that faked it is gone from the final diff. Later commits can keep reusing it until
 something makes the check run: `--force`, another command, image or dependencies, or a new
 effect-ci version.
@@ -519,9 +515,13 @@ The branch's pass doesn't count for a check that uses the event, reads the commi
 or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.
 
-Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
-files: an older receipt or cached result would match again, skip the deploy and
-leave B live.
+A rollback deploys. Land A, land B, then revert to A's files: A's pass matches again, but B
+changed what the deploy read in between, so the deploy runs and B doesn't stay live.
+
+A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
+Only there can Vite+ trace a package script itself: inside a check the host traces, it can't. For such a
+script the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
+that same commit reads it.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
@@ -529,10 +529,15 @@ commit the branch ran since then. A check that asks Git only for its commit's na
 reused too, and its output keeps the earlier name. It runs on every commit if it reads the
 commit's message or history, is granted a secret, asks for an approval or waits for one.
 
+A check that ran a Docker container runs again when any file of the commit changed: the host can't see what the
+container read (`docker run -v`, a Compose mount). With a secret or an approval it runs on every commit. One that only builds an image counts what the build was sent.
+Known limit: a container that has the whole checkout and reads the commit's message or author from `.git` is still
+reused on a commit with the same files.
+
 ### Variables
 
 A command, an install and `ci.ts` itself get the image's `PATH`, `HOME` and the same constants on every host:
-`CI=true`, `LANG=C.UTF-8`, `TZ=UTC`, `TERM=dumb`, and `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, which turn tools' telemetry
+`CI=true`, `USER=node`, `LOGNAME=node`, `SHELL=/bin/bash`, `LANG=C.UTF-8`, `TZ=UTC`, `TERM=dumb`, and `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, which turn tools' telemetry
 off. Everything else a step declares, and a changed value runs only that step again:
 
 ```ts
@@ -546,7 +551,7 @@ setting: set them in the script, or list them in the task's `cache.untrackedEnv`
 
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
-own passes never count for another branch, and in the merge queue only for that same commit.
+own passes never count for another branch, and in the merge queue only when that branch's files land.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
@@ -567,10 +572,9 @@ A run started by hand (`POST /runs`) is always forced: every check runs, whateve
 passed before, and its result replaces the saved one. Rerunning an older commit
 ships that commit again.
 
-Only the host's own runs produce receipts. `effect-ci run` on a developer's or
+Only the host's own runs are in its record. `effect-ci run` on a developer's or
 agent's machine runs every check there, with its Vite+ cache, and never submits
-evidence, so nothing it does can make the host skip a check. Receipts an older
-host issued for an agent's pass are no longer trusted.
+evidence, so nothing it does can make the host skip a check.
 
 Reads inside `node_modules` are not compared file by file. The lockfile's digest and
 the package manager version (`packageManager` or `devEngines.packageManager`) stand
@@ -695,8 +699,19 @@ A step that asks for it, with `CI.env("API_TOKEN")`, gets a placeholder. The val
 | to `api.example.com`, in a body | The placeholder: a service may keep a body and show it to anyone |
 | to any other host, after a redirect too | The placeholder |
 
-When it stays a placeholder, the output names the secret and says what to do.
+When it stays a placeholder, the output names the secret and says what to do. A deploy to Cloudflare's Workers or Pages that would
+upload one is stopped, and the step fails:
 
+- **A secret of the Worker** is set once on the Worker, not in CI. Take it out of the deploy, then run
+  `cf workers secrets update SENTRY_DSN --worker my-app`. A deploy keeps it. With Alchemy, deploy once without it first: that deploy
+  deletes a secret an earlier one uploaded.
+- **A value for the browser** isn't a secret: put it in a file of the project, such as `.env.production`, or write it in the command.
+- **Not seen:** another cloud, a container image, a compressed file, a file Cloudflare already has, and a value the build changed first.
+- `cf` tries a page file five more times before it stops, about 30 seconds.
+
+Good to know:
+
+- A step that writes the placeholder to a file passes, and the push names the file and the secret. An `.npmrc` works like that.
 - For a webhook, only the secret part is the secret: write `https://discord.com/api/webhooks/123/$DISCORD_TOKEN` and set `DISCORD_TOKEN`.
 - It works over HTTPS only. For a database, use its HTTP API if it has one: a password in a direct connection isn't filled in.
 - A new value reaches runs that start a few seconds later. To run the steps that use it now: `git commit --allow-empty -m "Rotate API_TOKEN" && ci push`.
@@ -715,6 +730,44 @@ Two more Worker secrets are for the host itself, not for steps. Setup keeps them
 | --- | --- |
 | `EFFECT_CI_EVENTS_SECRET` | Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Set by `ci setup` when it is in its environment. The host puts it in requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
+
+## Set up Slack
+
+Each question a run asks becomes one message in your channel:
+
+```text
+Ship to production?
+3 commits since the last deploy
+[Review]
+shop · main · 99e6ae4
+```
+
+**Review** opens the run's page on your host, where a person approves or rejects. The message then says
+`Approved by ada@example.com`, wherever the answer came from.
+
+1. [Create a Slack app](https://api.slack.com/apps) **From scratch**. Under **OAuth & Permissions**, add the bot scope
+   `chat:write` and install the app.
+2. Invite it to the channel: `/invite @your-app`.
+3. Give your host the bot token, which starts with `xoxb-`:
+
+   ```sh
+   ci secrets set SLACK_BOT_TOKEN --host slack.com
+   ```
+
+4. Name the channel in `.agents/ci.ts`:
+
+   ```ts
+   import * as Slack from "effect-ci/slack"
+
+   export default CI.workflow("ci", function* () {
+     // …
+   }).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))
+   ```
+
+- Nobody can answer in Slack itself. The run's page asks for a sign-in to your host.
+- If Slack takes no message, the run still waits, and the push says why, such as `not_in_channel`.
+- The token is for the host: a step that asks for `SLACK_BOT_TOKEN` gets nothing. Only a deploy step whose
+  Cloudflare token may change Workers could reach it, like every secret of the host.
 
 ## The workspace image
 
@@ -879,7 +932,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results. No run uses it now: Vite+ would bring back files a build deleted (its source maps, say). Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
+| R2 bucket `<worker>-cache` | The files builds wrote, for the deploy that ships them. Containers can't read it. Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 
@@ -899,8 +952,8 @@ Worker, its Durable Objects and container application, both Workflows, the push
 event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. Its Container images and snapshots go too:
-those of the container application in the record, and the images its runs built
-(`<worker>-ci-images`). Afterwards teardown looks at the account again. It says
+those of the container application in the record, those an earlier version of its
+Worker ran on, and the images its runs built (`<worker>-ci-images`). Afterwards teardown looks at the account again. It says
 "Removed" only when nothing by the host's names is left. Otherwise it lists what
 is, and what each can still do or cost. If it stops half way, run it again: it
 goes on from there. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`

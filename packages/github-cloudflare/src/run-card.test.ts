@@ -174,7 +174,55 @@ test("waiting and failure retain explicit state; successful parallel work retain
     approval: { title: "Review", summary: "Uncertain data" }, timestamp: "now" })
   assert.match(card.render({ statusOnly: true }).text, /^∗ demo · Release 10% · Awaiting review/)
   card.update({ type: "approval.resolved", workflowId: "demo", stepId: "Release 10%", requestId: "review", decision: "rejected", timestamp: "now" })
-  assert.match(card.render({ statusOnly: true }).text, /^✗ demo · Release 10%/)
+  assert.match(card.render({ statusOnly: true }).text, /^✗ demo · Review/)
+})
+
+test("Approve and Reject are in the channel message only while their question waits, each with its own; the thread has the steps", () => {
+  const card = new RunCard(identity)
+  const ask = (stepId: string, requestId: string, title: string) => card.update({ type: "approval.requested", workflowId: "ci", stepId, requestId, approval: { title }, timestamp: "now" })
+  const answer = (stepId: string, requestId: string, decision: "approved" | "rejected") => card.update({ type: "approval.resolved", workflowId: "ci", stepId, requestId, decision, timestamp: "now" })
+  const url = (requestId: string, token: string) => `https://ci.example/runs/test-run/approvals/${encodeURIComponent(requestId)}?token=${token}`
+  /** What the channel asks: each question, then what its Approve sends. */
+  const asked = () => card.render({ statusOnly: true }).blocks.flatMap((block: any) => block.type === "actions"
+    ? [JSON.parse(block.elements[0].value)] : block.text?.type === "plain_text" ? [block.text.text] : [])
+  ask("web", "ci:web/1", "Ship web?"); ask("api", "ci:api/1", "Ship api?")
+  assert.deepEqual(asked(), [])
+  // The first question's address comes after the second question: it still belongs to the first.
+  card.setReviewUrl(url("ci:web/1", "WEB")); card.setReviewUrl(url("ci:api/1", "API"))
+  assert.deepEqual(asked(), ["Ship web?", { instanceId: "test-run", requestId: "ci:web/1", token: "WEB" }, "Ship api?", { instanceId: "test-run", requestId: "ci:api/1", token: "API" }])
+  assert.doesNotMatch(card.render({ statusOnly: true }).text, /WEB|API/)
+  assert.deepEqual([card.render({ onlyStep: "web" }).text, card.render({ onlyStep: "web" }).blocks.length], ["∗ web", 1], "its question is in the channel")
+  answer("web", "ci:web/1", "approved")
+  assert.deepEqual(asked(), ["Ship api?", { instanceId: "test-run", requestId: "ci:api/1", token: "API" }])
+  assert.match(card.render({ statusOnly: true }).text, /^∗ ci · Ship api\? · Awaiting review/)
+  answer("api", "ci:api/1", "rejected")
+  assert.match(card.render({ statusOnly: true }).text, /^✗ ci · Ship api\?/)
+  assert.equal(card.render({ onlyStep: "api" }).text, "✗ Ship api? · rejected\n✗ api")
+  assert.deepEqual(asked(), [])
+  ask("docs", "ci:docs/1", "Ship docs?"); card.setReviewUrl(url("ci:docs/1", "DOCS"))
+  card.update({ type: "workflow.completed", workflowId: "ci", conclusion: "failure", timestamp: "now" })
+  assert.deepEqual(asked(), [])
+})
+
+test("a step's reply says how its question was answered, and its time leaves out the wait; a question of the workflow itself is no step", () => {
+  const card = new RunCard(identity), at = (seconds: number) => new Date(1765900000000 + seconds * 1000).toISOString()
+  const asks = (stepId: string, requestId: string, from: number, to: number, actor: string) => {
+    card.update({ type: "approval.requested", workflowId: "ci", stepId, requestId, approval: { title: "Ship it?" }, timestamp: at(from) })
+    card.update({ type: "approval.resolved", workflowId: "ci", stepId, requestId, title: "Ship it?", decision: "approved", actor, timestamp: at(to) })
+  }
+  const step = (stepId: string, status: "running" | "complete", seconds: number) => card.update({ type: "step.status", workflowId: "ci", stepId, status, optional: false, timestamp: at(seconds) })
+  step("deploy", "running", 0); asks("deploy", "1", 5, 3605, "<!channel>"); step("deploy", "complete", 3612)
+  assert.equal(card.render({ onlyStep: "deploy" }).text, "✓ Ship it? · approved by &lt;!channel&gt;\n✓ deploy · 12s")
+  asks("ci approval", "2", 3612, 3700, "slack:T1:U1"); step("ci approval", "complete", 3700)
+  assert.equal(card.render({ onlyStep: "ci approval" }).text, "✓ Ship it? · approved in Slack")
+})
+
+test("a host that takes no clicks from Slack keeps the question in its step's reply", () => {
+  const card = new RunCard({ ...identity, slackApprovalsEnabled: false })
+  card.update({ type: "approval.requested", workflowId: "ci", stepId: "web", requestId: "review", approval: { title: "Ship web?" }, timestamp: "now" })
+  card.setReviewUrl("https://ci.example/runs/test-run/approvals/review?token=WEB")
+  assert.doesNotMatch(JSON.stringify(card.render({ statusOnly: true })), /Ship web|WEB/)
+  assert.equal(card.render({ onlyStep: "web" }).text, "∗ web\nShip web?")
 })
 
 test("reverted presentation omits skipped checks without deleting semantic history", () => {

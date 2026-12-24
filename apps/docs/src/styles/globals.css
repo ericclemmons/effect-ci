@@ -24,6 +24,12 @@
 :root {
 	color-scheme: light;
 
+	/* The one orange: the logo's, the same in light and dark. Text and icons on it are white, bold and not small (Eric, review 12). */
+	--orange: #f38020;
+	--on-orange: #fff;
+	/* What has passed: the outline of a finished step, its ✓. The tint is this colour at 14%. */
+	--done: #1a7f37;
+
 	/* Surfaces (paired with foregrounds for contrast) */
 	--nb-background: oklch(0.99 0 0);
 	--nb-foreground: oklch(0.21 0 0);
@@ -155,6 +161,7 @@
 
 /* ---- Dark mode ---- */
 [data-mode="dark"] {
+	--done: #3fb950;
 	color-scheme: dark;
 
 	--nb-background: oklch(0.085 0 0);
@@ -809,3 +816,10 @@ figure.graphviz svg { max-width: 100%; height: auto; }
 figure.graphviz text { fill: currentColor; }
 figure.graphviz :is(.node, .edge) :is(path, polygon, ellipse) { stroke: currentColor; }
 figure.graphviz .edge polygon { fill: currentColor; }
+
+/* How many times faster, on the homepage: white on the logo's orange (Eric, review 12). */
+.gain-pill { display: inline-block; padding: .12em .5em; border-radius: 999px; background: var(--orange); color: var(--on-orange); font-style: normal; font-weight: 750; line-height: 1.25; white-space: nowrap; }
+
+/* The homepage's one tooltip (tip.client.ts): at once, on every [data-tip]. */
+.tip { position: fixed; z-index: 60; top: 0; left: 0; max-width: min(20rem, calc(100vw - 16px)); padding: .45rem .65rem; border-radius: 6px; background: var(--nb-foreground); color: var(--nb-background); font-size: .8rem; font-weight: 550; line-height: 1.35; box-shadow: 0 6px 18px -6px rgb(0 0 0 / .4); pointer-events: none; }
+.tip[hidden] { display: none; }

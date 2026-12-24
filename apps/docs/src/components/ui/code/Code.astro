@@ -22,7 +22,9 @@ const userTransformers = themed.transformers ?? [];
 const props = {
   ...themed,
   transformers: defaultCodeTransformers({
-    beforeTitleTransformers: userTransformers,
+    // GitHub's theme has an orange of its own for parameters. The page has one orange (Eric, 2026-12-23), so they are plain text.
+    // The whole result, so the types a name shows are done as well.
+    beforeTitleTransformers: [...userTransformers, { name: "one-orange", postprocess: html => html.replace(/(--shiki-light:)#E36209/gi, "$1#24292E").replace(/(--shiki-dark:)#FFAB70/gi, "$1#E1E4E8") }],
   }),
 };
 // One boundary cast back to Astro's own `<Code>` props. Everything above is

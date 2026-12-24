@@ -104,9 +104,9 @@ export default CI.workflow("x", function* () { yield* CI.Workspace.local(".").ex
       return (await readFile(join(root, "env.txt"), "utf8")).split("\n").filter(line => line && !/^(_|PWD|OLDPWD|SHLVL|__CF_USER_TEXT_ENCODING|FSPY_PAYLOAD)=/.test(line))
     }
     const plain = await run({})
-    assert.ok(plain.includes("CI=true") && plain.includes("TZ=UTC") && plain.includes(`PATH=${process.env.PATH}`), plain.join("\n"))
+    assert.ok(plain.includes("CI=true") && plain.includes("TZ=UTC") && ["USER=node", "LOGNAME=node", "SHELL=/bin/bash"].every(line => plain.includes(line)) && plain.includes(`PATH=${process.env.PATH}`), plain.join("\n"))
     assert.deepEqual(await run({ API_URL: "https://image.example", NODE_ENV: "test", CLOUDFLARE_REGION: "x", GITHUB_REF: "refs/heads/x",
-      LANG: "de_DE.UTF-8", TZ: "Asia/Tokyo", EFFECT_CI_IMAGE: "default", EFFECT_CI_HOST_NAME: "host" }), plain)
+      LANG: "de_DE.UTF-8", TZ: "Asia/Tokyo", USER: "root", LOGNAME: "root", SHELL: "/bin/sh", EFFECT_CI_IMAGE: "default", EFFECT_CI_HOST_NAME: "host" }), plain)
     // The task cache's address goes along: it belongs to this run alone.
     assert.deepEqual(await run({ VP_REMOTE_CACHE_URL: "http://cache.ci" }), [...plain, "VP_REMOTE_CACHE_URL=http://cache.ci"].sort())
   } finally { await rm(root, { recursive: true, force: true }) }
@@ -190,6 +190,11 @@ export default CI.workflow("x", function* () { yield* CI.step("publish", functio
       const unknown = await run(host)
       assert.deepEqual([unknown.status === 0, unknown.ran], [false, false], unknown.output)
     }
+    // The host posts to Slack with this one itself: landing would not give it to a step.
+    await write('CI.env("SLACK_BOT_TOKEN")')
+    const slack = await run({ ...host, EFFECT_CI_ENV_WITHHELD: "SLACK_BOT_TOKEN" })
+    assert.deepEqual([slack.status === 0, slack.ran], [false, false], slack.output)
+    assert.match(slack.output, /SLACK_BOT_TOKEN is the host's own/); assert.doesNotMatch(slack.output, /landed/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

@@ -1,0 +1,29 @@
+0.58	⚡ checkout  reused
+0.77	  install │ added 81 packages, and audited 82 packages in 2s
+0.77	  install │ 21 packages are looking for funding
+0.77	  install │   run `npm fund` for details
+0.77	  install │ found 0 vulnerabilities
+0.77	  install │ npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+0.77	  install │ npm warn install-scripts   fsevents@2.3.3 (install: (install scripts present))
+0.77	  install │ npm warn install-scripts
+0.77	  install │ npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+0.77	⚡ install  reused
+0.94	▸ build  $ vp run build
+0.99	  build   │ $ tsc ⚡ cached
+1.00	  build   │ ---
+1.00	  build   │ vp run: cache hit, 610ms saved.
+1.02	⚡ build  reused
+1.15	▸ deploy  $ vp run deploy
+1.20	  deploy  │ $ cf deploy
+1.21	  deploy  │ cf deploy: a stand-in, nothing was sent
+1.24	✓ deploy  0.2s
+1.25	
+1.25	✓ passed in 1.2 s                                               ran 1 · reused 2
+1.25	
+1.25	  ⚡ install  reused: inputs unchanged
+1.25	  ⚡ build    reused: inputs unchanged
+1.25	  deploy  0.2 s                                                     ███████████
+1.25	
+1.25	ci profile · every call
+1.25	
+1.25	Looks stale? --force runs everything again

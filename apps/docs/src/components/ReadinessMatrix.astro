@@ -1,11 +1,11 @@
 ---
-import { features, environments, exampleFiles, checkApp, checkNames, products } from "../compatibility.mjs"
+import { features, environments, exampleFiles, checkNames, products } from "../compatibility.mjs"
 import { join, posix } from "node:path"
 import { existsSync, readFileSync } from "node:fs"
 import { getCollection } from "astro:content"
 import { documentationId, href, repository } from "../repository.mjs"
 import coverage from "../../../../examples/COVERAGE.md?raw"
-import { cellResult, hostedResult, validateHosted, validateSnapshot } from "../readiness.mjs"
+import { cellResult, validateSnapshot } from "../readiness.mjs"
 import readiness from "../../.cloudflare/state/readiness.json"
 import { Code } from "./ui/code"
 import { TabItem, Tabs } from "./ui/tabs"
@@ -30,17 +30,16 @@ function featureHref(link) {
   return href(id) + (fragment ? `#${fragment}` : "")
 }
 const snapshot = validateSnapshot(readiness)
-// Hosted evidence comes from recipe runs on the Effect CI host, not GitHub checks.
-const hostedFile = join(root, "apps/docs/.cloudflare/state/hosted.json")
-const hosted = validateHosted(existsSync(hostedFile) ? JSON.parse(readFileSync(hostedFile, "utf8")) : null)
+// Results from GitHub checks, in the order of `environments`.
+const environmentLabels = ["Workflow run", "Local", "On GitHub Actions"]
 const results = groups.map(group => ({ ...group, id: group.title.toLowerCase().replaceAll(" ", "-"), rows: group.rows.map(row => ({ ...row,
-  results: row.cells.map((applicable, index) => !applicable ? undefined :
-    environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
-    cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
+  // A check that didn't run on this commit says nothing, so it shows no result.
+  results: environmentLabels.map((_, index) => row.cells[index] &&
+    cellResult(snapshot, checkNames(row.recipe, environments[index]), "github-actions")).map(result => result?.reported && result),
 })) }))
+const checked = results.some(group => group.rows.some(row => row.results.some(Boolean)))
 const utc = (date) => new Date(date).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
 const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(path) ? "yaml" : "ts"
-const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted"]
 ---
 <section id="readiness-title" class="readiness" aria-label="Feature readiness" data-readiness>
   <nav aria-label="Feature goals">
@@ -66,7 +65,6 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
               {row.results.map((result, index) => (index === 0) === (product.id === "github") && result &&
                 <a href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
                   {result.passing ? "🟢" : result.failing ? "🔴" : "—"} {environmentLabels[index]}
-                  {environmentLabels[index] === "Hosted" && result.reported && <> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt).slice(0, 10)}</time></>}
                 </a>)}
             </div>
             <Tabs class="source-tabs">
@@ -77,12 +75,12 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
               </TabItem>)}
             </Tabs>
           </div>)}
+          <a class="folder" href={`${repository}/tree/main/examples/${row.recipe}`}>examples/{row.recipe}</a>
         </div>
       </details>)}
     </>)}
   </div>
-  <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>.
-    Hosted: {hosted ? <><a href={`${repository}/commit/${hosted.sha}`}>{hosted.sha.slice(0, 7)}</a> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt)}</time></> : "not collected"}.</p>
+  {checked && <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>.</p>}
 </section>
 <style>
   :global(#main-content > div:has([data-readiness])) { max-width: min(100%, 110rem); }
@@ -107,11 +105,14 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
   .compare { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0 0 .75rem; background: var(--nb-border); border: 1px solid var(--nb-border); }
   .compare::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 2px 4px rgb(0 0 0 / .05); }
   .implementation { min-width: 0; display: flex; flex-direction: column; background: var(--nb-card); }
+  .folder { text-decoration: underline; text-underline-offset: .2em; grid-column: 1 / -1; padding: .5rem .75rem; background: var(--nb-card); font-size: .8125rem; }
   .implementation-head { display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem .75rem; font-size: .8125rem; }
   .implementation :global([data-nb-tabs]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .implementation :global([data-nb-tabs-list]) { padding-inline: .25rem; }
   .implementation :global([data-nb-tabs] > .mt-3) { flex: 1; display: flex; flex-direction: column; margin-top: 0; }
   .implementation :global([data-nb-tabs-content]:not([hidden])) { flex: 1; display: flex; flex-direction: column; }
+  /* The file hangs on its tabs. */
+  :global(.source-tabs > div:last-child) { margin-top: 0; }
   .source { flex: 1; display: flex; flex-direction: column; }
   .source :global(figure) { flex: 1; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; background: transparent; }
   .source :global(pre) { flex: 1; max-height: 32rem; overflow: auto; font-size: .75rem; line-height: 1.5; margin: 0; border: 0; border-radius: 0; }

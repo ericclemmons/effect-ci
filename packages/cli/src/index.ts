@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { followRun, hostSteps, localRuns, localTimeline, neededBy, runJson, stepNamed, type EndedRun, type RunRecord } from "./run-record.ts"
@@ -20,14 +21,17 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import { nodeRequest, nodeSatisfies } from "@effect-ci/ci/project-node"
 import { nodeFolders } from "@effect-ci/ci/project-node-install"
 import * as Cause from "effect/Cause"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Result from "effect/Result"
+import * as Fiber from "effect/Fiber"
 import type { Logger } from "effect/Logger"
 import { CurrentLogAnnotations, CurrentLoggers, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
-import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
-import { keepPassedSteps, passedSteps, rollbacksOf } from "./passed-steps.ts"
+import { answerPushApproval, sendDecision, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
+import { broughtStep, keepPassedSteps, keepReturned, passedSteps, rollbacksOf } from "./passed-steps.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { runLogin } from "./login.ts"
 import { hostRepoName, projectHost } from "./project-host.ts"
@@ -37,12 +41,16 @@ import { cliVersion } from "./version.ts"
 import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
 import { changedVariables } from "./changed-variables.ts"
+import { handedValues } from "./handed-values.ts"
 import { stepsAhead } from "./steps-ahead.ts"
+import { eachOnce, formatPlans, plannedEvents, runsFor, type EventPlan } from "./plan-events.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
 export interface Program {
   readonly requiresTarget?: boolean
+  /** Without a ci.ts, the scripts a push runs: what a host's `--step` was planned among. */
+  readonly usual?: ReadonlyArray<string>
   /** What `ci run <target>` can select: exported steps and workflows. */
   readonly steps?: Readonly<Record<string, unknown>>
   readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
@@ -105,7 +113,8 @@ type Target = Effect.Effect<unknown, unknown, any> | CI.Workflow<unknown>
 const runTargets = (steps: Program["steps"]): Readonly<Record<string, Target>> =>
   Object.fromEntries(
     Object.entries(steps ?? {}).flatMap(([name, value]): Array<[string, Target]> =>
-      CIInternal.isStep(value) || (name !== "default" && CIInternal.isWorkflow(value)) ? [[name, value]] : []),
+      CIInternal.isStep(value) || (name !== "default" && CIInternal.isWorkflow(value)) ? [[name, value]] :
+        CIInternal.pipedStep(value) ? [[name, value as Target]] : []),
   )
 
 const agentEnvironment = await determineAgent().catch(() => ({ isAgent: false }))
@@ -280,33 +289,53 @@ const pushThroughHost = async (options: {
   /** A branch pushed alongside: its own run streams too, but never decides this command's result. */
   readonly alongside?: string
 }) => {
-  const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
+  const { root, target, env, format, connection, refspecs } = options
   const began = Date.now()
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal, waited) => answerPushApproval(approval, {
+  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal, waited, typed) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive,
-    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
+    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited, typed,
     // The result of a job in GitHub Actions is the run's, so that push follows it to the end.
   }), interactive || process.env.GITHUB_ACTIONS === "true"))
+  await reportPush(options, result, began)
+}
+
+/** The host's words for how a run it followed ended. */
+const verdictOf = ({ lines }: PushResult) => lines.filter(line => /^(?:[✓✗] .*: checks (?:passed|failed)|↷ .*: (?:replaced|superseded) by )/.test(line)).at(-1)
+
+/** What a push says once its runs ended, or wait for a person: its result, for a reader and as JSON. */
+const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "root" | "format" | "connection" | "revision" | "branch" | "alongside"> & { readonly command: "push" | "merge" | "approve" | "reject" },
+  result: PushResult, began: number, answer?: object) => {
+  const { root, format, connection, command, revision, branch, alongside } = options
   // Also of a push that failed.
   await rememberPush(root, revision, result)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
+  // Below it, the first error of each failed check.
+  const after = failed ? result.lines.slice(result.lines.indexOf(failed) + 1) : [], end = after.findIndex(line => !line.startsWith("  "))
+  const errors = end < 0 ? after : after.slice(0, end)
   const superseded = failed ? undefined : result.lines.find(line => /^↷ \S+ [0-9a-f]{7}: superseded by [0-9a-f]+$/.test(line) && !(alongside && line.startsWith(`↷ ${alongside} `)))
   const ok = result.status === 0 && !failed && !superseded, run = await pushedRun(result, ok, Date.now() - began, superseded !== undefined)
   // One that never reached a run is only Git's answer.
-  if (format === "text" && run.id) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+  // An answer's push only follows a run that others started: their waterfall isn't its own.
+  if (format === "text" && run.id && !answer) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
   const last = result.checks?.last
-  const facts = { command, branch, revision, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
+  /** How the run ended, in the host's words: none while it waits for another answer. */
+  const verdict = answer && verdictOf(result)
+  const facts = { command, branch, revision, ...answer, ...(verdict ? { verdict } : {}), ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   // This commit has no verdict of its own: not a pass, though nothing failed.
   if (superseded && result.status === 0)
     throw new CliFailure("CI_SUPERSEDED", ExitCode.workflowFailure, superseded, { lines: result.lines, ...approvals }, { ...facts, ...more })
   if (result.status !== 0 || failed) {
-    const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
+    const message = failed ? [failed, ...errors].join("\n") : (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
       result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { lines: result.lines, ...approvals }, { ...facts, ...more })
   }
+  // An answer's exit code is the run's: without a result, it is not a pass.
+  if (answer && !verdict)
+    throw new CliFailure("CI_RUN_UNFINISHED", ExitCode.workflowFailure, `${revision.slice(0, 7)} on ${branch} ${result.approvals.length ? `waits for another answer: ${result.approvals.map(({ title }) => title).join(", ")}`
+      : "hasn't ended yet, so whether it passes isn't known. The same command follows it again"}`, { lines: result.lines, ...approvals }, { ...facts, ...more })
   const overBudget = await budgetsAfterPush(root, connection, result.lines)
   if (format === "text") for (const failure of overBudget ?? []) console.error(`effect-ci: ✗ budget: ${failure}`)
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 2, ok: true, ...facts, ...approvals, ...(overBudget?.length ? { overBudget } : {}), ...more }))
@@ -413,6 +442,36 @@ const commitRuns = async (connection: ReturnType<typeof hostConnection>, root: s
   const branches = new Set(["main", clonedDefaultBranch(root), gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")])
   const ids = [artifactsRunId(repo, revision), queueRunId(repo, revision), ...[...branches].flatMap(branch => branch ? [landedRunId(repo, branch, revision)] : [])]
   return (await Promise.all(ids.map(async id => ({ id, events: await runEvents(connection, id, AbortSignal.timeout(10_000)).catch(() => []) })))).filter(run => run.events.length)
+}
+
+/** `ci ssh <check> [-- <command>]`. Its exit code is the command's. */
+const runSsh = async (input: ReadonlyArray<string>, cwd: string, chosen: (format: OutputFormat) => void): Promise<void> => {
+  const { ssh, sshHelp } = await import("./ssh.ts"), usage = "Use ci ssh <check> [--yes] [-- <command>]", split = input.indexOf("--")
+  const [own, command] = split < 0 ? [input, []] : [input.slice(0, split), input.slice(split + 1)]
+  const { values, positionals } = (() => {
+    try { return parseArgs({ args: [...own], options: { format: { type: "string" }, yes: { type: "boolean" }, to: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }) }
+    catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`) }
+  })()
+  if (values.help) return console.log(sshHelp)
+  if (values.format === "text" || values.format === "json") chosen(values.format)
+  const [check] = positionals
+  if (!check || positionals.length > 1 || split >= 0 && !command.length || values.format !== undefined && values.format !== "text" && values.format !== "json") throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, usage)
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci ssh runs inside a Git repository")
+  const connection = hostConnection(cwd), { origin } = new URL(connection.remoteUrl), name = values.to ?? hostRemoteName(root, connection), target = hostRemote(root, name, origin)
+  if (!target) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `This checkout was never pushed to ${origin}: ci push first`)
+  // A command's output is its own, also for an agent: JSON only when asked for.
+  const capture = values.format === "json" && command.length > 0
+  const result = await Effect.runPromise(ssh({ origin, headers: connection.requestHeaders, repo: target.repo, branch: gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD") ?? clonedDefaultBranch(root) ?? "main",
+    commits: git(root, "rev-list", "--first-parent", "--max-count=50", "HEAD").split("\n") }, { check, command, yes: values.yes === true, capture }).pipe(Effect.result))
+  if (Result.isFailure(result)) {
+    const { message, usage, refused } = result.failure
+    throw new CliFailure(usage ? "CI_USAGE_ERROR" : refused ? "CI_SSH_REFUSED" : "CI_REMOTE_FAILED", usage || refused ? ExitCode.usage : ExitCode.providerUnavailable, message)
+  }
+  const { exitCode, passed } = result.success
+  if (capture || passed && values.format === "json") console.log(JSON.stringify({ ok: exitCode === 0, command: "ssh", ...result.success }))
+  else if (passed) console.error(`${check} passed this time, nothing to open`)
+  process.exitCode = exitCode
 }
 
 const inColour = () => !!process.stdout.isTTY && process.env.NO_COLOR === undefined && process.env.FORCE_COLOR !== "0"
@@ -610,16 +669,18 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const name = values.to ?? hostRemoteName(root, connection)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  const remote = remoteHead(root, target, env)
+  const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  const remote = remoteHead(root, target, env, [current, values.into].filter(branch => branch !== undefined))
   const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
-  const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!current) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out the branch to merge")
   if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: ci push (or git push) lands it`)
   const head = git(root, "rev-parse", "HEAD")
   // An unpushed branch goes up with the merge, so the host has what lands.
-  const unpushed = gitFetch(root, target, `refs/heads/${current}`, env) !== head
-  const base = gitFetch(root, target, `refs/heads/${into}`, env)
+  const unpushed = remote?.at(current) !== head
+  // Each question to the host takes a second or more: it is asked for commits only when this clone lacks the one it needs.
+  const listed = remote?.at(into), here = listed !== undefined && gitOptional(root, "cat-file", "-e", `${listed}^{commit}`) !== undefined
+  const base = here ? listed : remote && !listed ? undefined : gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
       `${into} is at ${base.slice(0, 7)}, which ${current} does not contain. Rebase onto it (git pull --rebase ${name} ${into}), git push, and try again.`)
@@ -632,6 +693,94 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
     ...(unpushed ? { alongside: current } : {}) })
 }
 
+/** `ci approve <commit>.<question>`, `ci reject …`: pass on a person's answer to the question a commit's run waits on,
+ * then follow the run to its end. The same route and sign-in as the question `ci push` asks in a terminal. */
+const runAnswer = async (command: "approve" | "reject", input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const usage = `Use ci ${command} <commit>.<question> [--branch <branch>] [--to <git remote>]`
+  const { values, positionals } = (() => {
+    try { return parseArgs({ args: [...input], options: { format: { type: "string" }, branch: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }) }
+    catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`) }
+  })()
+  if (values.help) return console.log(`Usage: ci ${command} [<commit>[.<question>]] [--branch <branch>] [--to <git remote>] [--format=text|json]
+
+Pass on a person's ${command === "approve" ? "yes" : "no"} to the question a commit's run waits on, then follow the run
+to its end: exit 0 only when it passed. The push that asked prints the command, such as
+ci ${command} 7b3e19d.3fa92c. Without the question it answers nothing and lists the commands
+of those that wait. The commit's run on the protected branch comes first, then the
+checked-out branch's; --branch names another.`)
+  if (positionals.length > 1 || values.format !== undefined && values.format !== "text" && values.format !== "json") throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, usage)
+  const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
+  const [asked = "HEAD"] = positionals, began = Date.now(), [, named = asked, code] = /^(.+)\.([0-9a-f]{6})$/.exec(asked) ?? []
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `ci ${command} runs inside a Git repository`)
+  const connection = hostConnection(cwd), origin = new URL(connection.remoteUrl).origin
+  const name = values.to ?? hostRemoteName(root, connection)
+  const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
+  const env = hostGitEnvironment(origin)
+  const main = remoteHead(root, target, env)?.defaultBranch
+  // A new project's branch may be there before its protected branch.
+  if (!main && !values.branch) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch`)
+  const find = () => gitOptional(root, "rev-parse", "--verify", "--quiet", "--end-of-options", `${named}^{commit}`)
+  // The host may have landed it as another commit than the one pushed, which this clone doesn't have yet.
+  const revision = find() ?? (gitFetch(root, target, `refs/heads/${values.branch ?? main}`, env), find())
+  if (!revision) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `There is no one commit ${named} here or on ${values.branch ?? main}. ${usage}`)
+  const short = revision.slice(0, 7), current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  const branches = values.branch ? [values.branch] : [...new Set([main, current])].filter(branch => branch !== undefined)
+  for (const branch of branches) {
+    const stop = new AbortController()
+    // The run's lines wait until its first one has said what was answered.
+    let show = (line: string) => { held.push(line) }
+    const held: string[] = []
+    let answering: Promise<object> | undefined
+    const answer = async (id: string) => {
+      const { waiting, questions } = await (await import("./answer.ts")).questionsOf(`${origin}/runs/${id}/events`, connection.requestHeaders)
+      const chosen = questions.find(({ requestId }) => CIInternal.questionCode(id, requestId) === code)
+      if (!waiting.length)
+        return { answered: null, note: chosen ? `${chosen.title} for ${short} on ${branch} was answered before: nothing sent` : `Nothing waits for an answer for ${short} on ${branch}: nothing sent` }
+      if (!chosen || !waiting.includes(chosen)) {
+        const commands = waiting.map(({ title, stepId, requestId }) => ({ stepId, title, command: CIInternal.answerCommand(command, { commit: revision, ...(branch === main ? {} : { branch }), code: CIInternal.questionCode(id, requestId) }) }))
+        throw new CliFailure("CI_APPROVAL_UNNAMED", ExitCode.workflowFailure,
+          `Nothing was answered: ${chosen ? `${chosen.title} was answered before` : code ? `no question of ${short} on ${branch} is ${asked}` : "say which question"}. It waits on:\n${commands.map(({ title, command }) => `  ${title}  ${command}`).join("\n")}`, { waiting: commands })
+      }
+      const { requestId, title, stepId } = chosen, decision = command === "approve" ? "approved" : "rejected"
+      const { ok, late, status } = await sendDecision(new URL(`/runs/${id}/approvals/${encodeURIComponent(requestId)}`, origin), decision, { headers: connection.requestHeaders })
+      if (!ok && !late) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Could not record the answer (${status}): ${title} still waits`)
+      return ok ? { answered: { decision, title, stepId }, note: `${decision === "approved" ? "Approved" : "Rejected"}: ${title} for ${short} on ${branch}` } : { answered: null, note: `${title} for ${short} on ${branch}: ${late}` }
+    }
+    const shown = new Set<string>()
+    const follow = () => gitPush(root, target, [`HEAD:refs/effect-ci/follow/${branch}/${revision}`], env, false, undefined, true, { signal: stop.signal, line: line => {
+      const id = line.match(/: run https?:\/\/\S+\/runs\/([A-Za-z0-9_-]+)$/)?.[1]
+      if (id && !answering) {
+        answering = answer(id)
+        answering.then(({ note }: { note?: string }) => {
+          if (format !== "text") return
+          console.log(note)
+          show = line => process.stderr.write(`${line}\n`)
+          held.splice(0).forEach(show)
+        }, () => stop.abort())
+      }
+      // Followed again, the run says everything again.
+      if (!shown.has(line)) { shown.add(line); show(line) }
+    } })
+    let result = await follow()
+    if (!answering) {
+      if (result.lines.length || result.notFound) return reportPush({ root, format, connection, command, revision, branch }, result, began, {})
+      continue
+    }
+    const answered = await answering
+    // The host stops following a run that only waits for a person, also when the answer was still on its way.
+    for (let again = 0; again < 10 && result.status === 0 && !verdictOf(result) && (!result.approvals.length || result.approvals.some(({ asked }) => asked?.code === code)); again++) result = await follow()
+    // Answered: a host that doesn't know it yet would have the person asked again.
+    const others = result.approvals.filter(({ asked }) => asked?.code !== code)
+    if (others.length < result.approvals.length) {
+      const { last: _, ...checks } = result.checks ?? {}
+      result = { ...result, approvals: others, ...(result.checks ? { checks: checks as PushedChecks } : {}) }
+    }
+    return reportPush({ root, format, connection, command, revision, branch }, result, began, answered)
+  }
+  throw new CliFailure("CI_RUN_NOT_FOUND", ExitCode.workflowFailure, `${short} has no run on ${branches.join(" or ")}. Name the branch it was pushed to: ci ${command} ${short} --branch <branch>`)
+}
+
 interface ParsedInvocation {
   readonly command: "list" | "plan" | "run" | "doctor"
   readonly format: OutputFormat
@@ -642,6 +791,8 @@ interface ParsedInvocation {
   readonly step?: string
   /** Steps the run fails with, even where the one asked for goes on without them. */
   readonly needs: ReadonlyArray<string>
+  /** A host's plan says that `step` and `needs` are as ci.ts made them. */
+  readonly loaded: boolean
   /** Number of `-v` flags: 1 logs step details, 2 or more also logs debug details. */
   readonly verbose: number
   readonly force: boolean
@@ -702,6 +853,7 @@ const parseInvocation = (
         log: { type: "string" },
         step: { type: "string" },
         needs: { type: "string", multiple: true },
+        loaded: { type: "boolean" },
       },
       strict: true,
     })
@@ -746,6 +898,7 @@ const parseInvocation = (
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to ci run")
 
   const step = parsed.values.step as string | undefined
+  if (parsed.values.loaded && step === undefined) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--loaded only applies to ci run --step <id>")
   if (parsed.values.needs !== undefined && step === undefined) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--needs only applies to ci run --step <id>")
   if (step !== undefined && (command !== "run" || !step))
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--step takes the id of a step to run: ci run --step <id>")
@@ -772,6 +925,7 @@ const parseInvocation = (
     ...(target ? { target } : {}),
     ...(step === undefined ? {} : { step }),
     needs: (parsed.values.needs as ReadonlyArray<string> | undefined) ?? [],
+    loaded: parsed.values.loaded === true,
   }
 }
 
@@ -789,6 +943,9 @@ Usage:
                                 (on the default branch: it moves only once the commit passed)
   ci merge [-m <message>] [--into <branch>] [--to <git remote>]
                                 Squash this branch onto the default branch (pushing it first), only once it passed
+  ci approve <commit>.<question>  Pass on a person's yes to a question a run waits on, and follow the run
+  ci reject <commit>.<question>   The same with their no
+  ci ssh <check> [-- <command>]  Run a failed check of your last push again, and get into its machine
   ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
   ci oidc [--service https://your-ci-host]
   ci oidc -- <deploy command>
@@ -802,13 +959,13 @@ Usage:
   ci run path/to/workflow.ts [target]
   ci --workflow path/to/workflow.ts [run|plan|list] [target]
   ci --workflow path/to/package [run|plan|list] [target]
-  ci --env-file path/to/.env push  Load host settings (push, merge, profile, doctor, oidc)
+  ci --env-file path/to/.env push  Load host settings (push, merge, approve, profile, doctor, oidc)
 
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
   push    Run the commit on your host: the remote check before you merge
   run     Execute the default workflow here, or fan out to the selected exported steps
-  plan    Resolve the graph without executing commands
+  plan    Resolve the graph of each event without executing commands
   list    List runnable commands for this project
 
 Examples:
@@ -922,12 +1079,12 @@ export const loadProgram = async (
   // inferred workflow's working root identical to ordinary local discovery.
   if (lstatSync(selected.path).isDirectory()) {
     return { args: selected.args, path: join(selected.path, ".agents/ci.ts"),
-      program: inferJavaScriptProgram(selected.path) }
+      program: inferJavaScriptProgram(selected.path, parseInvocation(selected.args)) }
   }
   // Empty markers also work in CommonJS packages, where import otherwise yields default {}.
   if (basename(selected.path).startsWith("ci.") && readFileSync(selected.path, "utf8").trim() === "") {
     return { args: selected.args, path: selected.path,
-      program: inferJavaScriptProgram(projectRoot(selected.path)) }
+      program: inferJavaScriptProgram(projectRoot(selected.path), parseInvocation(selected.args)) }
   }
   reportCode(CIInternal.codeUsed)
   followWorkflowCode(pathToFileURL(selected.path).href)
@@ -943,7 +1100,7 @@ export const loadProgram = async (
     return {
       args: selected.args,
       path: selected.path,
-      program: inferJavaScriptProgram(projectRoot(selected.path)),
+      program: inferJavaScriptProgram(projectRoot(selected.path), parseInvocation(selected.args)),
     }
   }
 
@@ -974,8 +1131,20 @@ const projectName = (root: string): string => {
   return basename(root) || "ci"
 }
 
-/** `asked`: the names a run was asked for. */
-const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = []): Program => {
+/** Whether the project's scripts may run in another shell than `sh`. */
+const customShell = (root: string): boolean =>
+  Object.keys(process.env).some(name => /^p?npm_config_(script_shell|shell_emulator)$/i.test(name)) ||
+  [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
+
+/** The names Turborepo runs in this project: none unless it is Turborepo's root and names `turbo`. */
+const turboProject = (root: string, manifest: Parameters<typeof CIInternal.turboProject>[0]): CIInternal.TurboGoals => {
+  const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : undefined, jsonc = read("turbo.json") === undefined
+  try { return CIInternal.turboProject(manifest, read(jsonc ? "turbo.jsonc" : "turbo.json"), read("pnpm-workspace.yaml")) }
+  catch (error) { throw new CliFailure("CI_TURBO_CONFIG_INVALID", ExitCode.usage, `Cannot read turbo.json${jsonc ? "c" : ""}: ${error instanceof Error ? error.message : String(error)}`) }
+}
+
+/** `asked`: the names a run or a plan was asked for. */
+const inferJavaScriptProgram = (root: string, { targets, step, command }: Pick<ParsedInvocation, "targets" | "step" | "command">): Program => {
   const manifestPath = join(root, "package.json")
 
   if (!existsSync(manifestPath)) {
@@ -992,10 +1161,13 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [])
     readonly dependencies?: Readonly<Record<string, string>>
     readonly devDependencies?: Readonly<Record<string, string>>
   }
-  let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {} }
+  const scripts = manifest.scripts ?? {}, goals = turboProject(root, manifest)
+  // `--step` names one of a push's steps, and which scripts a script starts with depends on what else the push asks for.
+  const usual = CIInternal.usualScripts({ ...scripts, ...goals }), asked = targets.length || step === undefined ? targets : usual, runs = command === "run"
+  let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {}, known: [] }
   // A script's step is the same whatever vite.config.ts says. Under a tracer, as on a host, a script runs as itself, not
   // through Vite+: loading that file would take 0.6 s there and count as a file every check read.
-  const scriptsOnly = tracedEnvironment() && asked.length > 0 && asked.every(name => Object.hasOwn(manifest.scripts ?? {}, name))
+  const scriptsOnly = tracedEnvironment() && runs && asked.length > 0 && asked.every(name => Object.hasOwn(manifest.scripts ?? {}, name))
   if (!scriptsOnly && (manifest.dependencies?.["vite-plus"] || manifest.devDependencies?.["vite-plus"])) {
     const began = Date.now()
     try { tasks = vitePlusTasks(root) }
@@ -1004,20 +1176,27 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [])
         `Cannot discover Vite+ tasks. Install project dependencies and check vite.config.ts. ${error instanceof Error ? error.message : String(error)}`)
     } finally { CIInternal.recordCall("load vite.config.ts", began) }
   }
-  const names = [...Object.keys(manifest.scripts ?? {}), ...tasks.names]
+  // Vite+ and Turborepo may both know a name: then Vite+ runs it, as without Turborepo.
+  const turbo = Object.fromEntries(Object.entries(goals).filter(([name]) => !tasks.names.includes(name)))
+  const names = [...new Set([...Object.keys(scripts), ...tasks.names, ...Object.keys(turbo)])]
 
   if (names.length === 0) {
     throw new CliFailure(
       "CI_ZERO_CONFIG_NO_TASKS",
       ExitCode.usage,
-      "Zero-config CI found no package.json scripts or Vite+ run.tasks",
+      "Zero-config CI found no package.json scripts, Vite+ run.tasks or Turborepo tasks",
     )
   }
 
-  return CI.fromPackageJson(manifest, {
+  const wanted = asked.length ? asked : names
+  return { usual, ...CI.fromPackageJson(manifest, {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
-  })
+    dependencySteps: tasks.known,
+    // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
+    ...(!customShell(root) ? { chains: CIInternal.scriptChains(Object.fromEntries(Object.entries(scripts).filter(([name]) => !Object.hasOwn(turbo, name))), tasks.dependencies, wanted) } : {}),
+    ...(Object.keys(turbo).length ? { turbo: { goals: turbo, asked: wanted, whole: CIInternal.onHost() && !runs } } : {}),
+  }) }
 }
 
 const printJson = (value: unknown): void => {
@@ -1050,7 +1229,10 @@ const localCheckout = (root: string): { readonly ref?: string; readonly sha?: st
   return { ...(ref ? { ref } : {}), sha, dirty: git("status", "--porcelain") !== "" }
 }
 
-const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boolean, source: CI.SourceService = {
+/** Someone said what started this: the plan is of that event alone. */
+const eventGiven = () => { const started = CIInternal.startedWith(); return !!(started.EFFECT_CI_EVENT ?? started.GITHUB_EVENT_NAME ?? started.GITHUB_REF) }
+
+const defaultLocalOptions = (root: string, format: OutputFormat, notified: CI.Workflow<unknown>, source: CI.SourceService = {
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
@@ -1070,11 +1252,11 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
     : githubSourceComparison(event ?? "push", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
-  // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from a phone.
+  // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from another device.
   let links: Promise<LocalApprovalLinks> | undefined
   const approval = environmentApprovalHandler(started, prompt,
     ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "),
-    notifies && (prompt || started.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(started) : undefined)
+    CIInternal.notifiersOf(notified).length > 0 && (prompt || started.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(started) : undefined, CIInternal.slackChannelOf(notified))
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -1223,23 +1405,41 @@ const failedChecks = (): ReadonlyArray<CIInternal.FailedCheck> | undefined => {
 /** The workflow's own step `id`, for this run's event: found by planning it, so it needs no export, and
  * another step with that id, or the step before a `CI.rollback` was added, never stands in for it.
  * `needs` are steps the workflow asks for that `id` runs too: one it didn't get to runs after it. */
-const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: ReadonlyArray<string>, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
-  const asked = new Map<string, CIInternal.AskedStep>()
-  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
+const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: ReadonlyArray<string>, loaded: boolean, workflowPath: string, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
+  // The host's plan already found it, as ci.ts made it. Run by itself, as an exported one: the workflow's code doesn't run here, so it leaves
+  // nothing behind, and only what the step reads of the event counts. Not where that code may hand it something.
+  if (loaded) {
+    const { loadedSteps } = CIInternal, step = loadedSteps.get(id), others = needs.map((other) => loadedSteps.get(other))
+    if (step && others.every((other) => other !== undefined) && handedValues(workflowPath) === undefined) return oneStep(workflow, id, step, others)
+  }
+  const asked = new Map<string, CIInternal.AskedStep>(), reached = Deferred.makeUnsafe<void>(), over = Deferred.makeUnsafe<void>()
+  const plan = Effect.runFork(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
-  }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()))).catch((error: unknown) => { if (!asked.has(id)) throw error })
+  }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()),
+    Effect.provideService(CIInternal.StepReached, { id, ready: () => needs.every((other) => asked.has(other)), over: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(over)) })))
+  await Effect.runPromise(Effect.raceFirst(Fiber.join(plan), Deferred.await(reached))).catch((error: unknown) => { if (!asked.has(id)) throw error })
   const found = asked.get(id)
   if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
   // Planned, it holds what an earlier step returns in a plan, not what it really returned.
   if (found.inline)
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
-  const others = needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] })
-  return CI.workflow(`${workflow.id}/${id}`, function* () {
-    const value = yield* found.step
+  const one = oneStep(workflow, id, found.step, needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] }))
+  const given = new Map([...asked].map(([other, { services }]) => [other, services] as const))
+  if (![...asked.values()].some(({ provided }) => provided)) return one
+  // What the workflow's code used of the event may be what it provides: the step's input too.
+  return CI.workflow(one.id, Effect.gen(function* () {
+    const event = yield* CI.WorkflowEvent
+    for (const field of found.used) if (field === "*") Object.keys(event); else Reflect.get(event, field)
+    return yield* one.effect.pipe(Effect.provideService(CIInternal.StepServices, given))
+  }).pipe(Effect.ensuring(Effect.andThen(Deferred.succeed(over, undefined), Fiber.interrupt(plan))))).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
+}
+
+const oneStep = (workflow: CI.Workflow<unknown>, id: string, step: CIInternal.AskedStep["step"], others: ReadonlyArray<CIInternal.AskedStep["step"]>): CI.Workflow<unknown> =>
+  CI.workflow(`${workflow.id}/${id}`, function* () {
+    const value = yield* step
     for (const other of others) yield* other
     return value
   }).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
-}
 
 const list = (program: Program, format: OutputFormat): void => {
   const targets = Object.keys(runTargets(program.steps)).sort()
@@ -1322,8 +1522,8 @@ export const main = async (
       }
     }
 
-    if (invocation.command === "run" && program.requiresTarget) requireTarget(invocation.targets)
-    const selected = selectedWorkflow(program, invocation.targets)
+    if (invocation.command === "run" && program.requiresTarget && invocation.step === undefined) requireTarget(invocation.targets)
+    const selected = selectedWorkflow(program, invocation.step !== undefined && !invocation.targets.length ? program.usual ?? [] : invocation.targets)
 
     const root = projectRoot(workflowPath)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
@@ -1332,10 +1532,19 @@ export const main = async (
       : typeof program.local === "function"
       ? program.local({ root, workflowPath })
       : program.local ?? {}
-    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
+    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, selected, overrides.source), ...overrides }
     if (invocation.command === "run" && CIInternal.onHost())
-      only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
-    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, configured)
+      only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(CIInternal.pipedStep(program.steps?.[invocation.targets[0]!]) ?? program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
+    // Before any step's code runs, also to find the step by its id.
+    const brought = invocation.command === "run" && CIInternal.onHost() ? broughtStep(cacheRoot(root), CIInternal.startedWith()) : undefined
+    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, invocation.loaded, workflowPath, configured)
+    // A host's plan finds a time limit around a step by running the workflow's code with each step held. Here only where the project's ci.ts may have one.
+    if (!CIInternal.onHost() && invocation.step === undefined && [...CIInternal.modules(workflowPath, root)].some(([path, text]) => !path.startsWith("..") && /\.\s*(timeout|race)\w*\s*\(|\{[^}]*\b(timeout|race)\w*[^}]*\}\s*from\s*["']effect/.test(text))) {
+      const planned = await Effect.runPromiseExit(CI.run(workflow, { ...configured, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
+        Effect.provideService(CIInternal.ChecksAsked, []), Effect.provideService(MinimumLogLevel, "None")))
+      const error = planned._tag === "Failure" ? Cause.squash(planned.cause) : undefined
+      if (error instanceof CIInternal.LimitAroundStep) throw error
+    }
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && !CIInternal.onHost()) {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)
@@ -1348,9 +1557,9 @@ export const main = async (
     // On a host each check is a run of its own, and the push says how all of them went.
     const onHost = CIInternal.onHost(), followed = invocation.command === "run" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
     if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost,
-      Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(step ?? {}); return id ? [[name, id]] : [] })))
+      Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(CIInternal.pipedStep(step) ?? step ?? {}); return id ? [[name, id]] : [] })))
     const isolate = makeLocalProjectChecks()
-    const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
+    const localWorkflow = CI.workflow(workflow.id, CIInternal.startsBody(workflow.effect).pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
@@ -1362,10 +1571,16 @@ export const main = async (
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provideService(CurrentLoggers, stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
     )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
+    // Told of no event, a plan shows them all: one for each of the workflow's handlers.
+    const graph = format === "mermaid" || format === "dot"
+    const routes = invocation.command === "plan" && !onHost && !overrides.event && !eventGiven() ? CIInternal.routesOf(workflow) : []
+    const every = graph || !routes.length ? [] : plannedEvents(routes, localCheckout(root))
+    if (graph && routes.length) console.error("effect-ci: this is the plan of a push to your branch. For another event: EFFECT_CI_EVENT=merge_group ci plan")
+    const plans: Array<EventPlan> = []
     const result = await (async () => {
-      try {
-        return await Effect.runPromise(CI.run(localWorkflow, {
+      const once = (event?: CI.Event) => Effect.runPromise(CI.run(localWorkflow, {
           ...configured,
+          ...(event ? { event, output: "silent" as const } : {}),
           onEvent: (event) => {
             if (event.type === "workflow.plan") failedPlan = event.plan
             followed?.event(event)
@@ -1381,10 +1596,25 @@ export const main = async (
           log: invocation.log,
           ...(format === "json" || format === "mermaid" || format === "dot"
             ? { output: "silent" as const }
-            : configured.output
+            : configured.output && !event
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.Brought, brought), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+      try {
+        if (!every.length) {
+          const done = await once()
+          if (invocation.command === "run" && onHost && ended) keepReturned(root, ended)
+          return done
+        }
+        const errors: Array<unknown> = []
+        for (const each of every) plans.push({ ...each, ...await once(each.event).then(({ plan }) => ({ plan: runsFor(plan, each.event) }), (error: unknown) => {
+          errors.push(error)
+          const { code, message } = classifyFailure(error)
+          return { error: { code, message } }
+        }) })
+        // Nothing to do with any event: the one error, as it is.
+        if (errors.length === every.length && new Set(plans.map(each => "error" in each && each.error.message)).size === 1) throw errors[0]
+        return undefined
       } catch (error) {
         if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
           keepPassedSteps(root, ended)
@@ -1396,6 +1626,18 @@ export const main = async (
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }
     })()
+
+    if (!result) {
+      const shown = eachOnce(plans), ok = !shown.some(each => "error" in each && !each.example)
+      if (format === "json") {
+        const { planGraph } = await import("./plan.ts")
+        printJson({ schemaVersion: 1, ok, command: "plan", ...(invocation.target ? { target: invocation.target } : {}), workflow: workflow.id,
+          plans: shown.map(({ title, event, ...each }) => ({ title, event: event._tag,
+            ...("error" in each ? { error: each.error, ...(each.example ? { needsRealEvent: true } : {}) } : each.sameAs ? { sameAs: each.sameAs } : { plan: each.plan, graph: planGraph(each.plan) }) })),
+          ...(logs.length ? { logs } : {}) })
+      } else console.log(`\n${formatPlans(workflow.id, configured.env ?? "development", shown)}`)
+      return ok ? ExitCode.success : ExitCode.workflowFailure
+    }
 
     // A `CI.on` workflow with no handler for this event passes with an empty plan: say so.
     const event = configured.event
@@ -1484,7 +1726,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
+    if (!["push", "merge", "approve", "reject", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1536,6 +1778,12 @@ export const runCli = async (
       await runMerge(args.slice(1), cwd, format === "json" ? "json" : "text")
       return
     }
+    if (args[0] === "approve" || args[0] === "reject") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await runAnswer(args[0], args.slice(1), cwd, format === "json" ? "json" : "text")
+      return
+    }
     if (args[0] === "login") {
       await runLogin(args.slice(1), { link: origin => linkProject(cwd, origin) })
       return
@@ -1551,6 +1799,10 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await (await import("./secrets.ts")).runSecrets(args.slice(1), format === "json" ? "json" : "text")
+      return
+    }
+    if (args[0] === "ssh") {
+      await runSsh(args.slice(1), cwd, value => { format = value })
       return
     }
     if (args[0] === "teardown") {
@@ -1574,7 +1826,7 @@ export const runCli = async (
           resolve(cwd, ".agents/ci.ts"))
         return
       }
-      if (!invocation.help && invocation.command === "run" && !invocation.targets.length) {
+      if (!invocation.help && invocation.command === "run" && !invocation.targets.length && invocation.step === undefined) {
         const path = findWorkflow(cwd)
         if (!path || (basename(path).startsWith("ci.") && readFileSync(path, "utf8").trim() === "")) {
           requireTarget(invocation.targets)
@@ -1587,7 +1839,7 @@ export const runCli = async (
       const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "run" || CIInternal.onHost()) restoreEnvironment = CIInternal.hideVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
       let program: Program
-      try { program = inferJavaScriptProgram(resolve(cwd), invocation.command === "run" ? invocation.targets : []) }
+      try { program = inferJavaScriptProgram(resolve(cwd), invocation) }
       catch (error) {
         if (invocation.help && error instanceof CliFailure &&
             ["CI_ZERO_CONFIG_UNSUPPORTED", "CI_ZERO_CONFIG_NO_TASKS"].includes(error.code)) {

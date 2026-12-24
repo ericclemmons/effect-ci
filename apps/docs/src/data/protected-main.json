@@ -1,0 +1,527 @@
+{
+ "about": "Recordings on one Mac, 2026-12-23, effect-ci at dbbefb356: Git, the push endpoint, the merge queue, the runs and every check are real; the storage and the machine are this Mac, and `cf deploy` was a stand-in: nothing was deployed. The people are invented, the host's address is my-ci.example.com. Paths, run links, npm's install notes and stack frames are left out. `at` and `took`: when each line came and when the command ended, in ms, on this Mac.",
+ "ci": "import * as CI from \"effect-ci\"\n\nexport const lint = CI.step(\"lint\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm run lint\")\n})\n\nexport const test = CI.step(\"test\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm test\")\n})\n\nexport const build = CI.step(\"build\", function* () {\n  const workspace = yield* CI.workspace\n\n  return yield* workspace.exec(\"npm run build\")\n})\n\nconst deploy = CI.step(\"deploy\", function* () {\n  const workspace = yield* build\n\n  yield* CI.env(\"CLOUDFLARE_API_TOKEN\")\n  yield* workspace.exec(\"npm run deploy\")\n})\n\nconst checks = CI.all([lint, test, build])\n\nexport default CI.on({\n  MergeQueue: checks,\n  Push: ({ branch }) => (branch === \"main\" ? deploy : checks),\n})\n",
+ "scenes": [
+  {
+   "scene": "protected main",
+   "entries": [
+    {
+     "edit": "src/greeting.ts",
+     "diff": [
+      "diff --git a/src/greeting.ts b/src/greeting.ts",
+      "index e15023d..d292bf0 100644",
+      "--- a/src/greeting.ts",
+      "+++ b/src/greeting.ts",
+      "@@ -1 +1 @@",
+      "-export const greeting = (name = \"World\") => `Hello, ${name}!`",
+      "+export const greeting = (name = \"World\") => `Hi, ${name}!`"
+     ]
+    },
+    {
+     "run": "git commit -am \"feat: Greet by name\"",
+     "exit": 0,
+     "output": [
+      "[main e40e15b] feat: Greet by name",
+      " 2 files changed, 2 insertions(+), 2 deletions(-)"
+     ],
+     "took": 45,
+     "at": [
+      45,
+      45
+     ]
+    },
+    {
+     "run": "git push origin main",
+     "exit": 1,
+     "output": [
+      "remote: effect-ci: queued for main: first in line",
+      "remote: effect-ci: checking e40e15b on main (5971c09)",
+      "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
+      "remote: effect-ci: × test: failed (exit 1), src/greeting.ts changed",
+      "remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test",
+      "remote: effect-ci:   ✖ greets by name",
+      "remote: effect-ci:   ℹ tests 1",
+      "remote: effect-ci:   ℹ suites 0",
+      "remote: effect-ci:   ℹ pass 0",
+      "remote: effect-ci:   ℹ fail 1",
+      "remote: effect-ci:   ℹ cancelled 0",
+      "remote: effect-ci:   ℹ skipped 0",
+      "remote: effect-ci:   ℹ todo 0",
+      "remote: effect-ci:   …",
+      "remote: effect-ci:   ✖ failing tests:",
+      "remote: effect-ci:   …",
+      "remote: effect-ci:   ✖ greets by name",
+      "remote: effect-ci:     AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "remote: effect-ci:   …",
+      "remote: effect-ci:       generatedMessage: true,",
+      "remote: effect-ci:       code: 'ERR_ASSERTION',",
+      "remote: effect-ci:       actual: 'Hi, Ada!',",
+      "remote: effect-ci:       expected: 'Hello, Ada!',",
+      "remote: effect-ci:       operator: 'strictEqual',",
+      "remote: effect-ci:       diff: 'simple'",
+      "remote: effect-ci:     }",
+      "remote: effect-ci:   Everything it prints: ci run test",
+      "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✗ main e40e15b: checks failed: test",
+      "remote: effect-ci:   test: ✖ greets by name",
+      "remote: effect-ci: ✗ main was not updated: e40e15b did not pass",
+      "To https://my-ci.example.com/git/my-worker.git",
+      " ! [remote rejected] main -> main (checks failed)",
+      "error: failed to push some refs to 'https://my-ci.example.com/git/my-worker.git'"
+     ],
+     "took": 11602,
+     "at": [
+      781,
+      781,
+      4364,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      4386,
+      10978,
+      10978,
+      10978,
+      11599,
+      11600,
+      11600,
+      11600
+     ]
+    },
+    {
+     "run": "git switch -c greet-by-name",
+     "exit": 0,
+     "output": [
+      "Switched to a new branch 'greet-by-name'"
+     ],
+     "took": 86,
+     "at": [
+      85
+     ]
+    },
+    {
+     "run": "git push -u origin greet-by-name",
+     "exit": 0,
+     "output": [
+      "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
+      "remote: effect-ci: × test: failed (exit 1), src/greeting.ts changed",
+      "remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test",
+      "remote: effect-ci:   ✖ greets by name",
+      "remote: effect-ci:   ℹ tests 1",
+      "remote: effect-ci:   ℹ suites 0",
+      "remote: effect-ci:   ℹ pass 0",
+      "remote: effect-ci:   ℹ fail 1",
+      "remote: effect-ci:   ℹ cancelled 0",
+      "remote: effect-ci:   ℹ skipped 0",
+      "remote: effect-ci:   ℹ todo 0",
+      "remote: effect-ci:   …",
+      "remote: effect-ci:   ✖ failing tests:",
+      "remote: effect-ci:   …",
+      "remote: effect-ci:   ✖ greets by name",
+      "remote: effect-ci:     AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "remote: effect-ci:   …",
+      "remote: effect-ci:       generatedMessage: true,",
+      "remote: effect-ci:       code: 'ERR_ASSERTION',",
+      "remote: effect-ci:       actual: 'Hi, Ada!',",
+      "remote: effect-ci:       expected: 'Hello, Ada!',",
+      "remote: effect-ci:       operator: 'strictEqual',",
+      "remote: effect-ci:       diff: 'simple'",
+      "remote: effect-ci:     }",
+      "remote: effect-ci:   Everything it prints: ci run test",
+      "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✗ greet-by-name e40e15b: checks failed: test",
+      "remote: effect-ci:   test: ✖ greets by name",
+      "remote: effect-ci: greet-by-name is stored all the same: failed checks only stop main",
+      "To https://my-ci.example.com/git/my-worker.git",
+      " * [new branch]      greet-by-name -> greet-by-name",
+      "branch 'greet-by-name' set up to track 'origin/greet-by-name'."
+     ],
+     "took": 16900,
+     "at": [
+      5700,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      6158,
+      16895,
+      16895,
+      16895,
+      16895,
+      16897,
+      16897,
+      16900
+     ]
+    },
+    {
+     "edit": "src/greeting.ts",
+     "diff": [
+      "diff --git a/src/greeting.ts b/src/greeting.ts",
+      "index d292bf0..e15023d 100644",
+      "--- a/src/greeting.ts",
+      "+++ b/src/greeting.ts",
+      "@@ -1 +1 @@",
+      "-export const greeting = (name = \"World\") => `Hi, ${name}!`",
+      "+export const greeting = (name = \"World\") => `Hello, ${name}!`"
+     ]
+    },
+    {
+     "run": "git commit -am \"fix: Say hello again\"",
+     "exit": 0,
+     "output": [
+      "[greet-by-name 83a3a7c] fix: Say hello again",
+      " 1 file changed, 1 insertion(+), 1 deletion(-)"
+     ],
+     "took": 41,
+     "at": [
+      40,
+      40
+     ]
+    },
+    {
+     "run": "git push",
+     "exit": 0,
+     "output": [
+      "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✓ test: ran, it didn't pass before",
+      "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✓ greet-by-name 83a3a7c: checks passed",
+      "To https://my-ci.example.com/git/my-worker.git",
+      "   e40e15b..83a3a7c  greet-by-name -> greet-by-name"
+     ],
+     "took": 8399,
+     "at": [
+      3099,
+      3099,
+      8394,
+      8394,
+      8395,
+      8395
+     ]
+    },
+    {
+     "run": "git switch -C main origin/main",
+     "exit": 0,
+     "output": [
+      "Switched to and reset branch 'main'",
+      "branch 'main' set up to track 'origin/main'.",
+      "Your branch is up to date with 'origin/main'."
+     ],
+     "took": 30,
+     "at": [
+      29,
+      30,
+      30
+     ]
+    },
+    {
+     "run": "git merge --squash greet-by-name",
+     "exit": 0,
+     "output": [
+      "Updating 5971c09..83a3a7c",
+      "Fast-forward",
+      "Squash commit -- not updating HEAD",
+      " src/index.ts | 2 +-",
+      " 1 file changed, 1 insertion(+), 1 deletion(-)"
+     ],
+     "took": 26,
+     "at": [
+      26,
+      26,
+      26,
+      26,
+      26
+     ]
+    },
+    {
+     "run": "git commit -m \"feat: Greet by name\"",
+     "exit": 0,
+     "output": [
+      "[main ed56c40] feat: Greet by name",
+      " 1 file changed, 1 insertion(+), 1 deletion(-)"
+     ],
+     "took": 31,
+     "at": [
+      31,
+      31
+     ]
+    },
+    {
+     "run": "git push origin main",
+     "exit": 0,
+     "output": [
+      "remote: effect-ci: queued for main: first in line",
+      "remote: effect-ci: checking ed56c40 on main (5971c09)",
+      "remote: effect-ci: ⚡ lint: reused from 83a3a7c: only the commit id changed",
+      "remote: effect-ci: ⚡ test: reused from 83a3a7c: only the commit id changed",
+      "remote: effect-ci: ⚡ build: reused from 83a3a7c: only the commit id changed",
+      "remote: effect-ci: ✓ main ed56c40: checks passed",
+      "remote: effect-ci: ✓ main → ed56c40",
+      "remote: effect-ci: ✓ deploy: ran, src/index.ts changed",
+      "remote: effect-ci: ✓ ed56c40 on main: checks passed",
+      "To https://my-ci.example.com/git/my-worker.git",
+      "   5971c09..ed56c40  main -> main"
+     ],
+     "took": 8489,
+     "at": [
+      435,
+      435,
+      539,
+      539,
+      539,
+      539,
+      1748,
+      8482,
+      8482,
+      8484,
+      8484
+     ]
+    }
+   ]
+  },
+  {
+   "scene": "work done once",
+   "entries": [
+    {
+     "run": "git switch -c empty-name",
+     "exit": 0,
+     "output": [
+      "Switched to a new branch 'empty-name'"
+     ]
+    },
+    {
+     "edit": "src/greeting.ts",
+     "diff": [
+      "diff --git a/src/greeting.ts b/src/greeting.ts",
+      "index e15023d..6501571 100644",
+      "--- a/src/greeting.ts",
+      "+++ b/src/greeting.ts",
+      "@@ -1 +1 @@",
+      "-export const greeting = (name = \"World\") => `Hello, ${name}!`",
+      "+export const greeting = (name = \"World\") => `Hello, ${name.trim() ?? \"World\"}!`"
+     ]
+    },
+    {
+     "run": "ci run test",
+     "exit": 1,
+     "output": [
+      "▸ install  $ npm ci",
+      "✓ install  8.8s",
+      "▸ test  $ npm test",
+      "  test    │ $ node --test",
+      "  test    │ ✔ greets by name",
+      "  test    │ ✖ greets the world without a name",
+      "  test    │ ℹ tests 2",
+      "  test    │ ℹ suites 0",
+      "  test    │ ℹ pass 1",
+      "  test    │ ℹ fail 1",
+      "  test    │ ℹ cancelled 0",
+      "  test    │ ℹ skipped 0",
+      "  test    │ ℹ todo 0",
+      "  test    │ ℹ duration_ms 72.30725",
+      "  test    │ ✖ failing tests:",
+      "  test    │ test at test/greeting.test.ts:10:1",
+      "  test    │ ✖ greets the world without a name",
+      "  test    │   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "  test    │   actual expected",
+      "  test    │   'Hello, World!'",
+      "  test    │     generatedMessage: true,",
+      "  test    │     code: 'ERR_ASSERTION',",
+      "  test    │     actual: 'Hello, !',",
+      "  test    │     expected: 'Hello, World!',",
+      "  test    │     operator: 'strictEqual',",
+      "  test    │     diff: 'simple'",
+      "  test    │   }",
+      "× test  0.3s  failed",
+      "",
+      "× test failed in 13.8 s                                                    ran 2",
+      "",
+      "  test     0.3 s                                                    █  × failed",
+      "",
+      "Error [CI_COMMAND_FAILED]: Command failed (1): npm test"
+     ]
+    },
+    {
+     "edit": "src/greeting.ts",
+     "diff": [
+      "diff --git a/src/greeting.ts b/src/greeting.ts",
+      "index e15023d..2a71139 100644",
+      "--- a/src/greeting.ts",
+      "+++ b/src/greeting.ts",
+      "@@ -1 +1 @@",
+      "-export const greeting = (name = \"World\") => `Hello, ${name}!`",
+      "+export const greeting = (name = \"World\") => `Hello ${name.trim() || \"World\"}!`"
+     ]
+    },
+    {
+     "run": "ci run test",
+     "exit": 1,
+     "output": [
+      "▸ install  $ npm ci",
+      "✓ install  7.7s",
+      "▸ test  $ npm test",
+      "  test    │ $ node --test",
+      "  test    │ ✖ greets by name",
+      "  test    │ ✖ greets the world without a name",
+      "  test    │ ℹ tests 2",
+      "  test    │ ℹ suites 0",
+      "  test    │ ℹ pass 0",
+      "  test    │ ℹ fail 2",
+      "  test    │ ℹ cancelled 0",
+      "  test    │ ℹ skipped 0",
+      "  test    │ ℹ todo 0",
+      "  test    │ ℹ duration_ms 68.8985",
+      "  test    │ ✖ failing tests:",
+      "  test    │ test at test/greeting.test.ts:6:1",
+      "  test    │ ✖ greets by name",
+      "  test    │   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "  test    │   actual expected",
+      "  test    │   'Hello, Ada!'",
+      "  test    │     generatedMessage: true,",
+      "  test    │     code: 'ERR_ASSERTION',",
+      "  test    │     actual: 'Hello Ada!',",
+      "  test    │     expected: 'Hello, Ada!',",
+      "  test    │     operator: 'strictEqual',",
+      "  test    │     diff: 'simple'",
+      "  test    │   }",
+      "  test    │ test at test/greeting.test.ts:10:1",
+      "  test    │ ✖ greets the world without a name",
+      "  test    │   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "  test    │   actual expected",
+      "  test    │   'Hello, World!'",
+      "  test    │     generatedMessage: true,",
+      "  test    │     code: 'ERR_ASSERTION',",
+      "  test    │     actual: 'Hello World!',",
+      "  test    │     expected: 'Hello, World!',",
+      "  test    │     operator: 'strictEqual',",
+      "  test    │     diff: 'simple'",
+      "  test    │   }",
+      "× test  0.2s  failed",
+      "",
+      "× test failed in 8.3 s                                                     ran 2",
+      "",
+      "  test     0.2 s                     █  × failed  failed before",
+      "",
+      "Error [CI_COMMAND_FAILED]: Command failed (1): npm test"
+     ]
+    },
+    {
+     "edit": "src/greeting.ts",
+     "diff": [
+      "diff --git a/src/greeting.ts b/src/greeting.ts",
+      "index e15023d..37ba853 100644",
+      "--- a/src/greeting.ts",
+      "+++ b/src/greeting.ts",
+      "@@ -1 +1 @@",
+      "-export const greeting = (name = \"World\") => `Hello, ${name}!`",
+      "+export const greeting = (name = \"World\") => `Hello, ${name.trim() || \"World\"}!`"
+     ]
+    },
+    {
+     "run": "ci run test",
+     "exit": 0,
+     "output": [
+      "▸ install  $ npm ci",
+      "✓ install  9.2s",
+      "▸ test  $ npm test",
+      "  test    │ $ node --test",
+      "  test    │ ✔ greets by name",
+      "  test    │ ✔ greets the world without a name",
+      "  test    │ ℹ tests 2",
+      "  test    │ ℹ suites 0",
+      "  test    │ ℹ pass 2",
+      "  test    │ ℹ fail 0",
+      "  test    │ ℹ cancelled 0",
+      "  test    │ ℹ skipped 0",
+      "  test    │ ℹ todo 0",
+      "  test    │ ℹ duration_ms 198.973541",
+      "✓ test  1.4s",
+      "",
+      "✓ passed in 11.7 s                                                         ran 2",
+      "",
+      "  test     1.4 s                    ██  failed before",
+      ""
+     ]
+    },
+    {
+     "run": "git commit -am \"fix: Greet the world without a name\"",
+     "exit": 0,
+     "output": [
+      "[empty-name 19feb3f] fix: Greet the world without a name",
+      " 2 files changed, 5 insertions(+), 1 deletion(-)"
+     ]
+    },
+    {
+     "run": "git push -u origin empty-name",
+     "exit": 0,
+     "output": [
+      "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✓ test: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✓ empty-name 19feb3f: checks passed",
+      "To https://my-ci.example.com/git/my-worker.git",
+      " * [new branch]      empty-name -> empty-name",
+      "branch 'empty-name' set up to track 'origin/empty-name'."
+     ]
+    },
+    {
+     "run": "ci merge --to origin",
+     "exit": 0,
+     "output": [
+      "remote: effect-ci: queued for main: first in line",
+      "remote: effect-ci: checking 1c61755 on main (4fdbb39)",
+      "remote: effect-ci: ⚡ lint: reused from 19feb3f: only the commit id changed",
+      "remote: effect-ci: ⚡ test: reused from 19feb3f: only the commit id changed",
+      "remote: effect-ci: ⚡ build: reused from 19feb3f: only the commit id changed",
+      "remote: effect-ci: ✓ main 1c61755: checks passed",
+      "remote: effect-ci: ✓ main → 1c61755",
+      "remote: effect-ci: ✓ deploy: ran, src/greeting.ts changed",
+      "remote: effect-ci: ✓ 1c61755 on main: checks passed",
+      "To https://my-ci.example.com/git/my-worker.git",
+      "   4fdbb39..1c61755  1c61755cf20a2025b433c85adb0a11648b7d31a7 -> main",
+      "",
+      "✓ passed · push 0.4 s, then CI 7.9 s"
+     ]
+    }
+   ]
+  }
+ ]
+}

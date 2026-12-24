@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { secretPlaceholder } from "./secret-proxy.ts";
 
 const require = createRequire(import.meta.url);
 const plugin = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
@@ -24,7 +25,7 @@ const bundled = build({
         super(ctx,env);
         this.capabilities={};
         const container={running:true,
-          interceptOutboundHttp:async()=>{},
+          interceptOutboundHttp:async(host,binding)=>{this.capabilities[host]=binding.props;},
           interceptOutboundHttps:async(host,binding)=>{this.capabilities[host]=binding.props.capability;},
           exec:async(command,options)=>{
             const ran=await (await env.MACHINE.fetch('http://machine/',{method:'POST',body:JSON.stringify({command,env:options?.env??{}})})).json();
@@ -37,7 +38,10 @@ const bundled = build({
           env:{value:env},
         });
       }
-      run(command,environment){return this.host.run(['sh','-c',command],undefined,{},false,environment);}
+      async run(command,environment){
+        if(command==='open'){await this.host.openForSsh();return this.capabilities;}
+        return this.host.run(['sh','-c',command],undefined,{},false,environment);
+      }
       /** The Container's HTTPS: to a host the proxy answers for, or straight out. */
       async fetch(request){
         const url=request.headers.get('x-test-url'),headers=new Headers(request.headers);
@@ -107,7 +111,7 @@ const host = async (directory: string, seen: Seen[], secrets: Record<string, str
   return {
     run: async (script: string, handed?: Record<string, string>) => {
       await writeFile(join(directory, "step.mjs"), script);
-      const response = await runtime.dispatchFetch("https://host.invalid/", { method: "POST", body: JSON.stringify({ command: "node step.mjs", ...(handed ? { handed } : {}) }) });
+      const response = await runtime.dispatchFetch("https://host.invalid/", { method: "POST", body: JSON.stringify({ command: script === "open" ? script : "node step.mjs", ...(handed ? { handed } : {}) }) });
       const text = await response.text();
       assert.equal(response.status, 200, text);
       return JSON.parse(text) as { exitCode: number; stdout: string; stderr: string };
@@ -160,6 +164,13 @@ test("a real process never holds the secret; only its own host gets it, a redire
   assert.match(lost.stderr, /effect-ci: API_TOKEN is a placeholder in this step, and no request took it to api\.example\.com over HTTPS\. To let it go to another host too, set it again: ci secrets set API_TOKEN --host api\.example\.com --host <other host>\n/);
   assert.equal((await second.run("console.log(1)")).stderr, "");
 
+  // `ci ssh` opened the Container: a placeholder it still has is worth nothing, in no later command either. Its credential and task cache are off.
+  const opened = await second.run("open") as unknown as Record<string, unknown>;
+  assert.deepEqual(opened["credential.ci"], { open: true });
+  seen.length = 0;
+  await second.run(step);
+  assert.deepEqual(at("https://api.example.com/user").map(call => call.authorization), ["Bearer effect-ci-secret-API_TOKEN-end"]);
+
   // Removed: the step has nothing, and an old placeholder is worth nothing. That it fails by name: secret-grants.test.ts, project-env.test.ts.
   const third = await host(directory, seen, {});
   t.after(third.close);
@@ -167,4 +178,18 @@ test("a real process never holds the secret; only its own host gets it, a redire
   seen.length = 0;
   await third.run(step, { API_TOKEN: "effect-ci-secret-API_TOKEN-end" });
   assert.equal(at("https://api.example.com/user")[0]!.authorization, "Bearer effect-ci-secret-API_TOKEN-end");
+});
+
+test("the Slack token is the host's own: a step gets nothing for it, and a placeholder it makes up isn't filled in", async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "effect-ci-slack-token-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "network.mjs"), network);
+  const seen: Seen[] = [], own = await host(directory, seen, { EFFECT_CI_SECRET_SLACK_BOT_TOKEN: JSON.stringify({ value: "xoxb-canary", hosts: ["slack.com"] }) });
+  t.after(own.close);
+  const ran = await own.run(`console.log("given:", process.env.SLACK_BOT_TOKEN);
+    await fetch("https://slack.com/api/chat.postMessage", { headers: { authorization: "Bearer " + ${JSON.stringify(secretPlaceholder("SLACK_BOT_TOKEN"))} } });`);
+  assert.equal(ran.exitCode, 0, ran.stderr);
+  assert.match(ran.stdout, /given: undefined/);
+  assert.equal(seen.length, 1);
+  assert.doesNotMatch(JSON.stringify(seen), /xoxb-canary/);
 });

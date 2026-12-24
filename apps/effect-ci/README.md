@@ -105,7 +105,7 @@ and `effect-ci push` are the same thing. The default branch is protected: its pu
 waits in the branch's merge queue on `refs/effect-ci/queue/<branch>/<sha>` and runs as a
 `MergeQueue` event (no deploy credentials; `ref` is the queue ref). The host moves the
 branch only when that run passed, then starts the branch's own `Push` run
-(`artifacts-landed-<repo>-<commit>-<hash>`): checks replay from receipts and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
+(`artifacts-landed-<repo>-<commit>-<hash>`): it takes the queue's passes, and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
 When no check would run, the queue and `main` each take their last green run's result and start none.
 See the [Git endpoint](./src/git-endpoint.ts "source").
 
@@ -190,10 +190,8 @@ These are not automatic enrollment for a fresh copy of the tutorial.
 [Notification setup](./DEMO-HOST.md#store-credentials) is optional and separate from
 approval authority. Host policy selects which runs notify. The root CI/CD workflow
 has no human gate. The [notifications example](../../examples/notifications/README.md)
-shows an explicit approval action; [demo release evidence](./DEMO-RELEASE.md) retains
-the earlier release integration. The [human walkthrough handoff](./HUMAN-REVIEW.md)
-separates that signed, delegated execution from the independent human evidence
-still required by issue #141. Do not replay a release to refresh old documentation.
+shows an explicit approval action. The demo host's releases from October and November 2026,
+with their approvals, are in [the history](https://github.com/ericclemmons/effect-ci/blob/eb1b5735364dd7782ba1486ac9bd7f6afdd59a79/apps/effect-ci/DEMO-RELEASE.md).
 
 ### Separate health-mediated approval lab
 

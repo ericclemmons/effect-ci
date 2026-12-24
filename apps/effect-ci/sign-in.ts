@@ -117,6 +117,8 @@ interface Blocked {
   readonly emails: ReadonlyArray<string>
   /** The account has this login: the host's application doesn't offer it. */
   readonly has: (type: keyof typeof methods) => boolean
+  /** The host's application names its logins: one the account adds isn't offered there. */
+  readonly chooses: boolean
 }
 /** Who of `people` has no login to sign in with. An application offers all of the account's, unless it names some. */
 const blockedPeople = async (login: Login, name: string, people: People): Promise<Blocked> => {
@@ -126,26 +128,40 @@ const blockedPeople = async (login: Login, name: string, people: People): Promis
   const only = applications.find(application => application.name === name)?.allowed_idps
   const offered = all.filter(method => !only?.length || only.includes(method.id))
   const forMembers = offered.every(method => method.type === "cloudflare" && method.config?.restrict_to_account_members)
-  return { members: people.members && !offered.some(method => method.type === "cloudflare"), has: type => all.some(method => method.type === type),
+  return { members: people.members && !offered.some(method => method.type === "cloudflare"), has: type => all.some(method => method.type === type), chooses: !!only?.length,
     emails: people.emails.length && forMembers ? without(people.emails, offered.length ? await accountMembers(login) : []) : [] }
 }
 
 /** Asks a person at a terminal. */
 export type Ask = (question: string) => Promise<boolean>
 
-/** Offers to add the logins `people` lack. Every Access application of the account gets them, so never unasked. */
+/** Adds a login after a yes. Every Access application of the account gets it, so never unasked. */
+const addLogin = async (login: Login, type: keyof typeof methods, why: string, ask: Ask): Promise<boolean> => {
+  if (!await ask(`${why}: that needs the ${methods[type].label}.\nAdd it to this Cloudflare account? Its other Access applications that don't choose their logins will offer it too.`)) return false
+  try { await cloudflareApi(login, "/access/identity_providers", methods[type].body) }
+  catch (error) { console.error(`The ${methods[type].label} wasn't added: ${error instanceof Error ? error.message : String(error)}`); return false }
+  console.error(`Added the ${methods[type].label}, to this account.`)
+  return true
+}
+
+/** Offers to add the logins `people` lack. */
 const offerLogins = async (login: Login, name: string, people: People, ask: Ask | undefined): Promise<Blocked> => {
   let blocked = await blockedPeople(login, name, people)
   for (const [type, who] of [["cloudflare", () => blocked.members && "This account's members"], ["onetimepin", () => blocked.emails.length > 0 && blocked.emails.join(", ")]] as const) {
     const waiting = who()
     if (!waiting || !ask || blocked.has(type)) continue
-    if (!await ask(`${waiting} can't sign in yet: that needs the ${methods[type].label}.\nAdd it to this Cloudflare account? Its other Access applications that don't choose their logins will offer it too.`)) continue
-    try { await cloudflareApi(login, "/access/identity_providers", methods[type].body) }
-    catch (error) { console.error(`The ${methods[type].label} wasn't added: ${error instanceof Error ? error.message : String(error)}`); continue }
-    console.error(`Added the ${methods[type].label}, to this account.`)
-    blocked = await blockedPeople(login, name, people)
+    if (await addLogin(login, type, `${waiting} can't sign in yet`, ask)) blocked = await blockedPeople(login, name, people)
   }
   return blocked
+}
+
+/** A host with a list of emails: those of them in the account may sign in with Cloudflare too, instead of a code.
+ * The list stays as it is, and a check that fails holds nothing up. */
+const offerCloudflare = async (login: Login, name: string, emails: ReadonlyArray<string>, ask: Ask): Promise<void> => {
+  const blocked = await blockedPeople(login, name, { emails: [], members: true }).catch(() => undefined)
+  if (!blocked?.members || blocked.has("cloudflare") || blocked.chooses) return
+  const outside = without(emails, await accountMembers(login).catch(() => [])), inside = without(emails, outside)
+  if (inside.length) await addLogin(login, "cloudflare", `${inside.join(", ")} can't sign in with Cloudflare yet`, ask)
 }
 
 const howToAdd = (type: keyof typeof methods, name: string, blocked: Blocked) => blocked.has(type)
@@ -156,7 +172,10 @@ const howToAdd = (type: keyof typeof methods, name: string, blocked: Blocked) =>
  * for `you` only. `true` when only the deploy makes the account's Zero Trust organization: asked after it. */
 export const prepareLogins = async (login: Login, name: string, env: Env, access: SignIn | undefined, options: { readonly ask?: Ask | undefined; readonly plan?: boolean } = {}): Promise<boolean> => {
   const chosen = chosenPeople(env), people = wantedPeople(env)
-  if (access && !chosen.emails && !chosen.members) return false
+  if (access && !chosen.emails && !chosen.members) {
+    if (options.ask && !options.plan && "emails" in access && !access.members) await offerCloudflare(login, name, access.emails, options.ask)
+    return false
+  }
   const organization = await fetch(`https://api.cloudflare.com/client/v4/accounts/${login.accountId}/access/organizations`, { headers: { authorization: `Bearer ${login.token}` } })
   if (organization.status === 404) return true
   let blocked: Blocked | undefined, unreadable: string | undefined
@@ -205,6 +224,7 @@ export const confirmOperators = async (login: Login, name: string, env: Env, bef
       `${removed.length ? `; removed ${removed.join(", ")} (a session they already have ends within 24 hours)` : ""}${before && "unkept" in before ? ` (before, ${before.unkept})` : ""}`)
   }
   if (members && !listed?.members) console.error(`A member may push whatever their role in the account. To let in only people you name: ${setupCommand(name, "--no-members")}`)
+  if (!before && members) console.error(`Someone outside the account can sign in with a code by email, once you name them: ${setupCommand(name, "--email <address>")}`)
   if (blocked?.members) console.error(`On the list, but not able to sign in yet: this account's members. ${howToAdd("cloudflare", name, blocked)}`)
   if (blocked?.emails.length) console.error(`On the list, but not able to sign in yet: ${blocked.emails.join(", ")}. ${name} offers no login for people outside this Cloudflare account.\n` +
     `Invite them to the account, or: ${howToAdd("onetimepin", name, blocked)}`)

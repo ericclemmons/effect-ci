@@ -43,7 +43,10 @@ export class RunCard {
   private readonly checks = new Map<string, { status: keyof typeof symbols; optional: boolean; dependencies: Set<string> }>()
   private readonly timings = new Map<string, { start: number; end?: number }>()
   private latestTimestamp = 0
-  private review: { stepId: string; request: ApprovalRequest; url?: string } | undefined
+  /** The questions that wait, by request: two steps can ask at once. */
+  private readonly reviews = new Map<string, { readonly stepId: string; readonly request: ApprovalRequest; readonly url?: string; readonly at: number }>()
+  /** How each step's questions were answered. */
+  private readonly answers = new Map<string, Array<{ readonly title: string; readonly decision: "approved" | "rejected"; readonly by: string }>>()
   private health: Readonly<RunHealth & { fileId?: string }> | undefined
   private lastHealthChart: Readonly<{ phase: RunHealth["phase"]; fileId: string }> | undefined
   private readonly identity: RunIdentity
@@ -132,31 +135,52 @@ export class RunCard {
       case "approval.requested":
         this.phase = "waiting"
         this.check(event.stepId).status = "waiting"
-        this.review = { stepId: event.stepId, request: event.approval }
+        this.reviews.set(event.requestId, { stepId: event.stepId, request: event.approval, at: timestamp })
         if (Number.isFinite(timestamp) && !this.timings.has(event.stepId)) this.timings.set(event.stepId, { start: timestamp })
 
         return true
       case "approval.resolved":
-        this.phase = event.decision === "approved" ? "running" : "failure"
+        const asked = this.reviews.get(event.requestId), title = event.title ?? asked?.request.title
+        if (title) this.answers.set(event.stepId, [...this.answers.get(event.stepId) ?? [], { title, decision: event.decision,
+          // Slack's own ids name nobody.
+          by: event.actor?.startsWith("slack:") ? " in Slack" : event.actor ? ` by ${event.actor.slice(0, 100)}` : "" }])
+        this.reviews.delete(event.requestId)
+        this.phase = event.decision !== "approved" ? "failure" : this.reviews.size ? "waiting" : "running"
         this.check(event.stepId).status = event.decision
-        this.review = undefined
         if (Number.isFinite(timestamp)) {
           const timing = this.timings.get(event.stepId)
-          if (timing) timing.end = timestamp
+          if (timing) {
+            timing.end = timestamp
+            // The time a step waited for its answer isn't its work.
+            if (asked && Number.isFinite(asked.at)) timing.start += timestamp - asked.at
+          }
         }
 
         return true
       case "workflow.completed":
         this.phase = event.conclusion
-        this.review = undefined
+        this.reviews.clear()
 
         return true
       default: return false
     }
   }
 
+  /** The signed address of one question; it names the question it is for. */
   setReviewUrl(url: string): void {
-    if (this.review) this.review.url = url
+    const requestId = decodeURIComponent(new URL(url).pathname.split("/").at(-1)!), review = this.reviews.get(requestId)
+    if (review) this.reviews.set(requestId, { ...review, url })
+  }
+
+  /** Approve and Reject for one question, once its signed address is known and this host takes clicks from Slack. */
+  private buttons(requestId: string, url: string | undefined): ReadonlyArray<SlackBlock> {
+    const token = url && this.identity.slackApprovalsEnabled ? new URL(url).searchParams.get("token") : undefined
+    if (!token) return []
+    const value = JSON.stringify({ instanceId: this.identity.instanceId, requestId, token })
+    return [
+      { type: "button", text: { type: "plain_text", text: "Approve" }, style: "primary", action_id: "approve_release", value },
+      { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", action_id: "reject_release", value },
+    ]
   }
 
   /** Host-owned public evidence link; never pass a signed capability or secret. */
@@ -247,23 +271,32 @@ export class RunCard {
       this.checks.get(options.rollbackStep)?.status === "complete")
     const headline = restored ? this.phase === "failure" ? "↩️ Rolled back" : "↩️ Previous version restored" :
       { running: "▶️ Running", waiting: "⏳ Awaiting approval", success: "✅ Passed", failure: "❌ Failed" }[this.phase]
+    const questions = Array.from(this.reviews, ([requestId, { stepId, request, url }]) => ({ stepId, request, buttons: this.buttons(requestId, url) }))
     if (options.statusOnly) {
       const current = (this.phase === "success" ? this.lastCompletedStep : undefined) ?? ordered.find(id => this.checks.get(id)!.status === "waiting") ??
         ordered.find(id => ["failed", "rejected"].includes(this.checks.get(id)!.status)) ??
         ordered.find(id => this.checks.get(id)!.status === "running") ??
         ordered.find(id => ["queued", "planned"].includes(this.checks.get(id)!.status)) ?? ordered.at(-1)
+      // Where a question is the news, its own words say it.
+      const name = (id: string) => {
+        const answer = this.answers.get(id)?.at(-1)
+        return questions.find(({ stepId, buttons }) => stepId === id && buttons.length)?.request.title ??
+          (answer && (answer.decision === "rejected" || SlackCard.isOwnQuestion(this.workflowId, id)) ? answer.title : id)
+      }
       const done = ordered.filter(id => finished.has(this.checks.get(id)!.status)).length
       // A host-declared step total is a presentation contract, not a forecast.
       // If execution discovers another step, stop claiming that total.
       const total = this.progressSteps?.length && ordered.every(id => this.progressSteps!.includes(id)) ? this.progressSteps.length : undefined
-      const title = SlackCard.statusTitle({ workflowId: this.workflowId, phase: this.phase, ...(current ? { current } : {}), done,
+      const title = SlackCard.statusTitle({ workflowId: this.workflowId, phase: this.phase, ...(current ? { current: name(current) } : {}), done,
         ...(total ? { total } : {}), restored })
       return { text: title, blocks: [
         ...SlackCard.summaryBlocks(title, sourceLinks(this.identity) + (this.resultLink ? ` • ${link(this.resultLink.url, this.resultLink.label.replace(/^Open /, "").replace(/^preview$/, "Preview").replace(/^checked build$/, "Checked build"))}` : "")),
         // Latest evidence remains visible without opening the thread, including
-        // after terminal success/failure. Approval capabilities stay in replies.
+        // after terminal success/failure.
         ...(this.lastHealthChart ? [{ type: "image", slack_file: { id: this.lastHealthChart.fileId }, alt_text: `Latest successfully rendered health confidence intervals: Release ${this.lastHealthChart.phase}%; not a forecast` }] : []),
         ...(this.health && !this.health.fileId ? [{ type: "section", text: { type: "plain_text", text: `Release ${this.health.phase}% · ${this.health.decision} · chart unavailable${this.lastHealthChart ? `; last chart: ${this.lastHealthChart.phase}%` : ""}` } }] : []),
+        // A question is here only while it waits, and only with its buttons: without them its step's reply has it.
+        ...questions.filter(({ buttons }) => buttons.length).slice(0, 10).flatMap(({ request, buttons }) => SlackCard.approvalBlocks(request, buttons)),
       ] }
     }
     if (options.minimal) {
@@ -296,6 +329,11 @@ export class RunCard {
       const suffix = options.onlyStep ? duration ? ` · ${duration}` : "" : check.status === "complete" ? "" : ` — ${check.status}`
       return `${options.onlyStep ? "" : `${index + 1}. `}${restored && id === options.rollbackStep ? "↩️" : (options.onlyStep ? plainSymbols : symbols)[check.status]} ${id}${suffix}${check.optional ? " (optional)" : ""}${this.failures.has(id) ? `\n   > ${this.failures.get(id)}` : ""}`
     })
+    if (options.onlyStep) {
+      const answers = (this.answers.get(options.onlyStep) ?? []).map(({ title, decision, by }) => `${plainSymbols[decision]} ${title} · ${decision}${by}`.replace(/[\r\n]/g, " "))
+      // A question of the workflow itself is no step to anybody who reads this.
+      lines.splice(0, answers.length && SlackCard.isOwnQuestion(this.workflowId, options.onlyStep) ? lines.length : 0, ...answers)
+    }
     const blocks: Array<SlackBlock> = options.onlyStep ? [] : [
       { type: "header", text: { type: "plain_text", text: `${headline} · ${this.workflowId}`.slice(0, 150) } },
       { type: "context", elements: [{ type: "mrkdwn", text: sourceLinks(this.identity), verbatim: true }] },
@@ -312,22 +350,12 @@ export class RunCard {
       if (!this.health.fileId) blocks.push({ type: "section", text: { type: "plain_text", text: `Release ${this.health.phase}% · ${this.health.decision} · ${evidence} · chart unavailable` } })
       if (this.health.fileId) blocks.push({ type: "image", slack_file: { id: this.health.fileId }, alt_text: "Observed health confidence intervals; not a forecast" })
     }
-    const reviewUrl = this.review?.url ? new URL(this.review.url) : undefined
-    const token = reviewUrl?.searchParams.get("token")
-    const requestId = reviewUrl?.pathname.split("/").at(-1)
-    const value = this.identity.slackApprovalsEnabled && token && requestId ? JSON.stringify({ instanceId: this.identity.instanceId, requestId: decodeURIComponent(requestId), token }) : undefined
-    const buttons = [
-      ...(value ? [
-        { type: "button", text: { type: "plain_text", text: "Approve" }, style: "primary", action_id: "approve_release", value },
-        { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", action_id: "reject_release", value },
-      ] : []),
-    ]
-    if (this.review) blocks.push(...SlackCard.approvalBlocks(this.review.request, buttons))
-    else if (buttons.length) blocks.push({ type: "actions", elements: buttons })
+    const shown = options.onlyStep ? questions.filter(({ stepId, buttons }) => stepId === options.onlyStep && !buttons.length) : questions
+    blocks.push(...shown.flatMap(({ request, buttons }) => SlackCard.approvalBlocks(request, buttons)))
 
-    const review = this.review ? `\n${[this.review.request.title, this.review.request.summary].filter(Boolean).join("\n")}` : ""
+    const review = shown.map(({ request }) => `\n${[request.title, request.summary].filter(Boolean).join("\n")}`).join("")
     const health = this.health ? `\nRelease ${this.health.phase}% · ${this.health.decision} · ${this.health.evidenceSource}` : ""
 
-    return { text: options.onlyStep ? `${lines.join("\n")}${commandFailure ? `\n${escape(commandFailure.text)}` : ""}${health}${review}` : `${headline} · ${this.workflowId}\n${lines.join("\n")}${health}${review}\nRun: ${this.identity.instanceId}`, blocks }
+    return { text: options.onlyStep ? `${escape(lines.join("\n"))}${commandFailure ? `\n${escape(commandFailure.text)}` : ""}${health}${escape(review)}` : `${headline} · ${this.workflowId}\n${lines.join("\n")}${health}${review}\nRun: ${this.identity.instanceId}`, blocks }
   }
 }

@@ -12,6 +12,7 @@ on:
       - packages/cloudflare-dynamic-worker/src/**
       # The self-host Worker bundled into the package for `effect-ci setup` (packages/effect-ci/build.ts).
       - apps/effect-ci/src/**
+      - apps/effect-ci/repo-browser/**
       - apps/effect-ci/cloudflare.config.ts
       - apps/effect-ci/host-profile.ts
       - apps/effect-ci/vite.config.ts
@@ -128,8 +129,7 @@ jobs:
           for workflow in transition-baseline.yml examples.yml; do
             gh workflow run "$workflow" --ref main
           done
-          # A release never runs the recipes on the live host; only a dispatch by hand does.
-          gh workflow run docs.yml --ref main -f skip_recipes=true
+          gh workflow run docs.yml --ref main -f keep_checks=true
       # Needs "Allow npm dist-tag" for this workflow in the package's settings on npmjs.com.
       # Also when a step since then failed: the release is on npm, and must not stay on `next`.
       - name: Make it npm's latest once its download works

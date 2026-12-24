@@ -8,7 +8,9 @@ import { whole } from "./examples-table"
   <div class="first">
     <div class="copy">
       <h1>CI for Agentic Scale</h1>
-      <p class="lead">Agents drive <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">25× the CI jobs</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>. With Effect CI, a whole pull request is typically <a href="#projects">{whole.ratio}× faster</a> than on GitHub Actions and <a href="#price">{whole.cheaper}% cheaper</a>, on <a href="#projects">{whole.compute} the compute</a>.</p>
+      <p class="lead">Agents have increased CI jobs <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">by 25×</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>.</p>
+      <p class="lead">Push straight to Effect CI, and a PR is <a href="#projects">{whole.ratio}× faster</a> than on GitHub Actions, at <a href="#projects">{whole.cost} of the cost</a>.</p>
+      <p class="keep">Keep your GitHub repository and pull requests, or host Git on Cloudflare.</p>
     </div>
     <div class="host" id="self-host">
       <CloudflareHub />
@@ -22,7 +24,9 @@ import { whole } from "./examples-table"
   .first { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 2.5rem; align-items: center; padding-block: 2.5rem 1rem; }
   h1 { margin: 0 0 1.1rem; font-size: clamp(2.6rem, 5.4vw, 4.3rem); line-height: .98; letter-spacing: -.045em; font-weight: 720; text-wrap: balance; color: var(--nb-foreground); }
   .lead { margin: 0; max-width: 34rem; font-size: clamp(1.08rem, 1.5vw, 1.2rem); line-height: 1.55; color: var(--nb-muted-foreground); text-wrap: pretty; }
-  .lead a { color: var(--nb-foreground); text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 3px; }
+  .lead a { color: var(--nb-foreground); text-decoration: underline; text-decoration-color: var(--orange); text-underline-offset: 3px; }
+  .lead a { white-space: nowrap; } .lead + .lead { margin-top: .9rem; }
+  .keep { margin: .9rem 0 0; max-width: 34rem; font-size: 1rem; line-height: 1.5; color: var(--nb-foreground); text-wrap: pretty; }
   .host p { max-width: 30rem; margin: .6rem auto 0; font-size: .92rem; line-height: 1.5; text-align: center; color: var(--nb-muted-foreground); text-wrap: balance; }
   @media (max-width: 900px) { .first { grid-template-columns: minmax(0, 1fr); } }
 </style>

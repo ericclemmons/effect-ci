@@ -33,11 +33,11 @@ test("Vite+ 1.9 and earlier: a mixed script says why it isn't cached, and what t
 })
 
 test("Vite+ 1.10 and later: a mixed script is traced, so there is no reason", () => {
-  for (const version of ["1.10.0", "1.11.1", "2.0.0"]) assert.equal(nestedTaskReason(project(version), "pnpm mixed"), undefined)
+  for (const version of ["1.10.0", "1.12.0", "2.0.0"]) assert.equal(nestedTaskReason(project(version), "pnpm mixed"), undefined)
 })
 
 test("a script that only starts tasks runs as those tasks on any Vite+", () => {
-  for (const version of ["1.8.0", "1.11.1"]) {
+  for (const version of ["1.8.0", "1.12.0"]) {
     const root = project(version)
     assert.deepEqual(aliasTasks(root, "both"), ["lint:source", "test:source"])
     assert.equal(aliasTasks(root, "mixed"), undefined)

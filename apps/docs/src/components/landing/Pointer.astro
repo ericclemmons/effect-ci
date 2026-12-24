@@ -1,0 +1,17 @@
+---
+// A demo's own mouse (rule 6): it comes in between `from` and `click`, in ms, and presses what it stands
+// on. Put it inside the button. A visitor may press first: play.client.ts then jumps to `click`.
+interface Props { from: number; click: number }
+const { from, click } = Astro.props
+---
+<span class="mouse" aria-hidden="true" data-at={from} data-until={click + 900} data-pending>
+  <i class="press" data-start={click} data-end={click + 450}></i>
+  <span class="move" data-ease data-start={from} data-end={click - 200}><svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 2.5v17l4.6-4.3 2.9 6.5 2.9-1.3-2.9-6.4h6.3z" fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" /></svg></span>
+</span>
+<style>
+  .mouse { position: absolute; left: 60%; top: 55%; z-index: 3; pointer-events: none; }
+  .mouse[data-pending] { display: none; }
+  :global([data-by-reader]) .mouse { display: none; }
+  .move { display: block; transform: translate(calc((1 - var(--p, 1)) * 9rem), calc((1 - var(--p, 1)) * 7rem)); }
+  .press { position: absolute; left: -.9rem; top: -.9rem; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 2px solid var(--orange); opacity: calc(var(--p, 0) * (1 - var(--p, 0)) * 4); transform: scale(calc(.4 + var(--p, 0) * .9)); }
+</style>

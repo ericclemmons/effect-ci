@@ -15,12 +15,16 @@ import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import type { SpanLog, SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
+import type { Host } from "./host-object.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { landedOnly } from "./secret-grants.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 import { SecretProxy, secretPlaceholder, writtenForms } from "./secret-proxy.ts";
 import { secretPrefix, storedSecrets } from "./stored-secrets.ts";
+import type { Unfilled } from "./refused-upload.ts";
 
+/** Set once `ci ssh` opened this Container: it gets nothing of the host's any more. */
+const openKey = "open-to-ssh";
 /** Which secrets the running command was granted: names, never a value. */
 const grantKey = "secret-grant";
 
@@ -35,6 +39,13 @@ const ownDeploySecrets = (environment: object): Record<string, string> =>
   Object.fromEntries(Object.entries(environment).flatMap(([key, value]) =>
     key.startsWith(secretPrefix) && landedOnly(key.slice(secretPrefix.length)) && typeof value === "string" && value ? [[key.slice(secretPrefix.length), value]] : []));
 
+/** The host itself posts a run's questions to Slack with it. No step is given it, not even its placeholder. */
+const slackTokenName = "SLACK_BOT_TOKEN";
+export const slackToken = (environment: object): string | undefined => {
+  const secret = storedSecrets(environment)[slackTokenName];
+  return secret?.hosts.includes("slack.com") ? secret.value : undefined;
+};
+
 /** `{ NAME: text }` for every secret on this host, to compare with an earlier run's: another value or other hosts run its steps again. */
 export const hostSecrets = (environment: object): Record<string, string> =>
   ({ ...Object.fromEntries(Object.entries(storedSecrets(environment)).map(([name, secret]) => [name, JSON.stringify(secret)])), ...ownDeploySecrets(environment) });
@@ -42,13 +53,13 @@ export const hostSecrets = (environment: object): Record<string, string> =>
 /** What the host's Workflow hands a command's Container: a placeholder, never the value. The Container's own Object
  * holds the value, and the two may not have the same one just after a change. */
 export const handedSecrets = (environment: object): Record<string, string> =>
-  ({ ...Object.fromEntries(Object.keys(storedSecrets(environment)).map(name => [name, secretPlaceholder(name)])), ...ownDeploySecrets(environment) });
+  ({ ...Object.fromEntries(Object.keys(storedSecrets(environment)).filter(name => name !== slackTokenName).map(name => [name, secretPlaceholder(name)])), ...ownDeploySecrets(environment) });
 
 /** The host's credential.ci capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */
-export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment> {
+export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly open?: true }> {
   override fetch(request: Request): Promise<Response> {
-    const secret = this.env.EFFECT_CI_OUTBOUND_CREDENTIAL;
+    const secret = this.ctx.props?.open ? undefined : this.env.EFFECT_CI_OUTBOUND_CREDENTIAL;
     if (!secret) return Promise.resolve(new Response("Credential capability not configured on this host", { status: 403 }));
     return credentialRequest(request, async () => secret, async incoming =>
       new Response(null, { status: incoming.headers.get("authorization") === `Bearer ${secret}` ? 200 : 403 }));
@@ -58,11 +69,12 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
  * prefix per run (task-cache.ts taskCacheNamespace). `write` and `reads` are the
  * host's per-command grant (WorkspaceContainer.configureOutbound): the run's own. */
-export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string> }> {
+export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string>; readonly open?: true }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
-    const { write, reads = [] } = this.ctx.props;
+    const { write, reads = [], open } = this.ctx.props;
+    if (open) return Promise.resolve(new Response("No task cache in a Container that ci ssh opened", { status: 403 }));
     return taskCacheRequest(request, new URL(request.url).pathname, namespacedStore({
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
       put: async (name, bytes) => { await bucket.put(name, bytes); },
@@ -112,6 +124,10 @@ export class WorkspaceContainer extends Base {
     return runEnded((this.ctx.exports as unknown as { EffectCIWorkflow: Parameters<typeof runEnded>[0] }).EffectCIWorkflow, instance);
   }
 
+  protected override async freeSlot(instance: string, stepId: string): Promise<void> {
+    await (this.ctx.exports as unknown as { Host: DurableObjectNamespace<Host> }).Host.getByName("host").release(instance, stepId);
+  }
+
   /** How the host builds a run's branch supersession; standalone-worker.ts sets it, as its Workflow does. */
   static supersedeWith: ((environment: unknown, context: { readonly exports: unknown; readonly parameters: never }, calls?: SpanLog) =>
     Promise<SupersedeOptions | undefined>) | undefined;
@@ -119,6 +135,8 @@ export class WorkspaceContainer extends Base {
   protected override async checkSupersede(context: unknown, calls?: SpanLog) {
     return WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never }, calls);
   }
+
+  protected override keptBuilds() { return (this.env as HostSecretsEnvironment).TASK_CACHE; }
 
   /** What `supersedeWith` will read of a commit (standalone-worker.ts). */
   static prepareWith: ((environment: unknown, repository: string, revision: string) => Promise<void>) | undefined;
@@ -138,13 +156,20 @@ export class WorkspaceContainer extends Base {
     if (!this.secrets) {
       // A deploy or a new secret restarts this Object while the command runs on in its Container.
       const granted = await this.ctx.storage.get<{ readonly capability: string; readonly names: ReadonlyArray<string> }>(grantKey);
-      if (granted) this.secrets ??= { capability: granted.capability, proxy: new SecretProxy(this.listedSecrets().filter(({ name }) => granted.names.includes(name))) };
+      if (granted) this.secrets ??= { capability: granted.capability, proxy: new SecretProxy(this.listedSecrets().filter(({ name }) => granted.names.includes(name)), undefined, this.unfilled()) };
     }
     const active = this.secrets;
     return (active && capability === active.capability ? active.proxy : new SecretProxy([])).fetch(request);
   }
 
-  protected override outboundNotes(exitCode: number): ReadonlyArray<string> { return this.secrets?.proxy.notes(exitCode !== 0) ?? []; }
+  protected override outboundNotes(exitCode: number): ReadonlyArray<string> { return [...new Set([...this.refused.values(), ...this.secrets?.proxy.notes(exitCode !== 0) ?? []])]; }
+
+  /** Why this command's deploy was stopped, by secret (refused-upload.ts). */
+  private refused = new Map<string, string>();
+  /** The placeholder of each of this host's secrets: whichever step got it, its files may be what this command uploads. */
+  private unfilled(): ReadonlyArray<Unfilled> {
+    return [...Object.keys(storedSecrets(this.env)).map(name => ({ name, text: secretPlaceholder(name) })), { name: "CLOUDFLARE_API_TOKEN", text: deploymentToken, asset: false }];
+  }
 
   private listedSecrets() { return Object.entries(storedSecrets(this.env)).map(([name, secret]) => ({ name, ...secret })); }
 
@@ -169,15 +194,29 @@ export class WorkspaceContainer extends Base {
     return [...[...Object.values(storedSecrets(environment)).map(({ value }) => value), ...Object.values(ownDeploySecrets(environment))].flatMap(writtenForms),
       ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
   }
+  /** `ci ssh` opens this Container to a person: from here on it gets no secret of the host's and no task cache, whatever runs in it.
+   * Returns the id to connect to. */
+  async openForSsh(): Promise<string> {
+    if (!this.ctx.container?.running) throw new Error("Its Container stopped before ci ssh could open it");
+    await this.ctx.storage.put(openKey, true);
+    await this.configureOutbound();
+    return this.ctx.id.toString();
+  }
+
   protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
     await super.configureOutbound(environment);
     const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound" | "DeployOutbound" | "SecretOutbound", (options?: object) => Fetcher>;
-    await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
+    const open = await this.ctx.storage.get<true>(openKey) ? { open: true as const } : undefined;
+    await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound(open ? { props: open } : {}));
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
-      exports.TaskCacheOutbound({ props: {
+      exports.TaskCacheOutbound({ props: open ?? {
         ...(environment?.VP_REMOTE_CACHE === "read-write" && environment.EFFECT_CI_CACHE_WRITE ? { write: environment.EFFECT_CI_CACHE_WRITE } : {}),
         reads: environment?.EFFECT_CI_CACHE_READS?.split(" ").filter(Boolean) ?? [] } }));
+    if (open) {
+      await this.withheldDeployCredentials(undefined, exports.DeployOutbound!);
+      return { ...environment, ...await this.withheldSecrets(undefined, exports.SecretOutbound!) };
+    }
     const deploy = (await this.withheldDeployCredentials(environment, exports.DeployOutbound!)) ?? environment;
     const secrets = (await this.withheldSecrets(deploy, exports.SecretOutbound!)) ?? deploy;
     return secrets === environment ? undefined : secrets;
@@ -205,7 +244,7 @@ export class WorkspaceContainer extends Base {
     for (const host of hosts)
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();
-    if (withheld.length) this.secrets = { capability, proxy: new SecretProxy(withheld) };
+    if (withheld.length) this.secrets = { capability, proxy: new SecretProxy(withheld, undefined, this.unfilled()) };
     return { ...environment, ...Object.fromEntries(withheld.map(secret => [secret.name, secretPlaceholder(secret.name)])),
       NODE_EXTRA_CA_CERTS: interceptionCa };
   }
@@ -215,7 +254,7 @@ export class WorkspaceContainer extends Base {
    * added. No process, file or snapshot in the Container ever holds them. */
   private async withheldDeployCredentials(environment: Record<string, string> | undefined,
     outbound: (options?: object) => Fetcher): Promise<Record<string, string> | void> {
-    this.deployment = undefined;
+    this.deployment = undefined; this.refused = new Map();
     const token = environment?.CLOUDFLARE_API_TOKEN;
     const registry = environment?.EFFECT_CI_REGISTRY_USER && environment.EFFECT_CI_REGISTRY_PASSWORD
       ? { username: environment.EFFECT_CI_REGISTRY_USER, password: environment.EFFECT_CI_REGISTRY_PASSWORD } : undefined;
@@ -227,7 +266,8 @@ export class WorkspaceContainer extends Base {
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();
     this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry,
-      { host: (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME, time: (name, work) => this.timed(name, work) }) };
+      { host: (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME, time: (name, work) => this.timed(name, work) },
+      { unfilled: this.unfilled(), refused: (name, why) => { this.refused.set(name, why); } }) };
     const placeholders = Object.fromEntries(deployCredentialNames.filter(name => environment![name]).map(name => [name, deploymentToken]));
     return { ...environment, ...placeholders, NODE_EXTRA_CA_CERTS: interceptionCa };
   }

@@ -45,16 +45,34 @@ export interface RawTrace {
   readonly git?: ReadonlyArray<{ readonly asked: ReadonlyArray<string>; readonly variables: ReadonlyArray<string>; readonly path: string; readonly listed: boolean }>
   /** What it asked Git that names no commit by itself, and Git's answers. */
   readonly answers?: GitAnswers
+  /** Docker ran a container meanwhile, or may have: no tracer sees what its daemon and containers read. Only a host asks (docker-ran.ts). */
+  readonly docker?: true
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
 }
 
+/** A name nobody can compare: with a letter that wasn't UTF-8, or in quotes, as older tracers wrote one such as `it's`. */
+export const unreadableName = (path: string): boolean => path.includes("\uFFFD") || /(^|\/)"/.test(path)
+/** What a tracer wrote. All it leaves unsaid, or says in a way nobody can read, makes it incomplete: it never counts as nothing read. */
+export const rawTrace = (text: string): RawTrace => {
+  const unknown = (incomplete: string): RawTrace => ({ exitCode: 1, incomplete, reads: [], readDirs: [], writes: [] })
+  try {
+    const trace = JSON.parse(text) as RawTrace
+    // Such as what a host leaves in the place of a trace.
+    if (trace.incomplete && !trace.reads) return unknown(trace.incomplete)
+    const names = [trace.reads, trace.readDirs, trace.writes, trace.folders ?? [], ...trace.links ?? [], ...trace.moves ?? [], (trace.git ?? []).map(({ path }) => path)].flat()
+    if (!names.every(path => typeof path === "string") || typeof trace.exitCode !== "number" && !trace.incomplete) return unknown("what it read can't be read back")
+    const odd = names.find(unreadableName)
+    return odd === undefined ? trace : { ...trace, incomplete: `it used ${odd}, a name that can't be read back` }
+  } catch { return unknown("what it read can't be read back") }
+}
+
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 10: every name is as the program wrote it, an apostrophe or an accent too. 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 9
+  readonly version: 10
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -501,8 +519,8 @@ const temporary = [
   /^v8-compile-cache-\d+(\/[^/]+(\/[^/]+\.(BLOB|MAP|LOCK))?)?$/,
   // The `node` and `yarn` commands Yarn 1 writes for each run: a new folder every time.
   /^yarn--\d{13}-0\.\d+(\/(node|yarn))?$/,
-  // What Vite+ copies out of its installed package on first use: its native module, shell and tracer (the hash has no leading zeros).
-  /^vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,32}(\.[a-z]+)?)?$/,
+  // What Vite+ copies out of its installed package on first use: its native module, shell and tracer (up to 32 hex digits, 64 since 1.12; no leading zeros).
+  /^vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,64}(\.[a-z]+)?)?$/,
 ]
 
 const npmCacheFolder = () => process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE || join(homedir(), ".npm")
@@ -524,14 +542,14 @@ const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
   const npmCache = npmCacheFolder()
   const npmLogs = both(env.npm_config_logs_dir || env.NPM_CONFIG_LOGS_DIR || join(npmCache, "_logs"))
   const npmChecked = both(npmCache).map(folder => join(folder, "_update-notifier-last-checked"))
-  // npm writes its log beside older ones, then lists that folder to delete some.
-  const log = (path: string) => npmLogs.includes(dirname(path)) && npmLog.test(basename(path)) && written.has(path)
+  // npm writes its log beside older ones, then lists that folder to delete some, and looks at each of those first. It may
+  // end before it deleted one, and the next npm does. Only a run in which npm wrote its own log has any of this.
+  const log = (path: string) => npmLogs.includes(dirname(path)) && npmLog.test(basename(path))
   const logged = [...written].some(log)
   const rules = [
     ...named(tmpdir(), temporary),
     ...(env.NODE_COMPILE_CACHE ? named(env.NODE_COMPILE_CACHE, [new RegExp(`^(${compileCache})?$`)]) : []),
-    log,
-    (path: string) => logged && npmLogs.includes(path),
+    (path: string) => logged && (npmLogs.includes(path) || log(path)),
     // When npm last looked for a newer npm.
     (path: string) => npmChecked.includes(path),
   ]
@@ -939,8 +957,10 @@ export const unseenWrites = (secrets: SecretWrites, root: string, from = Date.no
   if (!unseen.some(([start, to]) => to === Infinity && start <= from)) unseen.push([from, to])
 }
 /** The run ended: what is written in the checkout from now on isn't its. Workflow code can write a secret too,
- * which no trace shows: a file the run changed that holds one is found now, for later runs. */
-export const endWrites = (secrets: SecretWrites): void => {
+ * which no trace shows: a file the run changed that holds one is found now, for later runs.
+ * Returns the values it found, each with its files. */
+export const endWrites = (secrets: SecretWrites): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const found = new Map<string, Array<string>>()
   for (const root of new Set([...secrets.unseen.keys(), cacheRoot(process.cwd())])) try {
     const kept = readKept(root), own = kept.unseen.some(({ run }) => run === secrets.run)
     const moved = Object.entries(kept.files).filter(([path, id]) => fileId(join(root, path)) !== id && !isPresent(join(root, path)))
@@ -951,7 +971,7 @@ export const endWrites = (secrets: SecretWrites): void => {
       for (const path of projectFiles(root).found) {
         const absolute = join(root, path), id = fileId(absolute)
         if (id === undefined) continue
-        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })!?.ctimeMs >= secrets.started - 50 && holdsValue(secrets, absolute) && !isCommitted(secrets, root, path))) held[path] = id
+        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })?.ctimeMs! >= secrets.started - 50 && holdsValue(secrets, absolute, value => { if (!isCommitted(secrets, root, path)) found.set(value, [...found.get(value) ?? [], path]) }) && !isCommitted(secrets, root, path))) held[path] = id
       }
     }
     const unseen = (secrets.unseen.get(root) ?? []).filter(([from]) => from >= secrets.started - 50)
@@ -963,14 +983,17 @@ export const endWrites = (secrets: SecretWrites): void => {
       }))
     }
   } catch { /* A checkout that can't be written holds no records either. */ }
+  return found
 }
-/** Whether a file has one of the run's secret values in it, as it is or as JSON writes it. */
-const holdsValue = (secrets: SecretWrites, absolute: string): boolean => {
+/** Whether a file has one of the run's secret values in it, as it is or as JSON writes it. `each`: called with those it has. */
+const holdsValue = (secrets: SecretWrites, absolute: string, each?: (value: string) => void): boolean => {
   const values = [...secrets.values].filter(value => value.length >= 4)
   if (values.length === 0) return false
   try {
     const content = readFileSync(absolute, "utf8")
-    return values.some(value => content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)))
+    const held = values.filter(value => content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)))
+    if (each) held.forEach(each)
+    return held.length > 0
   } catch { return false }
 }
 /** Whether a file is as the checked-out commit has it. The commit as the run first saw it: a step may commit too. */
@@ -1090,13 +1113,16 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const hidden = hiddenProgram(trace)
   // What it may have copied from a file that holds a secret, nothing tells.
   const secretAround = hidden !== undefined && (bound || held.size > 0 || [...secrets.values].some(value => value.length >= 4))
-  if (secretAround || uncacheable(root, trace, before, bound ? undefined : command)) {
+  // Undefined when nobody can say where its links lead.
+  const through = () => { try { return throughOwnLinks(root, trace, before) } catch { return undefined } }
+  const followed = trace.incomplete && hidden === undefined ? trace : through()
+  if (secretAround || !followed || uncacheable(root, trace, before, bound ? undefined : command)) {
     if (bound) unseenWrites(secrets, root, before.at)
     // It may have copied one.
     else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
     return undefined
   }
-  const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
+  const inputs = tracedInputs(root, cwd, followed, before)
   // The packages an install made: it deleted what was there, and they aren't copied.
   const generated = generatedIn(root, trace)
   const made = new Set([...inputs.writes].filter(path => isInstalledDependency(path) && !generated.has(path)).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
@@ -1185,7 +1211,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 9, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
+  return { version: 10, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
 }
 
 /** Whether this is a person's own machine: no host, no other CI. A reuse there may be wrong now and then, and `--force` is the answer. */
@@ -1247,7 +1273,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 9 ? record : undefined
+    return record.version === 10 ? record : undefined
   } catch {
     return undefined
   }

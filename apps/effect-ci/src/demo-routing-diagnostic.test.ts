@@ -11,7 +11,7 @@ test("diagnostic input cannot choose source, version, target or invoke accessors
 });
 
 test("fixed 0/30/120-second comparison uses the same prepared candidate, never approves/commits, and always restores", async () => {
-  for (const failure of [false, true]) {
+  for (const [failure, unrestored] of [[false, false], [true, false], [true, true]]) {
     const baseline = "f8526596-f9b8-4068-87c0-c517844488a8", names: string[] = [], waits: string[] = [];
     let phase = 0, calls = 0, restores = 0;
     const view = () => ({ candidate: routingDiagnosticCandidate.version, status: "active", previous: [{ version: baseline, percentage: 100 }], deployment: { id: "11111111-1111-4111-8111-111111111111", versions: phase ? [{ version: baseline, percentage: 90 }, { version: routingDiagnosticCandidate.version, percentage: 10 }] : [{ version: baseline, percentage: 100 }] } });
@@ -19,7 +19,7 @@ test("fixed 0/30/120-second comparison uses the same prepared candidate, never a
       prepareCandidate: async (revision: string, digest: string) => { assert.equal(revision, routingDiagnosticCandidate.revision); assert.equal(digest, routingDiagnosticCandidate.digest); return routingDiagnosticCandidate; },
       begin: async () => view(), renew: async () => view(),
       promote: async (_owner: string, p: number) => { assert.equal(p, 10); phase = p; return view(); },
-      rollback: async () => { restores++; phase = 0; return { ...view(), status: "rolled-back" }; },
+      rollback: async () => { restores++; phase = 0; return { ...view(), status: unrestored ? "active" : "rolled-back" }; },
       complete: async () => { throw Error("diagnostic must not commit"); },
     };
     const step: any = { do: async (name: string, config: any, body: any) => { names.push(name); assert.equal(config.retries.limit, 0); if (failure && name === "routing:probe-keyed-30") throw Error("FAKE persisted probe failure"); return body(); }, sleep: async (_name: string, duration: string) => { waits.push(duration); } };

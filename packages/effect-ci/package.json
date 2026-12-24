@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.320",
+  "version": "0.1.365",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -63,10 +63,6 @@
       "types": "./dist/types/discord.d.ts",
       "default": "./dist/discord.js"
     },
-    "./ntfy": {
-      "types": "./dist/types/ntfy.d.ts",
-      "default": "./dist/ntfy.js"
-    },
     "./google-chat": {
       "types": "./dist/types/google-chat.d.ts",
       "default": "./dist/google-chat.js"
@@ -83,7 +79,7 @@
     "provenance": true
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=22.19"
   },
   "scripts": {
     "build": "node build.ts",
@@ -129,6 +125,7 @@
     "esbuild": "0.28.2",
     "jose": "6.2.12",
     "picomatch": "^4.0.7",
+    "tsrs": "7.1.0",
     "typescript": "catalog:",
     "yaml": "^2.9.1"
   }

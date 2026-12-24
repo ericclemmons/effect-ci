@@ -67,7 +67,7 @@ async function collect() {
   } else if (sha) {
     snapshot = await readSnapshot(sha)
   } else {
-    // Local and PR builds, and a publish that skips the recipes (--published), reuse the last published snapshot without GitHub credentials.
+    // Local and PR builds, and a publish that keeps the check results (--published), reuse the last published snapshot without GitHub credentials.
     const response = await fetch(`${site}/readiness.json`, { redirect: "error", signal: AbortSignal.timeout(15_000) })
     if (!response.ok) throw new Error(`Published readiness snapshot unavailable (${response.status})`)
     snapshot = await response.json()

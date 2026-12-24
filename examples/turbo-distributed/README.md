@@ -4,13 +4,12 @@
 > Runs inside this repository only: `@effect-ci/cloudflare`, `@effect-ci/local-container` are not on npm.
 
 Build a shared TypeScript library, a storefront, and an inventory dashboard.
-These are the same app sources, package scripts, lockfile, and Turbo configuration
-as [the single-machine Turbo recipe](../turbo-ci). There are no sleeps, synthetic
-CPU loops, or isolation-probe files in either project.
+[The single-machine Turbo recipe](../turbo-ci) has the same apps. There are no
+sleeps, synthetic CPU loops, or isolation-probe files in either project.
 
-The difference is orchestration: the single-machine workflow runs the existing
-`npm run ci` command once; this workflow asks Turbo for its native graph and turns
-its tasks into dependency-linked CI actions. Neither workflow lists packages or
+The difference is orchestration: there, one `turbo run` does every task; this
+workflow asks Turbo for its native graph and turns its tasks into
+dependency-linked CI actions. Neither workflow lists packages or
 manually groups parallel actions.
 
 The snippets on this page come from this example's files, which CI runs end to
@@ -42,8 +41,7 @@ The final workspace contains core's JavaScript/declarations and both apps'
 
 Existing tag rules still apply: `ci` includes entrypoints, `!ci` excludes them,
 and required dependencies remain. Core builds despite its `!ci` tag; core's
-unused check and the legacy package do not run. The
-[single-machine recipe](../turbo-ci) shows each package override.
+unused check and the legacy package do not run.
 
 ## Define the workflow
 

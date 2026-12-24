@@ -190,10 +190,8 @@ test(
         assert.equal(replies.length, 1 + state.images, "one build reply and one evidence/control reply per reviewed phase");
         assert.ok(!replies.some((m: any) => m.body.text === "Preparing build"),
           "the first step reply already contains its actual status");
-        assert.match(replies[0].body.text, /^[►✓] build/);
-        const indexUpdates = state.messages.filter((m: any) => m.body.ts === "123.000001");
-        assert.ok(indexUpdates.length > 0);
-        assert.match(indexUpdates.at(-1).body.text, /^✓ build(?: · |$)/);
+        assert.match(replies[0].body.text, /^✓ build(?: · |$)/);
+        assert.ok(!state.messages.some((m: any) => m.body.ts === "123.000001"), "a finished step's reply is posted once");
         assert.ok(!state.messages.some((m: any) => m.body.blocks.some((b: any) => b.type === "table")));
         assert.ok(replies.every((m: any) => m.body.thread_ts === "123.456" && m.body.reply_broadcast === false));
         assert.ok(state.messages.some((m: any) => m.body.ts !== "123.456" && m.body.blocks.some((b: any) => b.type === "image")));

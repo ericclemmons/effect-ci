@@ -1,6 +1,6 @@
 import * as CI from "effect-ci"
+import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
-import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 
 // Push work needs the tree: it checks out, so it runs in a Container.
@@ -11,9 +11,7 @@ const test = CI.step("test", function* () {
 
 // No tree: this step never checks out.
 const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
-  const topic = Redacted.value(yield* CI.secret("NTFY_TOPIC"))
-  yield* Effect.promise(() => fetch(`https://ntfy.sh/${topic}`, { method: "POST", body: `🚩 ${flag} is live` }))
-  yield* Effect.logInfo(`announced ${flag}`)
+  yield* Console.error(`🚩 ${flag} is live`)
 })
 
 // Your own event: a signed POST with "type": "webhook", decoded with Schema.

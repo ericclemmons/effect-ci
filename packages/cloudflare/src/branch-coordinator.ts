@@ -20,14 +20,14 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
     const namespace = (this.ctx.exports as unknown as { WorkspaceContainer: DurableObjectNamespace }).WorkspaceContainer
     await (namespace.get(namespace.idFromString(container)) as unknown as Stoppable).stopCheck(reason)
   })
-  async push(commit: string) {
-    const previous = await this.#state.push(commit)
+  async push(commit: string, replaced?: string) {
+    const previous = await this.#state.push(commit, replaced)
     if (previous !== commit && await this.#state.head() === commit) this.#notify({ head: commit })
     return previous
   }
   head() { return this.#state.head() }
   last(key: string) { return this.#state.last(key) }
-  latest(key: string, run: string) { return this.#state.latest(key, run) }
+  latest(key: string, run: string, ended?: boolean) { return this.#state.latest(key, run, ended) }
   since(id: string, asking?: string) { return this.#state.since(id, asking) }
   attempt(id: string) { return this.#state.attempt(id) }
   replaced(run: string) { return this.#state.replaced(run) }

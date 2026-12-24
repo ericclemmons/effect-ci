@@ -1,0 +1,305 @@
+{
+ "side": "effectCi",
+ "format": 1,
+ "app": "examples/walkthrough with three ordinary steps (pnpm typecheck, pnpm test, pnpm build) and grafana/dashboard.json",
+ "times": "seconds after the push arrived; `upload` is what the push itself took before that; `ci` is the time the command prints, which the examples table counts",
+ "version": "0.1.360",
+ "date": "2026-12-24T01:40:36-06:00",
+ "pause": 3.3,
+ "pauses": {
+  "update the dashboard": 0.1,
+  "update feature": 0.1,
+  "land": 0.0
+ },
+ "pushes": [
+  {
+   "label": "add feature",
+   "sha": "8dc1a35ebff571fe39ca5b1aa5997f48bbce087a",
+   "upload": 2.4,
+   "total": 11.6,
+   "ci": 11.0,
+   "command": "ci push --to cloudflare",
+   "rows": [
+    {
+     "name": "Takes in the push",
+     "kind": "push",
+     "start": 0.0,
+     "end": 5.2,
+     "how": "ran",
+     "detail": "the host takes the commit, plans, and (land) queues it for main"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "machine",
+     "start": 2.1,
+     "end": 5.8,
+     "how": "ran",
+     "detail": "Container start 0.05 s (image already loaded), then the checkout"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "install",
+     "start": 2.6,
+     "end": 3.0,
+     "how": "ran",
+     "detail": "use the image's install"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "work",
+     "start": 5.6,
+     "end": 7.4,
+     "how": "ran",
+     "why": "src/message.test.ts changed"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "machine",
+     "start": 2.3,
+     "end": 5.8,
+     "how": "ran",
+     "detail": "Container start 0.06 s (image already loaded), then the checkout"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "install",
+     "start": 3.2,
+     "end": 3.6,
+     "how": "ran",
+     "detail": "use the image's install"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "work",
+     "start": 5.6,
+     "end": 11.2,
+     "how": "ran",
+     "why": "src/message.test.ts changed"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "machine",
+     "start": 2.2,
+     "end": 5.8,
+     "how": "ran",
+     "detail": "Container start 0.07 s (image already loaded), then the checkout"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "install",
+     "start": 2.8,
+     "end": 3.1,
+     "how": "ran",
+     "detail": "use the image's install"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "work",
+     "start": 5.6,
+     "end": 11.3,
+     "how": "ran",
+     "why": "src/message.ts changed"
+    }
+   ]
+  },
+  {
+   "label": "update the dashboard",
+   "sha": "b81eaf32dabcd9f3418e565d5f7c80db2185f815",
+   "upload": 2.0,
+   "total": 1.2,
+   "ci": 0.7,
+   "command": "ci push --to cloudflare",
+   "rows": [
+    {
+     "name": "Takes in the push",
+     "kind": "push",
+     "start": 0.0,
+     "end": 1.2,
+     "how": "ran",
+     "detail": "the host takes the commit, compares what each check read, and reuses"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "work",
+     "start": 1.2,
+     "end": 1.2,
+     "how": "reused",
+     "detail": "reused from 8dc1a35: inputs unchanged"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "work",
+     "start": 1.2,
+     "end": 1.2,
+     "how": "reused",
+     "detail": "reused from 8dc1a35: inputs unchanged"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "work",
+     "start": 1.2,
+     "end": 1.2,
+     "how": "reused",
+     "detail": "reused from 8dc1a35: inputs unchanged"
+    }
+   ]
+  },
+  {
+   "label": "update feature",
+   "sha": "71917cdd9126161aa048fc60b7810220eda65469",
+   "upload": 1.6,
+   "total": 11.3,
+   "ci": 10.8,
+   "command": "ci push --to cloudflare",
+   "rows": [
+    {
+     "name": "Takes in the push",
+     "kind": "push",
+     "start": 0.0,
+     "end": 4.5,
+     "how": "ran",
+     "detail": "the host takes the commit, plans, and (land) queues it for main"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "machine",
+     "start": 1.5,
+     "end": 5.5,
+     "how": "ran",
+     "detail": "Container start 0.04 s (image already loaded), then the checkout"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "install",
+     "start": 2.4,
+     "end": 2.7,
+     "how": "ran",
+     "detail": "use the image's install"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "work",
+     "start": 5.0,
+     "end": 7.1,
+     "how": "ran",
+     "why": "src/message.test.ts changed"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "machine",
+     "start": 1.6,
+     "end": 5.5,
+     "how": "ran",
+     "detail": "Container start 0.1 s (image already loaded), then the checkout"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "install",
+     "start": 2.4,
+     "end": 2.7,
+     "how": "ran",
+     "detail": "use the image's install"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "work",
+     "start": 5.0,
+     "end": 10.8,
+     "how": "ran",
+     "why": "src/message.test.ts changed"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "machine",
+     "start": 1.5,
+     "end": 5.5,
+     "how": "ran",
+     "detail": "Container start 0.04 s (image already loaded), then the checkout"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "install",
+     "start": 2.4,
+     "end": 2.7,
+     "how": "ran",
+     "detail": "use the image's install"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "work",
+     "start": 5.0,
+     "end": 10.9,
+     "how": "ran",
+     "why": "src/message.ts changed"
+    }
+   ]
+  },
+  {
+   "label": "land",
+   "sha": "ef6b2d2",
+   "upload": 1.5,
+   "total": 6.5,
+   "ci": 1.8,
+   "command": "ci merge -m Greet one person by name --to cloudflare",
+   "local": 4.7,
+   "rows": [
+    {
+     "name": "Takes in the push",
+     "kind": "push",
+     "start": 0.0,
+     "end": 6.5,
+     "how": "ran",
+     "detail": "the host takes the commit, compares what each check read, and reuses"
+    },
+    {
+     "name": "typecheck",
+     "job": "typecheck",
+     "kind": "work",
+     "start": 6.5,
+     "end": 6.5,
+     "how": "reused",
+     "detail": "reused from 71917cd: only the commit id changed"
+    },
+    {
+     "name": "test",
+     "job": "test",
+     "kind": "work",
+     "start": 6.5,
+     "end": 6.5,
+     "how": "reused",
+     "detail": "reused from 71917cd: only the commit id changed"
+    },
+    {
+     "name": "build",
+     "job": "build",
+     "kind": "work",
+     "start": 6.5,
+     "end": 6.5,
+     "how": "reused",
+     "detail": "reused from 71917cd: only the commit id changed"
+    }
+   ]
+  }
+ ]
+}

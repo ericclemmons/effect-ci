@@ -3,7 +3,9 @@ import { instanceSize, meteredContainer, type ContainerInstance, type ContainerU
 export type { ContainerInstance }
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import { broughtPath } from "@effect-ci/ci/kept-build"
 import { workspaceFanout as workspaceFanoutOf } from "./workspace-fanout.ts"
+import { createHash } from "node:crypto"
 import { gitSourceChangesCommand, parseGitSourceChanges } from "@effect-ci/ci/source-changes"
 import { readOutputManifest, type OutputManifest } from "./output-manifest.ts"
 import type { RunnerWorkspaceResult } from "./runner-step-result.ts"
@@ -36,7 +38,7 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
-import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type KeepsFiles, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, beforeOutput, checkOutcome, type BeforeRan, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
 export type { CommandRan } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
@@ -232,7 +234,7 @@ interface WorkspaceContainerStub {
 
 /** A Container's size: a named instance type, or vCPU, memory and disk of its own (durable_object
  * scheduling only). https://developers.cloudflare.com/durable-objects/api/container/ */
-/** `instance` with the memory a step asked for (`CI.step(…, { memory })`), its vCPU and disk kept. */
+/** `instance` with the memory a step asked for (`CI.container`), its vCPU and disk kept. */
 export const withMemory = (instance: ContainerInstance, memoryMib: number): ContainerInstance => {
   const { vcpu, diskMb } = instanceSize(instance)
   return { vcpu, memoryMib, diskMb }
@@ -282,6 +284,7 @@ export class GitCheckoutOutbound extends WorkerEntrypoint<unknown, { workspaceId
 interface LaunchRecord {
   readonly started?: number
   readonly instance: string
+  readonly stepId?: string
   readonly finished?: number
   readonly outcome?: CheckOutcome
   /** Its command's own result, before the Object reads what the command read (branch-supersede.ts). */
@@ -326,6 +329,36 @@ const containerStopped = "Its Container stopped while it ran, and Cloudflare giv
 /** A launch without a result. */
 const withoutResult = (record: LaunchRecord | undefined, reason: string) => record?.begun === false
   ? { error: lostResult, reason: neverBegan, neverStarted: true as const } : { error: lostResult, reason }
+
+/** What builds wrote, in the host's `bucket`. The host itself reads the bytes from the Container, and knows them again by their hash. */
+const keepsFiles = (bucket: R2Bucket, container: () => Container, cwd: string, ready: () => Promise<unknown>, keeping: (stored: Promise<void>) => void): KeepsFiles => {
+  const hashed = () => {
+    const hash = createHash("sha256")
+    let size = 0
+    return { hash, seen: () => size, through: new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, out) => { size += bytes.length; hash.update(bytes); out.enqueue(bytes) } }) }
+  }
+  return {
+    keep: (path, size, record) => keeping((async () => {
+      const key = `builds/${crypto.randomUUID()}`, { hash, through, seen } = hashed(), { readable, writable } = new FixedLengthStream(size)
+      // Held until it ended: a process nobody refers to is cleaned up, and its output with it, halfway through (2026-12-24).
+      const cat = await container().exec(["cat", "--", path], { cwd })
+      const stored = Promise.all([bucket.put(key, readable), cat.stdout!.pipeThrough(through).pipeTo(writable)])
+      await stored.catch((error: unknown) => { throw new Error(`${seen()} of ${size} bytes came: ${String(error)}`) })
+      if (await cat.exitCode !== 0) throw new Error("cat failed")
+      await record({ key, size, hash: hash.digest("hex") })
+    })().catch(async error => {
+      console.warn("[kept-build] not kept", String(error))
+      await record({ no: "the build before it couldn't be stored" }).catch(() => undefined)
+    })),
+    bring: async ({ key, hash }) => {
+      const stored = await bucket.get(key)
+      if (!stored) return false
+      await ready()
+      const seen = hashed(), run = await container().exec(["/bin/sh", "-c", 'cat > "$1"', "sh", broughtPath], { stdin: stored.body.pipeThrough(seen.through) })
+      return (await run.output()).exitCode === 0 && seen.hash.digest("hex") === hash
+    },
+  }
+}
 
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
@@ -416,6 +449,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** Whether a run surely ended. Default: nobody can tell, so its commands run on. */
   protected async runOver(_instance: string): Promise<boolean> { return false }
 
+  /** Frees a check's place among the host's Containers, for a run that no longer can. Default: there is no cap. */
+  protected async freeSlot(_instance: string, _stepId: string): Promise<void> {}
+
   private readonly branchListeners = new Set<(event: BranchEvent) => void>()
 
   /** The branch's coordinator pushes its events here while a check listens (push-driven supersession).
@@ -480,7 +516,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const id = key.slice("check-launch:".length)
     // It asked for an approval. Its run saves it, or goes on in it, before this: only a run that is gone leaves it here.
     if (!this.launching.size && "exitCode" in outcome && outcome.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)))
-      await this.stopBy(Date.now() + approvalHoldMs + 30_000, heldReason)
+      await this.stopBy(Date.now() + approvalHoldMs + 30_000, heldReason, await this.ctx.storage.get<LaunchRecord>(key))
     for (let attempt = 0; ; attempt++) {
       try {
         const record = await this.ctx.storage.get<LaunchRecord>(key)
@@ -512,7 +548,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const capture = `/tmp/effect-ci-check-${launch.id.replace(/[^a-zA-Z0-9_-]/g, "")}`
     const fresh = await this.ctx.blockConcurrencyWhile(async () => {
       if (await this.ctx.storage.get(key)) return false
-      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, capture, begun: false } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, stepId: launch.stepId, capture, begun: false } satisfies LaunchRecord)
       return true
     })
     if (!fresh) return this.spans.take()
@@ -581,12 +617,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
             if (!this.branchListeners.size) await branch.coordinator.unwatch(watcher)
           }
         } } satisfies SupersedeRun
+        const bucket = this.keptBuilds?.()
+        const files = bucket && keepsFiles(bucket, () => this.container(), cwd, () => this.materialize(stepId, revision, options), keeping => { this.keeping = keeping; this.ctx.waitUntil(keeping) })
         const result = checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           readFiles: paths => around.time("exec", "read back what it read", () => this.readFiles(paths, cwd, stepId, revision, options)),
           interrupt: reason => this.interrupt(reason),
           because: why => { because = why },
+          ...(files ? { files } : {}),
         }) : await execute(command))
         recorded = true
         const did = [...around.take(), ...calls].sort((a, b) => a.start - b.start)
@@ -605,12 +644,17 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.ctx.waitUntil(work.then(async outcome => {
       // Kept until it is sent, so a new incarnation of this Object can send it (resumeLaunches).
       const { attempt } = recorded ? {} : await this.ctx.storage.get<LaunchRecord>(key) ?? {}
-      await this.ctx.storage.put(key, { instance: launch.instance, finished: Date.now(), outcome, ...(attempt ? { attempt } : {}) } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { instance: launch.instance, stepId, finished: Date.now(), outcome, ...(attempt ? { attempt } : {}) } satisfies LaunchRecord)
       this.launching.delete(key)
       await this.reportLaunch(key, launch.instance, outcome)
     }))
     return this.spans.take()
   }
+
+  /** Where the host keeps what builds wrote, for a day. Without it, every build is made again. No Container gets to it. */
+  protected keptBuilds?(): R2Bucket | undefined
+  /** What this Container's build wrote is on its way there. */
+  private keeping: Promise<void> | undefined
 
   private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
 
@@ -699,7 +743,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     for (const key of this.launching) {
       const launch = await this.ctx.storage.get<LaunchRecord>(key)
       if (!launch || !await this.runOver(launch.instance).catch(() => false)) continue
-      await this.stopCheck("Its run was stopped").catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
+      await this.stopCheck("Its run was stopped").then(async () => { if (launch.stepId) await this.freeSlot(launch.instance, launch.stepId) }).catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
       break
     }
     await this.sweepDueSnapshots()
@@ -1101,7 +1145,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       return notes && text && !text.endsWith("\n") ? `${text}\n${notes}` : text + notes
     }
     const argv = [...this.processCommand(command, cwd, options)]
-    const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
+    // The CLI stops a step that asks for more memory than its Container has.
+    const says = command.some(text => text.includes("EFFECT_CI_HOST_WORKSPACE=1") && text.includes("$r run")) ? { [CIInternal.containerMemoryName]: String(instanceMemoryMib(options.instance ?? defaultInstance)) } : undefined
+    const execOptions = cwd || environment || says || options.user ? { ...(cwd ? { cwd } : {}), ...(environment || says ? { env: { ...environment, ...says } } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
     if (checkCapture) {
       this.checkCapture = undefined
@@ -1163,18 +1209,19 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async release(reason: string): Promise<void> {
     await this.ctx.storage.put("released", true)
     await this.stopBy(Date.now(), reason)
-    this.ctx.waitUntil(this.stopDue())
+    // Its run is over, and doesn't wait for this either.
+    this.ctx.waitUntil(within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined).then(() => this.stopDue()))
   }
 
   /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that
    * failed, never leaves the Container running and billed. */
-  private async stopBy(at: number, reason: string): Promise<void> {
-    await this.ctx.storage.put("stopBy", { at, reason })
+  private async stopBy(at: number, reason: string, frees?: { readonly instance: string; readonly stepId?: string }): Promise<void> {
+    await this.ctx.storage.put("stopBy", { at, reason, ...(frees?.stepId ? { frees: { instance: frees.instance, stepId: frees.stepId } } : {}) })
     await this.ctx.storage.setAlarm(Math.max(at, Date.now() + stopRetryMs))
   }
 
   private async stopDue(): Promise<void> {
-    const stop = await this.ctx.storage.get<{ at: number; reason: string; tries?: number }>("stopBy")
+    const stop = await this.ctx.storage.get<{ at: number; reason: string; tries?: number; frees?: { instance: string; stepId: string } }>("stopBy")
     if (!stop) return
     if (stop.at > Date.now()) return this.ctx.storage.setAlarm(stop.at)
     const tries = (stop.tries ?? 0) + 1, retryAt = Date.now() + stopRetryMs * 2 ** (tries - 1)
@@ -1188,6 +1235,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (starting) throw new Error("It was still starting")
       // Whoever still needs it starts it again.
       this.forking = undefined
+      if (stop.frees) await this.freeSlot(stop.frees.instance, stop.frees.stepId)
     } catch (error) {
       if (tries < stopTries) return console.warn("[workspace] not stopped; trying again", String(error))
       console.error(`[workspace] not stopped after ${tries} tries; Cloudflare stops it once this Object is idle`, String(error))
@@ -2107,11 +2155,11 @@ const checkedOutFrom = ([revisionId, repository, revision, targetDirectory = def
   JSON.stringify([revisionId, repository, revision, targetDirectory, startedFrom(options)])
 
 /** The Container of a run's check before the run asks for it, as the run would start it. */
-export const checkAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs }: {
+export const checkAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, size, keepMs }: {
   readonly workspaceId: string; readonly repository: string; readonly revision: string; readonly stepId: string
-  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number }) => {
+  readonly container: WorkspaceContainerOptions; readonly size?: CI.ContainerSize; readonly keepMs: number }) => {
   const object = binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub
-  const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, CIInternal.memoryMib(memory))
+  const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, size && CIInternal.memoryMib(size.memory))
   return {
     start: () => object.startAhead(id, repository, revision, options, keepMs),
     checkout: (token: string | undefined) => object.checkoutAhead(id, repository, revision, undefined, options, token),
@@ -2147,12 +2195,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return options.step.do(`file:${JSON.stringify([stepId, sequence, kind])}`, operation as () => Promise<any>) as Promise<A>
   }
   const executeCommand = makeCommandStepExecutor(options.step)
-  // Each step's own Container size: the run's, with the memory the step asked for (CI.step's
-  // `memory`). Known before the step reads a file or runs a command (`prepareStep`).
+  // Each step's own Container size: the run's, with the memory the step asked for (`CI.container`). Known before the step reads a file or runs a command (`prepareStep`).
   const stepMemory = new Map<string, number>()
   const memoryHint = (stepId: string) => {
     const mib = instanceMemoryMib(stepContainer(stepId)?.instance ?? defaultInstance)
-    return `The step's Container (${mib / 1024} GiB) ran out of memory. Set \`memory\` on the step: CI.step(${JSON.stringify(stepId)}, …, { memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })`
+    return `The step's Container (${mib / 1024} GiB) ran out of memory. Give step ${stepId} more: .pipe(Effect.provide(CI.container({ memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })))`
   }
   /** A command killed for want of memory says how to give its step more. No retry: it would be killed again. */
   const killed = <R extends CI.CommandExecutionResult & { readonly outOfMemory?: true }>(stepId: string, result: R): R =>
@@ -2260,7 +2307,6 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
   let environmentFingerprint: string | undefined
-  let identityName = ""
   let cache: WorkspaceContainerStub | undefined
   let cachePolicy = options.cache === false ? undefined : options.cache
   // An image provides the environment: the runner names one, and no workspace
@@ -2353,7 +2399,6 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // Never reopen its alias-only namespace after this policy upgrade.
             if (identity?.startsWith("cache:v3:")) {
               cache = options.binding.getByName(identity) as unknown as WorkspaceContainerStub
-              identityName = identity
             }
           }
           if (!snapshotEveryAction) saveEnvironment = sourceFirst && cache !== undefined
@@ -2414,12 +2459,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       handlesStepOptions: true,
       supportsEnv: true,
       runsBefore: stepId => !!options.checkEvents && !activeBodies.has(stepId),
-      prepareStep: (stepId, stepOptions) => {
-        const memory = CIInternal.memoryMib(stepOptions.memory)
-        if (memory === undefined) stepMemory.delete(stepId)
-        else stepMemory.set(stepId, memory)
+      prepareStep: (stepId, size) => {
+        if (size === undefined) stepMemory.delete(stepId)
+        else stepMemory.set(stepId, CIInternal.memoryMib(size.memory))
       },
-      execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
+      execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], answers, shown, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2478,7 +2522,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 // It never gets the command's secrets or bindings.
                 const own = first && secrets.length ? await options.commandEnvironment?.(stepId, []) : environment
                 // Sealed here, from the same host environment as the command's own.
-                const variables = sup && await sealedVariables(sup, secrets)
+                const variables = sup && await sealedVariables(sup, secrets, answers)
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
@@ -2490,7 +2534,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               try {
                 const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
                   { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })
-                if ("exitCode" in payload && (payload.calls || payload.because || payload.before)) events.ran?.(stepId, payload.before ? { ...payload, calls: [payload.before.span, ...(payload.calls ?? [])] } : payload)
+                if ("exitCode" in payload) {
+                  const notes = CIInternal.placeholderNotes(`${payload.stdout}\n${payload.stderr}`)
+                  if (payload.calls || payload.because || payload.before || notes.length) events.ran?.(stepId, { ...payload, ...(payload.before ? { calls: [payload.before.span, ...(payload.calls ?? [])] } : {}), ...(notes.length ? { notes } : {}) })
+                }
                 return payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))

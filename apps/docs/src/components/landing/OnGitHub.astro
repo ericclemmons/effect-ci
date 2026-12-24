@@ -1,12 +1,17 @@
 ---
-// Adding Effect CI without leaving GitHub, as a side-by-side diff: a typical workflow (the
-// jobs the zero-config race ran on GitHub Actions, with a pull request's usual triggers) and the
-// real workflow of our GitHub guide, read from the example. Comments are left out. Both use
-// the same action versions and names, so only real changes show.
-import Window from "./Window.astro"
+// Keeping GitHub, in one window (Eric, 2026-12-23): the steps on top; the workflow before and after as a side-by-side diff; and what
+// GitHub shows for its one job below, the log on the left and the pull request on the right.
+// Before is a typical workflow (the jobs the zero-config race ran on GitHub Actions, with a pull request's usual triggers), after
+// the real one of our GitHub guide, read from the example. Comments are left out. Both use the same action versions and names, so only
+// real changes show. The log's lines are recorded (keep-github.ts); the pull request is GitHub's own page, two cuts of it taken
+// signed out: its commits, and its checks.
+import type { ImageMetadata } from "astro"
+import Demo from "./Demo.astro"
+import Icon from "./Icon.astro"
+import { green, red } from "./keep-github"
 import before from "../../data/typical-github.yml?raw"
 import after from "../../../../../examples/github-actions-bridge/.github/workflows/ci.yml?raw"
-const lines = (text: string) => text.trimEnd().split("\n").filter(line => line.trim() && !/^\s*#/.test(line)).map(line => line.replace(/ #.*$/, ""))
+const lines = (text: string) => text.trimEnd().split("\n").filter(line => line.trim() && !/^\s*#/.test(line)).map(line => line.replace(/ #.*$/, "").replace(/\$\{\{ (\S+) \}\}/g, "${{\u00a0$1\u00a0}}").replace(" }}", "\u00a0}}")) // a wrapped line keeps `${{ … }}` in one piece
 const a = lines(before), b = lines(after)
 // Our one job is compared with the first of theirs; the others go as a whole.
 const second = a.findIndex((line, i) => i > a.indexOf("jobs:") + 1 && /^ {2}\S/.test(line))
@@ -24,29 +29,59 @@ for (let i = 0, j = 0; i < a.length || j < b.length;) {
   else { added.push({ n: j + 1, text: b[j++]!, kind: "new" }) }
 }
 flush()
+const lastNew = rows.findLastIndex(({ right }) => right)
 const cell = (side: "left" | "right", value?: Cell) => ({ side, ...(value ?? { n: 0, text: "", kind: "none" as const }) })
+const fixed = 6000, took = 2600, swap = 1400
+const runs = [{ id: "failed", lines: red, from: 0, until: fixed }, { id: "passed", lines: green, from: fixed, until: undefined }] as const
+const steps = [{ at: 0, title: "A Commit Breaks the Build" }, { at: took, title: "The Check Fails" }, { at: fixed, title: "The Fix" }, { at: fixed + took, title: "The Check Passes" }]
+type Line = { text: string; at: number }
+const rowsOf = (lines: readonly unknown[]) => { const all = lines as Line[], first = all[0]!.at; return all.slice(1).map(line => ({ ...line, at: line.at - first })) }
+const files = import.meta.glob<{ default: ImageMetadata }>("../../data/keep-github/*.webp", { eager: true })
+const picture = (name: string) => files[`../../data/keep-github/${name}.webp`]!.default
+const says = { failed: ["The commit on GitHub, with a red ✗", "All checks have failed: 1 failing check, CI / effect-ci (pull_request)"], passed: ["The two commits on GitHub, a red ✗ and then a green ✓", "All checks have passed: 1 successful check, CI / effect-ci (pull_request)"] }
 ---
-<Window title=".github/workflows/ci.yml" light play={false} source={{ kind: "illustration", note: "Before: a typical workflow, with the jobs our zero-config example ran on GitHub Actions. After: the real workflow of our GitHub guide, comments left out" }}>
+<Demo label="the check on a pull request" class="keeps" steps={steps} end={fixed + took + 1400}
+  source="Before: a typical workflow. After: the workflow of our GitHub guide. Log lines and pictures of effect-ci-github-baseline pull request 65, effect-ci 0.1.317, commits 14a2b31 and 9682f66, 2026-12-23, some lines left out; not in real time">
   <div class="heads"><b>Before: every check on GitHub's runners</b><b>After: one job asks your Effect CI</b></div>
-  <div class="diff" role="table" aria-label="The workflow before and after">
-    {rows.map(({ left, right }) => <div class="row" role="row">{[cell("left", left), cell("right", right)].map(({ side, n, text, kind }) =>
-      <div class:list={["cell", side, kind]} role="cell"><i aria-hidden="true">{n || ""}</i><i class="sign">{kind === "gone" ? "−" : kind === "new" ? "+" : ""}</i><code>{text}</code></div>)}</div>)}
+  <div class="diff" data-foot data-follow role="table" aria-label="The workflow before and after" tabindex="0">
+    {/* It starts at the top, then scrolls until all of what comes is there. On a phone they are one under the other. */}
+    <b class="label" data-during={`0-${swap}`} aria-hidden="true">Before</b><b class="label comes" data-during={`${swap}-end`} aria-hidden="true">After</b>
+    {rows.map(({ left, right }, r) => <div class="row" role="row">{[cell("left", left), cell("right", right)].map(({ side, n, text, kind }) =>
+      <div class:list={["cell", side, kind]} role="cell"><i aria-hidden="true">{n || ""}</i><i class="sign">{kind === "gone" ? "−" : kind === "new" ? "+" : ""}</i><code data-during={side === "left" && r === 0 ? `0-${swap}` : side === "right" && r === lastNew ? `${swap}-end` : undefined}>{text}</code></div>)}</div>)}
+    <i class="label ends" data-during={`${swap}-end`}></i>
   </div>
-</Window>
-<p class="print">Before: a typical workflow. After: the whole one from our <a href="/examples/github/">GitHub guide</a>. No <code>ci.ts</code> needed: your <code>package.json</code> scripts are the checks.</p>
+  <div class="shows" slot="below">
+    <div><div class="tab"><span>GitHub: Actions</span></div><div class="stage log" data-foot>{runs.map(({ id, lines, from, until }) => { const state = <span class="turns"><i data-at={from} data-until={from + took}><Icon name="circle-notch" /></i><i data-at={from + took} data-until={until}><Icon name={id === "failed" ? "x-circle" : "check-circle"} /></i></span>
+      return <div data-at={from} data-until={until}>
+        <p class="job">{state} <b>effect-ci</b></p>
+        <p class="step"><Icon name="check-circle" /> Set up job</p>
+        <p class="step"><Icon name="check-circle" /> Run actions/checkout@v7</p>
+        <p class="step">{state} Run npx effect-ci push</p>
+        <ol>{rowsOf(lines).map((line, i) => <li data-at={from + line.at}><i>{i + 1}</i><span>{line.text}</span></li>)}</ol>
+      </div> })}</div></div>
+    <div><div class="tab"><span>GitHub: pull request</span></div><a class="stage pr" href="https://github.com/ericclemmons/effect-ci-github-baseline/pull/65">{runs.map(({ id, from, until }) => <span class="cuts" data-at={from + took} data-until={until === undefined ? undefined : until + took}>
+      {(["commits", "checks"] as const).map((cut, i) => (["light", "dark"] as const).map(mode => { const wide = picture(`${id}-${cut}-wide-${mode}`), phone = picture(`${id}-${cut}-phone-${mode}`)
+        return <picture class:list={[mode, cut]}><source media="(max-width: 480px), (min-width: 761px) and (max-width: 960px)" srcset={phone.src} width={phone.width} height={phone.height} /><img src={wide.src} width={wide.width} height={wide.height} alt={says[id][i]} loading="lazy" decoding="async" /></picture> }))}
+    </span>)}</a></div>
+  </div>
+</Demo>
+<p class="print">Before: a typical workflow. After: the whole one from <a href="/examples/github-actions-bridge/">our GitHub Actions guide</a>. No <code>ci.ts</code> needed: your <code>package.json</code> scripts are the checks.</p>
 
 <style>
-  .print { margin: .8rem 0; font-size: .82rem; line-height: 1.45; color: var(--nb-muted-foreground); }
-  .print a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  .print { margin: 0; font-size: .86rem; line-height: 1.45; color: var(--nb-muted-foreground); } .print a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  :global(.keeps > .picture) { padding: 0 !important; } p { margin: 0; }
   .heads { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); font-size: .82rem; color: var(--nb-foreground); border-bottom: 1px solid var(--nb-border); }
   .heads b { padding: .6rem 1rem; font-weight: 600; }
-  .diff { padding-block: .4rem; font: .74rem/1.55 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  /* The change is in sight as a whole; the rest of what goes scrolls. */
+  .diff { max-height: clamp(14rem, calc(100svh - 35rem), 25.5rem); overflow: hidden auto; scrollbar-width: thin; } .diff:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -2px; }
+  .diff { padding-block: .4rem; font: .7rem/1.6 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .cell { display: grid; grid-template-columns: 2rem 1rem minmax(0, 1fr); padding-right: .8rem; min-height: 1.55em; }
   .right, .heads b + b { border-left: 1px solid var(--nb-border); }
   i { font-style: normal; text-align: right; padding-right: .45rem; color: var(--nb-muted-foreground); opacity: .7; user-select: none; }
   .sign { padding: 0; text-align: center; opacity: 1; }
   code { padding: 0; background: none; font: inherit; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .label { display: none; font-weight: 700; }
   .same { color: var(--nb-muted-foreground); }
   .gone { background: color-mix(in oklab, #e5484d 13%, transparent); }
   .gone code { text-decoration: line-through; text-decoration-color: color-mix(in oklab, #e5484d 75%, transparent); color: var(--nb-muted-foreground); }
@@ -57,11 +92,24 @@ const cell = (side: "left" | "right", value?: Cell) => ({ side, ...(value ?? { n
   .none { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--nb-foreground) 5%, transparent) 0 3px, transparent 3px 8px); }
   @media (max-width: 760px) {
     /* One under the other: what goes, then what comes. */
-    .diff { display: grid; grid-template-columns: minmax(0, 1fr); font-size: .66rem; }
+    .diff { display: grid; grid-template-columns: minmax(0, 1fr); font-size: .66rem; /* All of what comes, with its name. */ max-height: min(33.5rem, 70svh); }
     .heads, .row { display: contents; }
     .left { order: 1; } .right { order: 3; border-left: 0; } .none { display: none; }
     .heads { display: none; }
-    .diff::before { content: "Before"; order: 0; } .diff::after { content: "After"; order: 2; }
-    .diff::before, .diff::after { padding: .5rem 1rem; font-weight: 700; }
+    .label { display: block; order: 0; padding: .5rem 1rem; } .comes { order: 2; } .ends { order: 4; padding: 0; }
   }
+  .shows { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid var(--nb-border); } .shows > * { display: flex; flex-direction: column; min-width: 0; } .shows > * + * { border-left: 1px solid var(--nb-border); }
+  .tab { display: flex; border-bottom: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); } .tab span { padding: .55rem 1rem; border-right: 1px solid var(--nb-border); background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .stage { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; } .stage > * { grid-area: 1 / 1; min-width: 0; } .stage [data-pending], .stage [data-pending] :global(*) { visibility: hidden; }
+  .log { padding: 1rem 0; background: #0d1117; color: #d1d7e0; font-size: .82rem; }
+  .job { padding: 0 1rem .7rem; font-size: .95rem; border-bottom: 1px solid #21262d; margin-bottom: .5rem; }
+  .step { padding: .3rem 1rem; } p :global(svg) { display: inline-block; width: 1.2em; height: 1.2em; margin-right: .35rem; vertical-align: -.25em; }
+  .log :global([data-icon="check-circle"]) { color: #3fb950; } .log :global([data-icon="x-circle"]) { color: #f85149; } .log :global([data-icon="circle-notch"]) { color: #d29922; }
+  .turns { display: inline-grid; } .turns i { grid-area: 1 / 1; padding: 0; opacity: 1; }
+  ol { margin: .3rem 0 0; padding: 0 1rem; list-style: none; font: .74rem/1.65 var(--nb-font-mono, ui-monospace, monospace); }
+  li { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); } li i { padding: 0; text-align: left; opacity: 1; color: #6e7681; } li span { white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* GitHub's own page, about as large as there. */
+  .pr { padding: 1.2rem; color: inherit; } .pr:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -3px; } .cuts { display: grid; gap: 1.2rem; } img { display: block; width: 100%; height: auto; margin: 0; } .checks img { border: 1px solid var(--nb-border-strong, var(--nb-border)); border-radius: 8px; }
+  .dark { display: none; } :global([data-mode="dark"]) .dark { display: block; } :global([data-mode="dark"]) .light { display: none; }
+  @media (max-width: 760px) { .shows { grid-template-columns: minmax(0, 1fr); } .shows > * + * { border-left: 0; border-top: 1px solid var(--nb-border); } .pr { padding: 1rem .8rem; } }
 </style>

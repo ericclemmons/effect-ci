@@ -1,4 +1,4 @@
-import type { CallScript } from "@effect-ci/ci/internal"
+import type { CallScript, CallTask } from "@effect-ci/ci/internal"
 import type { MachineFacts } from "./machine-facts.ts"
 
 /** Where a call's time is spent. */
@@ -17,6 +17,8 @@ export interface TimedSpan {
   readonly install?: true
   /** What a project's own command runs, its commands' times on the same clock. */
   readonly script?: CallScript
+  /** The task of the project's own tool that it was. */
+  readonly task?: CallTask
 }
 
 /** Between the items of a setup script: says which one starts now. An image without GNU `date` says nothing. */
@@ -38,11 +40,11 @@ export const setupSpans = (stdout: string, end: number): ReadonlyArray<TimedSpan
 export const insideSpans = ([clock, ...lines]: ReadonlyArray<string>, now: number): ReadonlyArray<TimedSpan> => {
   // An image without GNU `date`: its clock is taken for the host's.
   const behind = /^\d{13}$/.test(clock ?? "") ? now - Number(clock) : 0
-  return lines.slice(0, 200).flatMap(line => {
+  return lines.slice(0, 400).flatMap(line => {
     try {
-      const [name, start, end, , script] = JSON.parse(line) as readonly [unknown, unknown, unknown, unknown?, CallScript?]
+      const [name, start, end, , script, task] = JSON.parse(line) as readonly [unknown, unknown, unknown, unknown?, (CallScript | null)?, CallTask?]
       return typeof name === "string" && typeof start === "number" && typeof end === "number" && start <= end
-        ? [{ name, where: "exec" as const, start: start + behind, end: end + behind, ...(typeof script?.text === "string" ? { script: { ...script,
+        ? [{ name, where: "exec" as const, start: start + behind, end: end + behind, ...(typeof task?.id === "string" ? { task } : {}), ...(typeof script?.text === "string" ? { script: { ...script,
           ...(script.parts ? { parts: script.parts.map(part => part.start === undefined || part.end === undefined ? { name: part.name } : { name: part.name, start: part.start + behind, end: part.end + behind }) } : {}) } } : {}) }] : []
     } catch { return [] }
   })

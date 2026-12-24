@@ -25,6 +25,7 @@ approves:
 
 ```console
 $ ci plan
+▸ Push to main
 ○ build
   $ npm run build
 ○ test depends on build
@@ -37,6 +38,17 @@ $ ci plan
 ⏸ Publish to npm? depends on stage
 ○ approve if approved
   if: ref in [refs/heads/main]
+
+▸ Push to another branch
+○ build
+  $ npm run build
+○ test depends on build
+  $ npm test
+○ pack depends on test
+  $ npm pack
+
+▸ Merge queue
+  same as Push to another branch
 ```
 
 ```mermaid
@@ -107,7 +119,7 @@ Staged package 86924a69-524a-4361-8478-e690f056b704 approved and published succe
 
 Or approve it later with `npm stage approve <id>` or on npmjs.com.
 
-Agents and CI have no terminal, and a phone can't answer npm's 2FA, so the
+Agents and CI have no terminal, and a link can't answer npm's 2FA, so the
 approval gets no one-tap links. The run stages, then prints how to approve:
 
 ```console

@@ -1,110 +1,170 @@
-import { Badge, Text } from "@cloudflare/kumo";
-import { useEffect, useState } from "react";
-import { Mermaid } from "./diagram";
-import { supersededBy } from "../../src/superseded";
+import { ArtifactsProvider, useCommit } from "@cloudflare/artifacts/react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { passedElsewhere, runView, type RunView, type StepView } from "../../src/run-view";
+import { useCommitChecks } from "./checks";
+import { useRunEvents, type RunEvents } from "./run-events";
+import { Question } from "./run-question";
+import { ago, duration } from "./time";
 
-// /runs/<id> in a browser: the run's status, its checks, and its graph.
-// The host answers the same URL with the run's JSON for `accept: application/json`.
+// /runs/<id> in a browser: what failed, why, and what each step did when. All of it from the run's own events, as `ci profile` reads them.
+// Everything a repository wrote (names, messages, output) is text here: React escapes it.
 
-interface RunNode {
-  readonly id: string;
-  readonly status?: string;
-  readonly dependencies?: ReadonlyArray<string>;
-  readonly optional?: boolean;
-  readonly replacedBy?: { readonly commit: string; readonly run: string };
-  readonly reused?: { readonly commit: string; readonly why?: string };
-}
-interface Run {
-  readonly status: string;
-  readonly error?: { readonly message?: string } | null;
-  readonly output?: { readonly nodes?: ReadonlyArray<RunNode> } | null;
-}
+const marks: Record<RunView["state"], string> = { passed: "✓", failed: "✗", running: "◐", starting: "◐", waiting: "⏸\ufe0e", superseded: "↷", stopped: "■" };
+const stepMarks: Partial<Record<StepView["status"], string>> = { ran: "✓ ", failed: "✗ " };
 
-const badge = (status: string | undefined) =>
-  status === "complete" ? { variant: "success", label: "Passed" } as const
-  : status === "errored" || status === "failed" || status === "terminated" ? { variant: "error", label: "Failed" } as const
-  : status === "skipped" ? { variant: "neutral", label: "Skipped" } as const
-  : status === "replaced" ? { variant: "neutral", label: "Replaced" } as const
-  : status === "superseded" ? { variant: "neutral", label: "Superseded" } as const
-  : status === "waiting" ? { variant: "warning", label: "Waiting" } as const
-  : { variant: "info", label: "Running" } as const;
-
-const classes: Record<string, string> = {
-  complete: "passed", skipped: "skipped", errored: "failed", failed: "failed", terminated: "failed", waiting: "waiting",
+/** The run in Cloudflare's dashboard, as the host writes it into the page (repo-browser.ts). */
+const dashboard = (id: string) => {
+  const template = document.querySelector<HTMLMetaElement>('meta[name="effect-ci-details"]')?.content ?? "";
+  return template.startsWith("https://dash.cloudflare.com/") ? template.replaceAll("{id}", encodeURIComponent(id)) : undefined;
 };
+const repoHref = (repo: string, more = "") => `/repos?repo=${encodeURIComponent(repo)}&tab=commits${more}`;
 
-/** The run's checks as a Mermaid flowchart, colored by status. */
-export const runGraph = (nodes: ReadonlyArray<RunNode>) => {
-  const ids = new Map(nodes.map((node, index) => [node.id, `n${index}`]));
-  const label = (text: string) => text.replace(/"/g, "#quot;");
-  return [
-    "flowchart LR",
-    ...nodes.map(node => `  ${ids.get(node.id)}["${label(node.id)}"]:::${classes[node.status ?? ""] ?? "running"}`),
-    ...nodes.flatMap(node => (node.dependencies ?? []).flatMap(dependency =>
-      ids.has(dependency) ? [`  ${ids.get(dependency)} --> ${ids.get(node.id)}`] : [])),
-    "  classDef passed fill:#dcfce7,stroke:#16a34a,color:#14532d",
-    "  classDef failed fill:#fee2e2,stroke:#dc2626,color:#7f1d1d",
-    "  classDef running fill:#dbeafe,stroke:#2563eb,color:#1e3a8a",
-    "  classDef waiting fill:#fef3c7,stroke:#d97706,color:#78350f",
-    "  classDef skipped fill:#f4f4f5,stroke:#a1a1aa,color:#3f3f46",
-  ].join("\n");
+/** The first line of the commit's message: one read of Artifacts. */
+function CommitTitle({ namespace, repo, commit }: { namespace: string; repo: string; commit: string }) {
+  const { data } = useCommit({ namespace, repo, hash: commit });
+  return data ? <b>{data.message.split("\n")[0]}</b> : null;
+}
+
+/** Whole seconds, minutes or hours, five or so of them. */
+const ticks = (total: number) => {
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600].find(step => total / 1000 / step <= 6) ?? 86400;
+  return Array.from({ length: Math.floor(total / 1000 / step) + 1 }, (_, index) => index * step).filter((at, index) => !index || at * 1000 <= total * 0.98);
 };
+const tick = (at: number) => at === 0 ? "0 s" : at < 60 ? `${at}` : at < 3600 ? `${at % 60 ? (at / 60).toFixed(1) : at / 60} min` : `${at / 3600} h`;
 
-export function RunPage({ id }: { id: string }) {
-  const [run, setRun] = useState<Run | { failed: string }>();
-  useEffect(() => {
-    let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      const response = await fetch(`/runs/${encodeURIComponent(id)}`, { headers: { accept: "application/json" } }).catch(() => undefined);
-      if (!current) return;
-      if (!response?.ok) {
-        setRun({ failed: response ? `${response.status} ${await response.text()}` : "The host did not answer" });
-        return;
-      }
-      const next = (await response.json()) as Run;
-      setRun(next);
-      if (!["complete", "errored", "terminated"].includes(next.status)) timer = setTimeout(load, 5_000);
-    };
-    void load();
-    return () => { current = false; clearTimeout(timer); };
-  }, [id]);
-  // The graph keeps checkout: every check starts from it, so without it a run has no edges.
-  const graphNodes = run && "status" in run ? (run.output?.nodes ?? []) : [];
-  const nodes = graphNodes.filter(node => node.id !== "checkout");
-  // A finished run passes only when every required check passed or was skipped, as /api/checks reads it.
-  const runStatus = run && "status" in run && run.status === "complete"
-    && nodes.some(node => !node.optional && badge(node.status).label === "Failed") ? "failed" : run && "status" in run && run.status === "complete" && nodes.some(node => node.replacedBy) ? "replaced" : run && "status" in run ? run.status === "errored" && supersededBy(run.error?.message) ? "superseded" : run.status : undefined;
+/** ⚡ in the logo's orange: a phone draws the character its own way. */
+const Bolt = () => <svg className="run-bolt" viewBox="0 0 12 16" aria-hidden><path d="M7.5 0 0 9h4.5L3 16l9-10H7z" /></svg>;
+
+function Bar({ from, total, start, end, kind }: { from: number; total: number; start: number; end: number; kind?: "failed" | "live" | "waiting" | "host" | undefined }) {
+  const style: CSSProperties = { left: `${(start - from) / total * 100}%`, width: `max(3px, ${(end - start) / total * 100}%)` };
+  return <span className="run-bar" data-kind={kind} style={style} />;
+}
+
+/** Main's own run doesn't repeat what passed already: those checks, and a link to their run. */
+function Before({ id, view, repo, commit }: { id: string; view: RunView; repo: string; commit: string }) {
+  const before = passedElsewhere(id, view, useCommitChecks(repo, commit) ?? undefined);
+  return before && <li className="run-row run-lead run-before"><span>{before.names}</span><a href={`/runs/${encodeURIComponent(before.run)}`}>✓ passed in their own run</a></li>;
+}
+
+function Step({ step, from, total, until, repo, open, toggle }: { step: StepView; from: number; total: number; until: number; repo: string | undefined; open: boolean; toggle: () => void }) {
+  const { start, status } = step, end = step.end ?? until;
+  const kind = status === "failed" ? "failed" : status === "running" ? "live" : status === "waiting" ? "waiting" : undefined;
+  const took = status === "reused" || status === "skipped" ? status : start === undefined ? status : status === "waiting" ? "⏸\ufe0e" : `${stepMarks[status] ?? ""}${duration(end - start)}${status === "running" ? "…" : ""}`;
   return (
-    <div className="grid gap-4 rounded-lg border border-kumo-hairline bg-kumo-base p-4">
-      <span className="flex flex-wrap items-center gap-2">
-        <Text bold>Run</Text>
-        <span className="font-mono text-xs text-kumo-subtle">{id}</span>
-        {runStatus && <Badge variant={badge(runStatus).variant}>{badge(runStatus).label}</Badge>}
-      </span>
-      {!run && <Text variant="secondary">Loading…</Text>}
-      {run && "failed" in run && <Text variant="secondary">{run.failed}</Text>}
-      {run && "status" in run && run.error?.message && (
-        <pre className="m-0 rounded bg-kumo-tint p-3 text-xs whitespace-pre-wrap">{run.error.message}</pre>
+    <li id={`step-${step.id}`} className="run-step" data-open={open} data-status={status}>
+      <button type="button" className="run-row" aria-expanded={open} onClick={toggle}>
+        <span className="run-name">{step.id}{step.optional && <small> optional</small>}</span>
+        <span className="run-track">{start === undefined ? status === "reused" ? <Bolt /> : "" : <Bar {...{ from, total, start, end, kind }} />}</span>
+        <span className="run-took">{took}</span>
+      </button>
+      {step.why && (
+        <span className="run-why">
+          {status === "ran" || status === "failed" && step.why !== undefined && !step.why.startsWith("rejected") ? "ran: " : ""}{step.why}
+          {step.commit && <> {repo ? <a className="run-code" href={repoHref(repo, `&commit=${step.commit}`)}>{step.commit.slice(0, 7)}</a> : step.commit.slice(0, 7)}</>}
+        </span>
       )}
-      {nodes.length > 0 && (
-        <>
-          <div className="grid gap-1.5 text-xs" data-effect-ci="run-checks">
-            {nodes.map(node => (
-              <span key={node.id} className="flex items-center gap-2">
-                <Badge variant={badge(node.status).variant}>{badge(node.replacedBy ? "replaced" : node.status).label}</Badge>
-                <span>{node.id}</span>
-                {node.replacedBy && <a href={`/runs/${encodeURIComponent(node.replacedBy.run)}`} className="text-kumo-link hover:underline">by {node.replacedBy.commit.slice(0, 7)}, which landed later</a>}
-                {node.reused && <span className="text-kumo-subtle">reused from {node.reused.commit.slice(0, 7)}{node.reused.why && `: ${node.reused.why}`}</span>}
-                {node.optional && <span className="text-kumo-subtle">optional</span>}
-              </span>
+      {open && (
+        <div className="run-inside">
+          {step.parts.map((part, index) => (
+            <div key={index} className="run-row">
+              <span className="run-name">{part.code ? <code>{part.name}</code> : part.name}</span>
+              <span className="run-track"><Bar {...{ from, total, start: part.start, end: part.end, kind: part.failed ? "failed" : part.waiting ? "waiting" : undefined }} /></span>
+              <span className="run-took">{part.failed ? "✗ " : ""}{duration(part.end - part.start)}</span>
+            </div>
+          ))}
+          {step.tasks.length > 0 && <pre className="run-tasks">{step.tasks.join("\n")}</pre>}
+          {step.output && (
+            <pre className="run-output" data-effect-ci="output">
+              {step.output.map((line, index) => index === step.errorAt ? <mark key={index}>{line}{"\n"}</mark> : <span key={index} data-quiet={/^(\$|▸|\s+at |\[ELIFECYCLE\]|Error \[CI_)/.test(line)}>{line}{"\n"}</span>)}
+              {!step.output.length && "It printed nothing."}
+            </pre>
+          )}
+          {step.notes.map((note, index) => <p key={index} className="run-mute">⚠ {note}</p>)}
+          {status === "ran" && <p className="run-mute">A host keeps the output of failed steps only. To see this one's: <code>{step.command}</code></p>}
+          {status === "failed" && step.output && <p className="run-mute">Everything it prints: <code>{step.command}</code></p>}
+          {(status === "reused" || status === "skipped") && <p className="run-mute">It didn't run here.</p>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+export function RunPage({ id, namespace }: { id: string; namespace: string }) {
+  return <Run {...{ id, namespace }} {...useRunEvents(id)} />;
+}
+
+export function Run({ id, namespace, events, missing, ahead, refresh }: { id: string; namespace: string; refresh: () => Promise<void> } & RunEvents) {
+  const [now, setNow] = useState(Date.now);
+  const view = runView(id, events, now + ahead, window.location.origin);
+  const { state, title, repo, commit, branch, steps, errors, questions } = view;
+  const live = !missing && (view.live || state === "starting");
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [live]);
+  useEffect(() => { document.title = missing ? "No such run · Effect CI" : `${marks[state]} ${title}${repo ? ` · ${repo}` : ""}`; }, [missing, state, title, repo]);
+  // The link to a step opens it; otherwise the first that failed is open.
+  const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>(() => {
+    const linked = /^#step-(.+)$/.exec(window.location.hash)?.[1];
+    return linked ? { [decodeURIComponent(linked)]: true } : {};
+  });
+  const firstFailed = steps.find(step => step.status === "failed" && !step.optional)?.id;
+  const isOpen = (step: string) => Object.hasOwn(toggled, step) ? toggled[step]! : step === firstFailed;
+  const from = view.start ?? 0, total = Math.max(1000, view.until - from), cloudflare = dashboard(id);
+  const waiting = questions.find(({ answeredAt }) => answeredAt === undefined);
+  const count = (status: StepView["status"]) => steps.filter(step => step.status === status).length;
+  const landing = !view.queue ? "" : state === "failed" ? ", refused" : ", in its queue";
+  return (
+    <div className="run">
+      <header className="top">
+        <a href="/repos">Effect CI</a>
+        {repo && <><span>/</span><a href={repoHref(repo)}>{repo}</a></>}
+        {repo && branch && <><span>/</span><a href={repoHref(repo, `&ref=${encodeURIComponent(branch)}`)}>{branch}</a></>}
+        {cloudflare && !missing && <a className="run-dashboard" href={cloudflare} target="_blank" rel="noreferrer">Open in Cloudflare ↗</a>}
+      </header>
+      <main>
+        <h1><span aria-hidden>{missing ? "–" : marks[state]}</span> {missing ? "No such run" : title}</h1>
+        {missing && <p className="run-mute">{missing}</p>}
+        <div className="run-meta">
+          {repo && commit && <ArtifactsProvider baseUrl="/api/artifacts" namespace={namespace}><CommitTitle {...{ namespace, repo, commit }} /></ArtifactsProvider>}
+          {repo && commit && <span>commit <a className="run-code" href={repoHref(repo, `&commit=${commit}`)}>{commit.slice(0, 7)}</a></span>}
+          {branch && <span>{view.queue ? "to" : "on"} <span className="run-code">{branch}</span>{landing}</span>}
+          {view.start !== undefined && <span title={new Date(view.start).toLocaleString()}>{ago(view.start, Date.now() + ahead)}</span>}
+          {view.newer && repo && <span>now <a className="run-code" href={repoHref(repo, `&commit=${view.newer}`)}>{view.newer.slice(0, 7)}</a></span>}
+        </div>
+        {questions.map(question => <Question key={question.requestId} {...{ id, view, question, refresh }} titled={question === waiting && state === "waiting"} />)}
+        {errors.length > 0 && (
+          <section className="run-error" data-effect-ci="error">
+            {errors.map(({ steps, where, message, code }, index) => (
+              <div key={index}>
+                {errors.length > 1 && steps.length > 0 && <span className="run-mute">{steps.join(", ")}: </span>}{where && <b>{where}</b>} {message}
+                {code && <pre>{code}</pre>}
+              </div>
             ))}
-          </div>
-          <div data-effect-ci="run-graph" className="rounded border border-kumo-hairline">
-            <Mermaid source={runGraph(graphNodes)} />
-          </div>
-        </>
-      )}
+          </section>
+        )}
+        {steps.length > 0 && (
+          <>
+            <div className="run-sum"><b>CI {duration(total)}</b><span>{[["ran", count("ran") + count("failed")], ["reused", count("reused")]].flatMap(([what, many]) => many ? [`${what} ${many}`] : []).join(" · ")}</span></div>
+            <ol className="run-timeline" data-effect-ci="timeline">
+              <li className="run-row run-axis" aria-hidden><span /><span className="run-track">{ticks(total).map(at => <i key={at} style={{ left: `${at * 100_000 / total}%` }}>{tick(at)}</i>)}</span><span /></li>
+              {repo && commit && id.startsWith("artifacts-landed-") && <Before {...{ id, view, repo, commit }} />}
+              {view.lead && (
+                <li className="run-row run-lead">
+                  <span>{view.lead.name}</span><span className="run-track"><Bar {...{ from, total, start: from, end: view.lead.end, kind: "host" }} /></span><span className="run-took">{duration(view.lead.end - from)}</span>
+                </li>
+              )}
+              {steps.map(step => <Step key={step.id} {...{ step, from, total, until: view.until, repo }} open={isOpen(step.id)} toggle={() => {
+                const next = !isOpen(step.id);
+                setToggled(before => ({ ...before, [step.id]: next }));
+                window.history.replaceState(null, "", next ? `#step-${encodeURIComponent(step.id)}` : window.location.pathname);
+              }} />)}
+            </ol>
+          </>
+        )}
+        {!steps.length && live && <p className="run-mute">{state === "starting" ? "Loading…" : "Planning what to run…"}</p>}
+      </main>
     </div>
   );
 }

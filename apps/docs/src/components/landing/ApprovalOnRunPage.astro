@@ -1,0 +1,73 @@
+---
+// The host's own page of a run (apps/effect-ci/repo-browser: run-page.tsx, run-question.tsx), while it waits for an answer and after
+// it: the same rows, words and times. The question's place is kept free until it comes, so nothing jumps.
+import Pointer from "./Pointer.astro"
+import { at, person, took } from "./approvals"
+const titles = [["◐", "Running", at.landed, at.asks], ["⏸\ufe0e", "Waiting: Ship it?", at.asks, at.seen]] as const
+const of = (all: number) => (seconds: number) => `${seconds / all * 100}%`
+// After the answer it is the second run (approvals.ts): no seconds on the axis and none for deploy.
+const before = of(took.asked), after = of(20)
+const ticks = [0, 2, 4, 6, 8, 10]
+---
+<div class="run">
+  <p class="top"><b>Effect CI</b><span>/</span><b>my-app</b><span>/</span><b>main</b><small>Open in Cloudflare ↗</small></p>
+  <div class="states">
+    <p class="loading mute" data-at={0} data-until={at.landed}>Loading…</p>
+    <div class="main" data-at={at.landed}>
+      <p class="title swap">
+        {titles.map(([mark, text, from, until]) => <span data-at={from} data-until={until}><i>{mark}</i> {text}</span>)}
+        <span data-at={at.seen} data-until={at.passed} data-on="yes"><i>◐</i> Running</span>
+        <span data-at={at.passed} data-on="yes"><i>✓</i> Passed</span>
+        <span data-at={at.seen} data-on="no" hidden><i>✗</i> deploy rejected</span>
+      </p>
+      <p class="meta"><b>ci: Ship with approval</b><span>commit <code>54d58de</code></span><span>on <code>main</code></span></p>
+      <div class="question" data-at={at.asks} data-during={`${at.asks}-${at.seen}`}>
+        <p>Lint and build passed.</p>
+        <div class="swap">
+          <p class="answer" data-at={at.asks} data-until={at.seen}>
+            <button type="button" data-answer="yes">Approve<Pointer from={at.pointers} click={at.yes} /></button><button type="button" data-answer="no">Reject</button>
+            <span class="mute or">or <code>ci approve 54d58de.3fa92c</code></span>
+          </p>
+          <p class="answer" data-at={at.seen} data-on="yes">Approved by {person}</p>
+          <p class="answer" data-at={at.seen} data-on="no" hidden>Rejected by {person}</p>
+        </div>
+      </div>
+      <p class="sum swap"><b data-at={at.landed} data-until={at.asks}>CI</b><b data-at={at.asks} data-until={at.seen}>CI {took.asked} s</b><b data-at={at.seen}>CI</b></p>
+      <div class="timeline">
+        <div class="row axis"><span></span><span class="on swap"><span data-at={at.landed} data-until={at.seen}>{ticks.map(tick => <i style={{ left: before(tick) }}>{tick || "0 s"}</i>)}</span></span><span></span></div>
+        <div class="row lead"><span>start the run</span><span class="on swap">
+          <span data-at={at.landed} data-until={at.seen}><em class="bar host" style={{ left: 0, width: before(took.lead) }}></em></span>
+          <span data-at={at.seen}><em class="bar host" style={{ left: 0, width: after(took.lead) }}></em></span></span><span class="took">{took.lead} s</span></div>
+        <div class="row step"><b>deploy</b><span class="on swap">
+          <span data-at={at.landed} data-until={at.asks}><em class="bar live" data-start={at.landed + 150} data-end={at.asks} style={{ left: before(took.lead), width: `calc(var(--p, 1) * ${before(took.asked - took.lead)})` }}></em></span>
+          <span data-at={at.asks} data-until={at.seen}><em class="bar waiting" style={{ left: before(took.lead), width: before(took.asked - took.lead) }}></em></span>
+          <span data-at={at.seen} data-until={at.done} data-on="yes"><em class="bar live" data-start={at.seen} data-end={at.done} style={{ left: after(took.lead), width: `calc(${after(took.answered - took.lead)} + var(--p, 1) * ${after(20 - took.answered)})` }}></em></span>
+          <span data-at={at.done} data-on="yes"><em class="bar" style={{ left: after(took.lead), width: after(20 - took.lead) }}></em></span>
+          <span data-at={at.seen} data-on="no" hidden><em class="bar failed" style={{ left: after(took.lead), width: after(took.answered - took.lead) }}></em></span></span>
+          <span class="took swap"><span data-at={at.asks} data-until={at.seen}>⏸&#xfe0e;</span><span data-at={at.done} data-on="yes">✓</span></span>
+          <span class="why swap"><span data-at={at.asks} data-until={at.seen}>waits for a person's answer</span><span data-at={at.done} data-on="yes">ran: it asks for approval each time</span><span data-at={at.seen} data-on="no" hidden>rejected by {person}</span></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<style>
+  p { margin: 0; } b { font-weight: 600; } i, em { font-style: normal; } code { padding: 0; background: none; font: .92em/1.5 var(--nb-font-mono, ui-monospace, monospace); color: inherit; }
+  .run { --mute: var(--nb-muted-foreground); --ran: color-mix(in oklab, var(--orange) 34%, var(--nb-card)); flex: 1; display: flex; flex-direction: column; font-size: .84rem; line-height: 1.5; color: var(--nb-foreground); background: color-mix(in oklab, var(--nb-foreground) 1.5%, var(--nb-card)); }
+  .top { display: flex; align-items: center; gap: .5rem; padding: .6rem 1.1rem; border-bottom: 1px solid var(--nb-border); } .top span, .top small { color: var(--mute); } .top small { margin-left: auto; font-size: .76rem; white-space: nowrap; }
+  .mute { color: var(--mute); } .states, .swap { display: grid; grid-template-columns: minmax(0, 1fr); } .states > *, .swap > * { grid-area: 1 / 1; min-width: 0; } .run :global([data-pending]), .run :global([data-pending] *) { visibility: hidden; }
+  .states { padding: 1rem 1.1rem 1.1rem; }
+  .title { font-size: 1.3rem; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
+  .meta { display: flex; flex-wrap: wrap; gap: 0 1rem; margin-top: .2rem; font-size: .8rem; color: var(--mute); } .meta b { font-weight: 500; color: var(--nb-foreground); }
+  .question { margin-top: .8rem; padding: .6rem .9rem .7rem; border: 1px solid var(--nb-border); border-radius: 8px; background: var(--nb-card); } .question[data-now] { border: 1.5px dashed var(--orange); }
+  .answer { display: flex; align-items: center; gap: .6rem; min-height: 2.1rem; margin-top: .3rem; } .or { overflow: hidden; font-size: .8rem; white-space: nowrap; } .or code { padding: .2rem .45rem; border-radius: 6px; background: color-mix(in oklab, var(--nb-foreground) 6%, var(--nb-card)); }
+  button { all: unset; position: relative; flex: none; box-sizing: border-box; padding: .3rem .95rem; border: 1.5px solid var(--nb-foreground); border-radius: 6px; font-weight: 600; line-height: 1.35; cursor: pointer; } button:first-child { background: var(--nb-foreground); color: var(--nb-card); } button:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  .sum { margin: .9rem 0 .4rem; }
+  .timeline { border: 1px solid var(--nb-border); border-radius: 9px; background: var(--nb-card); } .row { display: grid; grid-template-columns: 6.2rem minmax(0, 1fr) 3.9rem; gap: 0 .7rem; align-items: center; padding: .3rem .8rem; } .row + .row { border-top: 1px solid var(--nb-border); }
+  .on > * { position: relative; height: 100%; } .on { height: 1.15rem; } .axis { font-size: .72rem; color: var(--mute); } .axis i { position: absolute; transform: translateX(-50%); white-space: nowrap; } .axis i:first-child { transform: none; }
+  .lead { font-size: .78rem; color: var(--mute); } .lead .on { height: .45rem; } .took { text-align: right; font-size: .78rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .step { padding-block: .5rem .45rem; } .step b::before { content: "▸ "; font-weight: 400; color: var(--mute); }
+  .bar { position: absolute; inset-block: 0; border-radius: 4px; background: var(--ran); } .host { background: var(--nb-border); } .live { background: linear-gradient(90deg, var(--ran), var(--orange)); } .waiting { border: 1.5px dashed var(--orange); background: none; }
+  .failed { background: repeating-linear-gradient(135deg, var(--nb-foreground) 0 4px, color-mix(in oklab, var(--nb-foreground) 65%, var(--nb-card)) 4px 8px); }
+  .why { grid-column: 2 / -1; margin-top: .2rem; font-size: .78rem; color: var(--mute); }
+  @media (max-width: 960px) { .or, .axis { display: none; } .top { padding-inline: .9rem; } .states { padding: .8rem .9rem .9rem; } .lead { border-top: 0 !important; } .row { grid-template-columns: 5.4rem minmax(0, 1fr) 3.6rem; } }
+</style>

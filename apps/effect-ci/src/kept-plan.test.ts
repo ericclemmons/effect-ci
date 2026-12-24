@@ -122,6 +122,7 @@ const pushes = async (t: TestContext, example: string, lock: string) => {
     };
   };
   const push = hostOf(artifacts, {}, revision => ({
+    onApproval: () => "approved",
     files: (name, path) => machine(revision, name).readFile(path),
     onLaunch: async (launch, options, name) => {
       const at = machine(revision, name);
@@ -177,6 +178,62 @@ export default CI.on({ Push: () => CI.all([lint, deploy]) })
   assert.equal(calls(), "POST /deploy\n");
   assert.equal(await push(commit()), "answered");
   assert.equal(calls(), "POST /deploy\n");
+});
+
+test("a build asks a CI.always step first: every push asks, and the build runs only when the answer changed", e2e, async t => {
+  // In a process of its own: this one waits for every command it runs. It answers with what `state` holds, and nothing for an empty one.
+  const folder = mkdtempSync(join(tmpdir(), "effect-ci-content-")), log = join(folder, "calls"), state = join(folder, "state");
+  const calls = () => { const made = readFileSync(log, "utf8").split("\n").filter(Boolean); writeFileSync(log, ""); return made; };
+  const content = (text: string) => writeFileSync(state, text);
+  writeFileSync(log, ""); content("one");
+  const server = spawn(process.execPath, ["-e", `const fs = require("node:fs"), server = require("node:http").createServer((request, response) => { fs.appendFileSync(${JSON.stringify(log)}, request.url + "\\n"); const text = fs.readFileSync(${JSON.stringify(state)}, "utf8"); if (text) response.setHeader("last-modified", text); response.end() })
+server.listen(0, "127.0.0.1", () => console.log(server.address().port))`], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => { server.kill(); rmSync(folder, { recursive: true, force: true }); });
+  const port = Number(await new Promise(done => server.stdout.once("data", done)));
+  const { commit, push } = await pushes(t, "zero-config", "true");
+  const ci = (more = "", ask = `return yield* Effect.promise(() => fetch("http://127.0.0.1:${port}/content").then(answer => answer.headers.get("last-modified")))`) => `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const contentVersion = CI.step("check for updates", function* () { ${ask} }).pipe(CI.always)
+const build = CI.step("build", function* () {
+  yield* contentVersion
+  ${more}
+  yield* (yield* CI.workspace).exec("test ! -e red.txt")
+})
+export default CI.on({ Push: () => build })
+`;
+  const asked = ["check for updates"], both = ["build", ...asked];
+  assert.deepEqual(await push(commit({ ".agents/ci.ts": ci() })), [...both, "plan"]);
+  assert.deepEqual(calls(), ["/content"], "the build goes on with that one answer");
+  assert.deepEqual(await push(commit()), asked, "no push is answered without asking");
+  assert.deepEqual(await push(commit({ "README.md": "more" })), asked);
+  assert.equal(calls().length, 2);
+  content("two");
+  assert.deepEqual(await push(commit()), both, "the same files, and another answer");
+  assert.deepEqual(await push(commit()), asked);
+  await t.test("its last run decides, also one that failed: back to the answer before it runs", async () => {
+    content("three");
+    assert.deepEqual(await push(commit({ "red.txt": "" }), { red: true }), both);
+    content("two");
+    assert.deepEqual(await push(commit({ "red.txt": null })), both);
+    assert.deepEqual(await push(commit()), asked);
+  });
+  await t.test("no answer is never the same one", async () => {
+    content("");
+    for (const _ of [1, 2]) assert.deepEqual(await push(commit()), both);
+    content("two");
+    assert.deepEqual(await push(commit()), both);
+  });
+  await t.test("one answer for the whole run, also over an approval, which is asked each time", async () => {
+    calls();
+    const approves = commit({ ".agents/ci.ts": ci('yield* CI.approval({ title: "Ship it?" })') });
+    assert.deepEqual(await push(approves), [...both, "plan"]);
+    assert.deepEqual(calls(), ["/content"]);
+    assert.deepEqual(await push(commit()), both);
+  });
+  await t.test("asked with a command, it is no answer to compare", async () => {
+    await push(commit({ ".agents/ci.ts": ci("", `yield* (yield* CI.workspace).exec("curl -sI http://127.0.0.1:${port}/content"); return "ok"`) }));
+    assert.deepEqual(await push(commit()), ["build"]);
+  });
 });
 
 // Its build runs /bin/ps, whose reads macOS hides, so there the build rightly runs each time. A host's checks run on Linux.

@@ -15,11 +15,11 @@ import * as Providers from "@effect-ci/alchemy-cloudflare"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
 import * as R2 from "@distilled.cloud/cloudflare/r2"
 import * as User from "@distilled.cloud/cloudflare/user"
+import * as Workers from "@distilled.cloud/cloudflare/workers"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
-import * as Stream from "effect/Stream"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createPrivateKey, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -29,8 +29,8 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
-import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
+import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, mayEmptyBucket, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
+import { appChanged, cacheRules, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, workerImages, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { secretForm, secretPrefix } from "./src/stored-secrets.ts"
@@ -291,6 +291,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     Effect.catchIf(error => (error as { _tag?: string })._tag === "Unauthorized" && process.env.CI === "true",
       () => Effect.sync(() => (console.log("Task cache off for this deploy: the deploy token can't read R2 yet. This deploy grants it; the next deploy adds the task cache."), false))),
     Effect.orDie)
+  // An account's first Worker makes its workers.dev address: until the next setup, that host's links go to the dashboard.
+  const address = yield* Workers.getSubdomain({ accountId }).pipe(Effect.map(({ subdomain }) => `https://${profile.name}.${subdomain}.workers.dev`), Effect.orElseSucceed(() => undefined))
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   const access = yield* hostAccess({ name: profile.name, people, accountId, agents: agents.serviceTokenId })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
@@ -399,8 +401,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_IMAGES: imageList([...placed.declared, ...held]),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
-      // A run's page in Cloudflare's dashboard, where its approvals can be answered. The dashboard fills in the account:
-      // no account id in anyone's terminal.
+      // The host's own page of a run: every link of a run goes there.
+      ...(address ? { EFFECT_CI_RUN_URL: `${address}/runs/{id}` } : {}),
+      // The same run in Cloudflare's dashboard, which its page links to. The dashboard fills in the account.
       EFFECT_CI_DETAILS_URL: `https://dash.cloudflare.com/?to=/:account/workers/workflows/${profile.name}/instance/{id}`,
       // Testing an unreleased CLI: runs use this npm spec (a tarball URL) instead of the published release.
       ...(process.env.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: process.env.EFFECT_CI_CLI_PACKAGE } : {}),
@@ -541,8 +544,8 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
   if (options.confirm && proven.length && !options.apps) throw Error([`Nothing was deleted. Host ${host} deployed ${proven.length === 1 ? "this live site" : "these live sites"}:`,
     ...appLines(proven), "Say what happens to them:", `  ci teardown${flagsFor(host)} --yes --apps         # delete them too`, `  ci teardown${flagsFor(host)} --yes --keep-apps    # keep them live`].join("\n"))
   if (options.confirm && projects?.some(name => name !== project?.repository)) console.error(`These projects lose host ${host}: ${projects.join(", ")}`)
-  const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? await workerContainers(login, host) : []]) }
-  const unrecorded = record.containers.filter(({ id }) => !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
+  const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? [...await workerContainers(login, host), ...await workerImages(login, host, recorded)] : []]) }
+  const unrecorded = record.containers.filter(({ id }) => id !== "" && !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
   const others = await otherThings(login, host, record)
   // Two things setup doesn't make itself are found through the state: snapshots, by the ids of the Container applications it
   // holds, and images, by the repositories those applications and the host's runs push to. They outlive the applications,
@@ -553,7 +556,8 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
   const images = async () => (await registryCatalog(credential)).filter(repository => held.has(repository))
   const repositories = await images(), snapshots = await snapshotsOf(target, ids)
   const program = Effect.gen(function* () {
-    const destroyPlan = Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" }), plan = yield* destroyPlan
+    const destroyPlan = Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" }), first = yield* destroyPlan
+    const plan = options.confirm && (yield* mayEmptyBucket(first, `${host}-cache`, () => cacheRules(login, host))) ? yield* destroyPlan : first
     // Actions (lookups, the agent env file) have nothing to delete: destroy only forgets their record.
     const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
       ...plan.actions.map(action => ({ action: "forget", resource: action.fqn })),

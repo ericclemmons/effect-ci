@@ -50,8 +50,8 @@ The host chooses trusted signers and input contracts. A PR cannot enroll its
 own key. Working-tree edits and a different commit require fresh checks.
 
 This example uses Git notes; the deployed host's
-[remote-result integration](../../apps/effect-ci/TRUSTED-REMOTE.md) uses host-issued
-receipts. Build-output caching and PR approval are separate decisions.
+[own reuse](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes) rests on its
+record, not on signatures. Build-output caching and PR approval are separate decisions.
 
 ## Survive rebases and squashes
 
@@ -78,7 +78,7 @@ set, `effect-ci run` wires input evidence itself, keyed to the project's Git
 repository. Each key is a PEM or a path to one. It signs with
 `EFFECT_CI_CHECK_PRIVATE_KEY` only on a trusted runner (GitHub Actions with
 `id-token: write`); anywhere else it ignores that key, says so, and only verifies.
-The Effect CI host ignores both keys and reuses only its own receipts. A `checkCache` from your own
+The Effect CI host ignores both keys and reuses only its own passes. A `checkCache` from your own
 `local` export takes precedence. In code, import it from `effect-ci/input-evidence`.
 
 The [test](./.agents/ci/tests/input-evidence.test.ts) squashes a docs edit

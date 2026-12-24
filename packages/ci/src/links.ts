@@ -18,8 +18,9 @@ export function linkFollower(fs: { readonly lstatSync: typeof lstatSync; readonl
     // Below a file there is nothing: programs look for a tsconfig.json there.
     try { return fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() } catch (error) { if ((error as { code?: unknown }).code !== "ENOTDIR") throw error }
   }
+  const named = (to: string) => { if (to.includes("\uFFFD")) throw new Error("a link leads to a name that isn't UTF-8"); return to }
   const target = (path: string): string | undefined => {
-    if (!targets.has(path)) targets.set(path, linked(path) ? fs.readlinkSync(path, "utf8") : undefined)
+    if (!targets.has(path)) targets.set(path, linked(path) ? named(fs.readlinkSync(path, "utf8")) : undefined)
     return targets.get(path)
   }
   const above = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))), last = (path: string) => path.slice(path.lastIndexOf("/"))

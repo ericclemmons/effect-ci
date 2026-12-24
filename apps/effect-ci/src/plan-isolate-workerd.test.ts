@@ -3,7 +3,7 @@
 // Container and a checkout on every push (4-9 s, #889), so it fails here instead.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checksBeforeImage, plannedChecks } from "./standalone-program.ts";
+import { checkCommands, checksBeforeImage, plannedChecks } from "./standalone-program.ts";
 
 const require = createRequire(import.meta.url);
 const pluginPath = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
@@ -173,6 +173,143 @@ export default ({ mode }: { mode: string }) => ({ plugins: [{ name: "adds", conf
       assert.ok(stdout.startsWith("{"), stderr);
       assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(stdout).plan);
       assert.deepEqual(plannedChecks(sandboxed.planned, event)!.map(({ stepId }) => stepId).sort(), [...sandboxed.goals].sort());
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a script that starts with others is the same graph in the sandbox and in the CLI", async () => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-script-graph-")));
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "graph", scripts: { clean: "rm -rf out", lint: "true", build: "true",
+      test: "npm run build && node --test", deploy: "npm run clean && npm run build && cf deploy" } }));
+    const both = async (goals: ReadonlyArray<string>) => {
+      const sandboxed = await plan(root, { event: push, cwd: root, goals });
+      assert.equal(sandboxed.refused, undefined);
+      const { stdout, stderr } = cliPlan(root, sandboxed.goals);
+      assert.ok(stdout.startsWith("{"), stderr);
+      assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(stdout).plan);
+      const nodes = (sandboxed.planned!.plan.plan as unknown as { nodes: ReadonlyArray<{ id: string; dependencies: ReadonlyArray<string>; commands: ReadonlyArray<{ command: string }> }> }).nodes;
+      return { sandboxed, checks: plannedChecks(sandboxed.planned, event)!.map(({ stepId }) => stepId),
+        of: (id: string) => { const node = nodes.find(node => node.id === id)!; return [...node.dependencies.filter(id => id !== "install"), ...node.commands.map(({ command }) => `$ ${command}`)]; } };
+    };
+    const deploy = await both(["deploy"]);
+    assert.deepEqual(deploy.of("deploy"), ["build", "clean", "$ cf deploy"]);
+    assert.deepEqual(deploy.checks, ["deploy"]);
+    // `build` is asked for too, and may be over before `clean` starts.
+    assert.deepEqual((await both(["build", "deploy"])).of("deploy"), ["clean", "$ npm run build && cf deploy"]);
+    // What a push asks for: `test` builds on its way.
+    const usual = await both([]);
+    assert.deepEqual(usual.of("test"), ["build", "$ node --test"]);
+    assert.deepEqual(usual.checks, ["lint", "test"]);
+    writeFileSync(join(root, ".npmrc"), "script-shell=/bin/bash\n");
+    const whole = await both(["deploy"]);
+    assert.deepEqual(whole.of("deploy"), ["$ npm run deploy"]);
+    assert.ok(whole.sandboxed.reads.includes(".npmrc"), "a changed .npmrc plans again");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a Turborepo is one check, planned without its dependencies", async () => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-turborepo-")));
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "shop", packageManager: "npm@11.19.0", workspaces: ["packages/*"], devDependencies: { turbo: "2.11.10" }, scripts: { check: "tsc", build: "turbo run build" } }));
+    writeFileSync(join(root, "turbo.json"), JSON.stringify({ tasks: { build: { dependsOn: ["^build"] }, lint: {}, test: {} } }));
+    const sandboxed = await plan(root, { event: push, cwd: root });
+    assert.equal(sandboxed.refused, undefined);
+    assert.deepEqual(sandboxed.goals, ["check", "lint", "test", "build"]);
+    assert.deepEqual(plannedChecks(sandboxed.planned, event)!.map(({ stepId, target, byId }) => [stepId, target, byId]),
+      [["check", "check", undefined], ["turbo run lint test build", "lint test build", undefined]]);
+    assert.ok(sandboxed.reads.includes("turbo.json"), "a changed turbo.json plans again");
+    assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(cliPlan(root, sandboxed.goals).stdout).plan);
+    // A script of nothing but those is that check too, in its own order.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "shop", packageManager: "npm@11.19.0", workspaces: ["packages/*"], devDependencies: { turbo: "2.11.10" }, scripts: { lint: "turbo run lint", test: "turbo run test", ci: "npm run lint && npm run test" } }));
+    const ordered = await plan(root, { event: push, cwd: root, goals: ["ci", "build"] });
+    assert.deepEqual(plannedChecks(ordered.planned, event)!.map(({ stepId, target }) => [stepId, target]), [["turbo run lint build && turbo run test", "ci build"]]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+/** What a push starts for a project, one Container for each check: the plan's own commands, each in a checkout of its own. */
+const runChecks = async (root: string, goals: ReadonlyArray<string> = []) => {
+  const sandboxed = await plan(root, { event: push, cwd: root, goals });
+  // Vite+ says which tasks exist once it is installed, so a Container plans those.
+  const planned = sandboxed.refused === undefined ? sandboxed.planned : { plan: JSON.parse(cliPlan(root, goals).stdout) as unknown };
+  const work = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-checks-")));
+  try {
+    const cli = join(work, "bin/effect-ci");
+    mkdirSync(dirname(cli));
+    writeFileSync(cli, `#!/bin/sh\nexec '${process.execPath}' '${join(repository, "packages/cli/src/hosted.ts")}' "$@"\n`);
+    // A host installed before a check starts, and node_modules is here already.
+    for (const [name, install] of [["pnpm", "install"], ["npm", "ci"]]) writeFileSync(join(work, "bin", name!), `#!/bin/sh\n[ "$1" != ${install} ] || exit 0\nexec '${spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim()}' "$@"\n`);
+    for (const name of ["effect-ci", "pnpm", "npm"]) chmodSync(join(work, "bin", name), 0o755);
+    const { goalsCommand } = checkCommands({ root: ".", targets: goals, reports: false, trusted: false, event });
+    return plannedChecks(planned, event)!.map((check, at) => {
+      const cwd = join(work, `${at}`);
+      cpSync(root, cwd, { recursive: true, verbatimSymlinks: true });
+      const command = goalsCommand([check.target], true, false, [], check);
+      const { status, stdout, stderr } = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", env: { PATH: `${dirname(cli)}:${process.env.PATH}`, HOME: work, EFFECT_CI_EVENT: push.name, GITHUB_REF: push.ref } });
+      return { command: /\$r run (.*?)(?: --loaded)? --format/.exec(command)![1], status, output: stdout + stderr, ran: [...stdout.matchAll(/\bran-([a-z-]+)/g)].map(([, name]) => name) };
+    });
+  } finally { rmSync(work, { recursive: true, force: true }); }
+};
+const say = (name: string) => `node say.mjs ${name}`;
+for (const [shape, { scripts, files = {}, goals, checks }] of Object.entries<{ scripts: Record<string, string>; files?: Record<string, string>; goals?: string[]; checks: Record<string, string[]> }>({
+  "scripts on their own": { scripts: { lint: say("lint"), test: say("test"), build: say("build"), dev: "exit 1" }, checks: { lint: ["lint"], test: ["test"], build: ["build"] } },
+  "a test that builds first": { scripts: { build: say("build"), test: `npm run build && ${say("test")}`, dev: "exit 1" }, checks: { "--step='test' --needs='build'": ["build", "test"] } },
+  "a chain of three": { scripts: { lint: say("lint"), build: `npm run lint && ${say("build")}`, test: `npm run build && ${say("test")}` }, checks: { "--step='test' --needs='lint' --needs='build'": ["lint", "build", "test"] } },
+  "two that build first": { scripts: { build: say("build"), check: `npm run build && ${say("check")}`, test: `npm run build && ${say("test")}` }, checks: { "--step='check' --needs='build'": ["build", "check"], "--step='test' --needs='build'": ["build", "test"] } },
+  // Among all scripts \`build\` may be over before \`clean\` starts; among the ones a push runs, nothing else asks for it.
+  "one that cleans up first, beside a deploy script": { scripts: { clean: say("clean"), build: `npm run clean && ${say("build")}`, test: `npm run build && ${say("test")}`, deploy: `npm run clean && npm run build && ${say("deploy")}` }, checks: { "--step='test' --needs='build'": ["clean", "build", "test"] } },
+  "a deploy script": { goals: ["deploy"], scripts: { build: say("build"), deploy: `npm run build && ${say("deploy")}` }, checks: { deploy: ["build", "deploy"] } },
+  "a deploy script beside what it runs": { goals: ["build", "deploy"], scripts: { build: say("build"), deploy: `npm run build && ${say("deploy")}` }, checks: { "build deploy --step='deploy' --needs='build'": ["build", "deploy"] } },
+  "an empty ci.ts": { files: { ".agents/ci.ts": "" }, scripts: { build: say("build"), test: `npm run build && ${say("test")}` }, checks: { "--step='test' --needs='build'": ["build", "test"] } },
+})) test(`no ci.ts, ${shape}: every check a push starts runs what was planned`, async () => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-no-workflow-")));
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app", private: true, scripts }));
+    for (const [path, text] of Object.entries({ "say.mjs": "console.log(`ran-${process.argv[2]}`)\n", ...files })) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); }
+    const ran = await runChecks(root, goals);
+    for (const { status, output } of ran) assert.equal(status, 0, output);
+    assert.deepEqual(Object.fromEntries(ran.map(({ command, ran }) => [command, ran])), checks);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("no ci.ts, Vite+ tasks that depend on others: every check a push starts runs what was planned", async () => {
+  const root = await vitePlusProject("examples/walkthrough");
+  try {
+    writeFileSync(join(root, "say.mjs"), "console.log(`ran-${process.argv[2]}`)\n");
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app", private: true, type: "module", devDependencies: { "vite-plus": "*" }, scripts: { build: say("build"), test: `pnpm run build && ${say("test")}` } }));
+    // This package.json isn't the lockfile's: in CI, `pnpm run` would look, and install.
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "verifyDepsBeforeRun: false\n");
+    writeFileSync(join(root, "vite.config.ts"), `export default { run: { tasks: { codegen: { command: "${say("codegen")}", cache: false }, bundle: { command: "${say("bundle")}", dependsOn: ["codegen"], cache: false } } } };`);
+    for (const [goals, checks] of [[[], { "--step='test' --needs='build'": ["build", "test"] }], [["bundle"], { bundle: ["codegen", "bundle"] }],
+      [["codegen", "bundle"], { "codegen bundle --step='bundle' --needs='codegen'": ["codegen", "bundle"] }]] as const) {
+      const ran = await runChecks(root, goals);
+      for (const { status, output } of ran) assert.equal(status, 0, output);
+      assert.deepEqual(Object.fromEntries(ran.map(({ command, ran }) => [command, ran])), checks);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("no ci.ts, a Turborepo whose scripts add to it: every check a push starts runs what was planned", async () => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-turborepo-")));
+  try {
+    const write = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+    const manifest = (scripts: Record<string, string>) => write("package.json", JSON.stringify({ name: "shop", private: true, packageManager: "npm@11.19.0", workspaces: ["packages/*"], devDependencies: { turbo: "2.11.10" }, scripts }));
+    write("say.mjs", "console.log(`ran-${process.argv[2]}`)\n");
+    write("turbo.json", JSON.stringify({ tasks: { build: { cache: false }, lint: { cache: false } } }));
+    write("packages/web/package.json", JSON.stringify({ name: "web", version: "1.0.0", scripts: { build: "node ../../say.mjs web-build", lint: "node ../../say.mjs web-lint" } }));
+    manifest({});
+    const { status, stderr } = spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: root, encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+    for (const [scripts, goals, checks] of [
+      [{ build: "turbo run build", test: `npm run build && ${say("test")}` }, [], { "lint build": ["web-build", "web-lint"], test: ["test", "web-build"] }],
+      [{ lint: "turbo run lint", build: `npm run lint && ${say("build")}`, test: `npm run build && ${say("test")}` }, [], { lint: ["web-lint"], "--step='test' --needs='build'": ["build", "test", "web-lint"] }],
+      [{ codegen: say("codegen"), check: `npm run codegen && ${say("check")}`, test: `npm run check && ${say("test")}` }, [], { "lint build": ["web-build", "web-lint"], "--step='test' --needs='check'": ["check", "codegen", "test"] }],
+      [{ build: "turbo run build", deploy: `npm run build && ${say("deploy")}` }, ["build", "deploy"], { build: ["web-build"], deploy: ["deploy", "web-build"] }],
+    ] as const) {
+      manifest(scripts);
+      const ran = await runChecks(root, goals);
+      for (const { status, output } of ran) assert.equal(status, 0, output);
+      assert.deepEqual(Object.fromEntries(ran.map(({ command, ran }) => [command, ran.sort()])), checks);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -1,0 +1,49 @@
+---
+// The plan of the lead demo, over its chat and terminal: a box per check, then main, the question and the deploy. Unlike Graph.astro, a box can
+// run more than once: on the laptop, on the branch and on main. Same looks: grey while it waits, moving dashes while it runs, green ✓ when it passed, orange ⚡ when reused.
+import Bolt from "./Bolt.astro"
+import { boxes, places, type Run } from "./agent-story"
+const mark = (run: Run) => run.state === "ran" ? "✓" : "✗"
+const last = (until?: number) => until === undefined ? undefined : ""
+const said = { ran: "passed", reused: "reused", no: "refused", asks: "asks" }
+---
+<div class="plan" role="group" aria-label="The checks, main and the deploy">
+  <p class="place">{places.map(({ at, name }, i) => <span data-at={at} data-until={places[i + 1]?.at} data-pending={last(places[i + 1]?.at)}>{name}</span>)}</p>
+  <ol>{boxes.map(({ name, runs, person }, i) => <li class:list={{ gate: i >= 4 }}>
+    <span class="box"><span class="label"><i>○</i>{name}</span></span>
+    {runs.map(run => <>
+      <span class:list={["box running", { person }]} data-at={run.from} data-until={run.at} data-pending data-on={run.on === "no" ? "no" : undefined} hidden={run.on === "no"}>{!person && <svg aria-hidden="true"><rect x="1" y="1" rx="7" /></svg>}<span class="label"><i>{person ? "⏸" : "▸"}</i>{name}</span></span>
+      <span class:list={["box", run.state]} data-at={run.at} data-until={run.until} data-pending={last(run.until)} data-on={run.on} hidden={run.on === "no"}><span class="label"><i>{run.state === "reused" ? <Bolt /> : mark(run)}</i>{name}</span>{run.time && <span class="time">{run.time}</span>}<span class="sr">{said[run.state]}</span></span>
+    </>)}
+  </li>)}</ol>
+</div>
+
+<style>
+  .plan { display: flex; align-items: center; gap: 1rem; padding: .8rem 1.2rem; border-bottom: 1px solid var(--nb-border); }
+  .place { display: grid; flex: none; width: 5.6rem; margin: 0; font-size: .8rem; font-weight: 650; color: var(--nb-foreground); }
+  .place span { grid-area: 1 / 1; transition: opacity .25s ease-out; }
+  ol { flex: 1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .5rem; margin: 0; padding: 0; list-style: none; }
+  li { position: relative; display: grid; min-width: 0; height: 2.3rem; margin: 0; }
+  .gate::before { content: ""; position: absolute; z-index: 1; left: -.5rem; top: 50%; width: .5rem; border-top: 1.5px solid var(--nb-border-strong, var(--nb-border)); }
+  .box { grid-area: 1 / 1; position: relative; display: flex; align-items: center; justify-content: space-between; gap: .3rem; min-width: 0; padding: 0 .55rem; box-sizing: border-box; border: 1.5px solid var(--nb-border-strong, var(--nb-border)); border-radius: 8px; background: color-mix(in oklab, var(--nb-foreground) 6%, var(--nb-background)); color: var(--nb-muted-foreground); font: 600 .74rem/1 var(--nb-font-mono, ui-monospace, monospace); white-space: nowrap; transition: opacity .25s ease-out; }
+  .box[hidden] { display: none; }
+  .label { display: flex; align-items: center; gap: .4em; min-width: 0; } i { display: grid; place-items: center; min-width: 1em; font-style: normal; }
+  .time { font-size: .68rem; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--nb-muted-foreground); }
+  [data-pending] { opacity: 0; visibility: hidden; }
+  .running, .ran, .reused, .no { color: var(--nb-foreground); }
+  .running { border-color: transparent; background: var(--nb-background); }
+  .running svg { position: absolute; inset: -1.5px; width: calc(100% + 3px); height: calc(100% + 3px); }
+  .running rect { width: calc(100% - 2px); height: calc(100% - 2px); fill: none; stroke: var(--nb-foreground); stroke-width: 2; stroke-dasharray: 6 4; animation: ants .5s linear infinite; }
+  .running.person { border-color: #f2a600; background: color-mix(in oklab, #f2a600 12%, var(--nb-background)); }
+  .ran { border-color: var(--done); background: color-mix(in oklab, var(--done) 14%, var(--nb-background)); } .ran i { color: var(--done); }
+  .reused { border-color: var(--orange); background: color-mix(in oklab, var(--orange) 12%, var(--nb-background)); }
+  .no { border: 2px solid var(--nb-foreground); background: var(--nb-background); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @keyframes ants { to { stroke-dashoffset: -10; } }
+  @media (prefers-reduced-motion: reduce) { .running rect { animation: none; } .box, .place span { transition: none; } }
+  @media (max-width: 1200px) { .plan { gap: .6rem; } .place { width: auto; } .box { padding: 0 .4rem; font-size: .68rem; } .time { font-size: .62rem; } }
+  @media (max-width: 1000px) {
+    .plan { display: block; padding: .7rem 1rem .8rem; } .place { width: auto; margin-bottom: .45rem; }
+    ol { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .4rem; } li { grid-column: span 3; height: 2rem; } li.gate { grid-column: span 2; } .gate::before { display: none; }
+  }
+</style>

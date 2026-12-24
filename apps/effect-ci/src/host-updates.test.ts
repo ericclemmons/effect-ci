@@ -16,6 +16,36 @@ test("a host the state holds is set up again and torn down whole, with its image
   assert.equal(run("setup").error, undefined);
 });
 
+/** The task cache as setup recorded it before 0.1.255: its rule names no host, and nothing says it may be emptied. */
+const beforeRulesNamedHosts = (row: any) => {
+  delete row.props.forceDestroy;
+  for (const part of [row.props, row.attr]) for (const rule of part.lifecycleRules) rule.id = "expire-1-day";
+};
+
+test("a host whose record is from an earlier setup is torn down whole: its full cache, and an image only an earlier version of its Worker names", t => {
+  const { run, earlier } = account(t), unclear = "effectci-image-ba9876543210-shop-abcdefgh2345:one";
+  assert.equal(run("setup").error, undefined);
+  earlier("TaskCache", beforeRulesNamedHosts);
+  const listed = run("list", { theirs: ["earlier rule", "cached", "lost image"] });
+  assert.deepEqual(listed.changes, [], "a list changes nothing");
+  assert.ok(JSON.stringify(listed.done).includes("effectci-image-0123456789ab-shop-abcdefgh2345"), JSON.stringify(listed.done));
+  const { error, has, done } = run("teardown");
+  assert.deepEqual([error, has, done.deleted], [undefined, [`image ${unclear}`], true]);
+  assert.deepEqual(done.left.map(({ what }: { what: string }) => what), [`Container image ${unclear}`]);
+});
+
+test("a full bucket that isn't the host's keeps what's in it, whichever setup wrote the host's record", t => {
+  for (const old of [false, true]) {
+    const { run, earlier } = account(t);
+    assert.equal(run("setup").error, undefined);
+    if (old) earlier("TaskCache", beforeRulesNamedHosts);
+    const { changes, has, error, done } = run("teardown", { theirs: ["another bucket", "cached"] });
+    assert.deepEqual([changes.filter(change => change.includes("/r2/") && change.endsWith("/objects")), has.includes("bucket shop-cache")], [[], true]);
+    if (!old) assert.match(error ?? "", /Nothing was deleted\./);
+    else assert.ok(done.left.some(({ what }: { what: string }) => what === "R2 bucket shop-cache"), JSON.stringify(done));
+  }
+});
+
 test("an update builds an image only when what its build gets changed, and removes those neither it nor the version before it asks for", t => {
   const { run } = account(t), env = { EFFECT_CI_HOST_REPOSITORY: "app" };
   const asks = (...names: string[]) => names.map(name => `CI.image(new URL("./${name}/Dockerfile", import.meta.url));`).join("\n");

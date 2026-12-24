@@ -1,0 +1,16 @@
+{
+  "about": "Seconds effect-ci spent on a step it reused, in the deploy beside this file: `ci profile --format=json`.",
+  "seconds": {
+    "package": {
+      "install": 0.135,
+      "build": 0.036
+    },
+    "vite-plus": {
+      "install": 0.191,
+      "build": 0.134
+    },
+    "turbo": {
+      "install": 0.162
+    }
+  }
+}

@@ -36,7 +36,7 @@ export interface StepRecord {
   /** 12: an install's packages count only while they are as it left them. As in 11, its commands saw CI=true, and Git data, files outside the checkout, installed files, every listed folder,
    * what it used of the event and what other steps gave it are recorded, and nothing else changed a file while it
    * ran. Older records may hide an input, so they never replay. */
-  readonly version: 13
+  readonly version: 14
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -63,14 +63,15 @@ export type StoredValue =
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
 
 /**
- * A step's key: its id and source, the workflow's module graph and the keyed variables, and for an
+ * A step's key: its id and source, the folder it runs in below the cache's root (without a ci.ts, two packages may
+ * have the same script), the workflow's module graph and the keyed variables, and for an
  * event that is not about Git (a flag, an alert, a reaction, a webhook) the event itself: its payload
  * is an input, so each delivery runs once and only a retry of the same delivery replays. Undefined
  * when a credential is set without the account it acts for, so no step replays or records.
  */
-export const stepKey = (stepId: string, source: string, modules: string, env: NodeJS.ProcessEnv, event?: string): string | undefined =>
+export const stepKey = (stepId: string, folder: string, source: string, modules: string, env: NodeJS.ProcessEnv, event?: string): string | undefined =>
   Trace.accountKnown(env)
-    ? sha256(JSON.stringify({ stepId, source, modules, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}`,
+    ? sha256(JSON.stringify({ stepId, folder, source, modules, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}`,
       ...(event === undefined ? {} : { event }) }))
     : undefined
 
@@ -92,7 +93,8 @@ export const moduleGraph = (entry: string, root: string): string => {
 /** The text of a file and of every local file it imports. */
 export const moduleTexts = (entry: string, root: string): ReadonlyArray<string> => [...modules(entry, root).values()]
 
-const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
+/** A file and every local file it imports, by path from `root`, with its text. */
+export const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
   const files = new Map<string, string>()
   const visit = (path: string) => {
     const key = relative(root, path)
@@ -122,9 +124,12 @@ const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
  * it ran no command, or one of them wasn't cached or ran under another root. A string names a file that
  * something else changed while the step ran: one command read or left it one way, and it was another
  * way for a later command, or at the end.
+ *
+ * `whole`: they are one script (`npm run clean && npm run build && …`), so as in the trace of a single command, what it
+ * made itself is no input: a `clean` at its start finds the last run's output, and that says nothing about this one.
  */
-export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
-  if (commands.every(({ silent }) => silent)) return undefined
+export const combine = (root: string, commands: ReadonlyArray<StepCommand>, whole = false) => {
+  if (!whole && commands.every(({ silent }) => silent)) return undefined
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   const outputs: Record<string, string> = {}
@@ -141,7 +146,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     for (const [path, digest] of Object.entries(record.files)) {
       const last = path in outputs ? outputs[path]! : path in files ? files[path]! : undefined
       // Gone after a command wrote it: a later command removed it (the tracer doesn't see that).
-      if (last !== undefined && last !== digest && !(path in outputs && digest === null)) return path
+      if (last !== undefined && last !== digest && !(path in outputs && digest === null) && !(whole && folders.has(path))) return path
       if (!(path in files) && !written(path)) files[path] = digest
     }
     for (const [path, digest] of Object.entries(record.dirs)) if (!(path in dirs) && !written(path)) dirs[path] = digest
@@ -158,6 +163,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     delete outputs[path]
     files[path] ??= null
   }
+  if (whole) for (const seen of [files, dirs]) for (const path of Object.keys(seen)) if (seen[path] === null && written(path)) delete seen[path]
   const changed = installed && Trace.changedInstall(root, installed)
   if (changed !== undefined) return changed
   // A command ran a program the tracer can't see into: the step must end with the checkout that command ran on.
@@ -174,7 +180,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 13 ? record : undefined
+    return record.version === 14 ? record : undefined
   } catch {
     return undefined
   }
@@ -249,7 +255,7 @@ export interface ApprovedWork {
   readonly known: boolean
 }
 interface ApprovalRecord extends ApprovedWork {
-  readonly version: 2
+  readonly version: 3
   /** The files the person approved, when Git knows them. */
   readonly tree?: string
 }
@@ -274,7 +280,7 @@ export const approvalStore = (root: string, workflowFile: string) => {
   const read = (name: string | undefined): ApprovalRecord | undefined => {
     try {
       const record = JSON.parse(readFileSync(join(directory, `${name}.json`), "utf8")) as ApprovalRecord
-      return record.version === 2 ? record : undefined
+      return record.version === 3 ? record : undefined
     } catch {
       return undefined
     }
@@ -294,7 +300,7 @@ export const approvalStore = (root: string, workflowFile: string) => {
     /** Call only after an approval, before what it lets the run do: a refusal is never written. */
     remember: (request: ApprovalIdentity, event: Event): void => {
       const name = key(request), files = tree()
-      if (name) write(name, { version: 2, event: EventInputs.recordEvent(event, ["*"]), reads: [], known: false, ...(files ? { tree: files } : {}) })
+      if (name) write(name, { version: 3, event: EventInputs.recordEvent(event, ["*"]), reads: [], known: false, ...(files ? { tree: files } : {}) })
     },
     /** What the run did after it, once it ended. */
     did: (request: ApprovalIdentity, work: ApprovedWork): void => {

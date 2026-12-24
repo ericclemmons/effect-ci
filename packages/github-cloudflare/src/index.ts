@@ -5,6 +5,7 @@ import * as GitHub from "@effect-ci/github"
 import * as Effect from "effect/Effect"
 import { hasNotificationChannels, sendNotification, type NotificationChannels, type NotificationResult } from "./notifications.ts"
 import { RunCard, type SlackBlock } from "./run-card.ts"
+import { sendApprovalMessage, type ApprovalMessage, type SentMessage } from "./approval-message.ts"
 import { Notifications, notificationLayer, type NotificationProvider } from "./notification-service.ts"
 import { NotificationDeliveryUnavailable } from "./notification-delivery.ts"
 export { NotificationDeliveryUnavailable, deliverReviewPresentation } from "./notification-delivery.ts"
@@ -17,7 +18,7 @@ import {
   approvalAnswer,
   approvalEventType,
   approvalToken,
-  detailsUrl,
+  runPageUrl,
   type GitHubWorkflowParameters,
   type WorkerEnvironment,
   type WorkflowParameters,
@@ -154,6 +155,8 @@ export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.
     readonly instanceId: string
     readonly parameters: WorkflowParameters
   }) => CI.CheckCache
+  /** The bot token for one Slack message per question, where the project names the channel (`Slack.layer`). Never a step's. */
+  readonly slackToken?: (environment: Environment) => string | undefined
   /** One live status line in Slack; per-step details and host review frames in its thread. */
   readonly slackLayout?: "status-thread"
   /** Explicit destination opt-in: bounded, redacted failed-command output in step replies only. */
@@ -223,74 +226,102 @@ const approvalHandler = (
   instanceId: string,
   step: WorkflowStep,
   notify: (requestId: string, url: string) => Promise<void>,
-  workflowName: string,
   details?: string,
+  /** The Slack channel message of a question that names a channel. */
+  message?: (channel: string, message: Pick<ApprovalMessage, "title" | "summary" | "ended">, sent?: SentMessage) => Promise<SentMessage>,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
     try: async () => {
-      const url = await approvalUrl(environment, instanceId, request.requestId)
-      // Unique per approval, even when one step asks the same question twice.
-      const name = request.requestId.slice(request.workflowId.length + 1)
-
-      const type = await approvalEventType(request.requestId)
-
-      // The pending request, on the run's event stream: whoever follows the run
-      // (effect-ci push) can show it and answer it.
-      const asked = await step.do(`approval:request:${name}`, async () => ({
-        askedAt: Date.now(),
-        approval: {
-          requestId: request.requestId,
-          stepId: request.stepId,
-          title: request.title,
-          summary: request.summary,
-          ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
-          ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
-          path: `runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(request.requestId)}`,
-          ...(details ? { detailsUrl: details } : {}),
-          event: { type, workflow: workflowName, instance: instanceId },
-        },
-      }))
-
-      if (hasNotificationChannels(environment) && url) {
-        await notify(request.requestId, url)
+      let posted: SentMessage | undefined
+      const slack = (request as { readonly [CIInternal.slackChannel]?: string })[CIInternal.slackChannel]
+      /** Its own step each, so a replay posts nothing twice. No answer waits for a Slack that doesn't take it. */
+      const tell = async (ended?: string) => {
+        if (!slack || !message || ended && !posted?.ts) return
+        const sent = await step.do(`notification:${ended ? "answered" : "question"}:${request.requestId}`, { retries: { limit: 0, delay: "1 second" }, timeout: "40 seconds" },
+          async () => ({ ...await message(slack, { title: request.title, summary: request.summary, ...(ended ? { ended } : {}) }, posted) })).catch(() => undefined)
+        if (!ended) posted = sent
       }
+      const ask = async () => {
+        const url = await approvalUrl(environment, instanceId, request.requestId)
+        // Unique per approval, even when one step asks the same question twice.
+        const name = request.requestId.slice(request.workflowId.length + 1)
 
-      let held = (request as { readonly [CIInternal.heldApproval]?: CIInternal.HeldApproval })[CIInternal.heldApproval]
-      /** Whether the machine that asked is still there. An answer to one that is gone counts for nothing: its step asks anew. */
-      const here = async (held: CIInternal.HeldApproval) => {
-        if (await step.do(`approval:held:${name}`, { retries: { limit: 2, delay: "1 second" } }, held.here).catch(() => false)) return
-        held.lost()
-        throw new Error("The machine that asked is gone")
-      }
+        const type = await approvalEventType(request.requestId)
 
-      // 7 days in all, however often something unclear arrives.
-      for (let wait = 1, timeout = held?.ms ?? approvalLimit; ; wait++) {
-        const again = wait > 1 ? ` (wait ${wait})` : ""
-        const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout }).catch((error: unknown) => {
-          if (!held) throw error
-        })
-        const answer = event && approvalAnswer(event.payload)
-        if (answer) {
-          if (held && answer.decision === "approved") await here(held)
-          return answer
-        }
-        if (held) {
-          // Workflows keeps an answer that comes from here on for the next wait: the same question, so it counts there, once.
-          await here(held)
-          await held.save()
-          held = undefined
-          timeout = approvalLimit
-          if (!event) continue
-        }
-        await step.do(`approval:unclear:${name}${again}`, async () => ({
-          stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with {"decision": "no"} to reject.`,
+        // The pending request, on the run's event stream: whoever follows the run
+        // (effect-ci push) can show it and answer it.
+        const asked = await step.do(`approval:request:${name}`, async () => ({
+          askedAt: Date.now(),
+          approval: {
+            requestId: request.requestId,
+            stepId: request.stepId,
+            title: request.title,
+            summary: request.summary,
+            ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
+            ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+            path: `runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(request.requestId)}`,
+            ...(details ? { detailsUrl: details } : {}),
+          },
         }))
-        timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event!.timestamp).getTime()))
+        await tell()
+
+        if (hasNotificationChannels(environment) && url) {
+          await notify(request.requestId, url)
+        }
+
+        let held = (request as { readonly [CIInternal.heldApproval]?: CIInternal.HeldApproval })[CIInternal.heldApproval]
+        /** Whether the machine that asked is still there. An answer to one that is gone counts for nothing: its step asks anew. */
+        const here = async (held: CIInternal.HeldApproval) => {
+          if (await step.do(`approval:held:${name}`, { retries: { limit: 2, delay: "1 second" } }, held.here).catch(() => false)) return
+          held.lost()
+          throw new Error("The machine that asked is gone")
+        }
+
+        // 7 days in all, however often something unclear arrives.
+        for (let wait = 1, timeout = held?.ms ?? approvalLimit; ; wait++) {
+          const again = wait > 1 ? ` (wait ${wait})` : ""
+          const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout }).catch((error: unknown) => {
+            if (!held) throw error
+          })
+          const answer = event && approvalAnswer(event.payload)
+          if (answer) {
+            if (held && answer.decision === "approved") await here(held)
+            // On the run's event stream, as the request is: whoever still asks it stops, and can say who answered.
+            await step.do(`approval:answered:${name}`, async () => ({ answered: { requestId: request.requestId, ...answer } })).catch(() => undefined)
+            return answer
+          }
+          if (held) {
+            // Workflows keeps an answer that comes from here on for the next wait: the same question, so it counts there, once.
+            await here(held)
+            await held.save()
+            held = undefined
+            timeout = approvalLimit
+            if (!event) continue
+          }
+          await step.do(`approval:unclear:${name}${again}`, async () => ({
+            stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with {"decision": "no"} to reject.`,
+          }))
+          timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event!.timestamp).getTime()))
+        }
+      }
+      try {
+        const answer = await ask()
+        await tell(`${answer.decision === "approved" ? "Approved" : "Rejected"} by ${answer.actor}`)
+        return answer
+      } catch (error) {
+        await tell("It waits for no answer any more")
+        throw error
       }
     },
     catch: GitHubIntegrationError.from,
   }),
 })
+
+/** `shop · main · 0ef2dfd`: the project, the branch its commit is for, and the commit. */
+const runName = ({ repository, ref, revision, ...more }: WorkflowParameters): string => {
+  const queue = (more as { readonly queue?: { readonly base?: string } }).queue?.base
+  return [repository.replace(/\/+$|\.git$/g, "").split("/").at(-1), queue ?? ref?.replace(/^refs\/heads\//, ""), revision.slice(0, 7)].filter(Boolean).join(" · ")
+}
 
 const isGitHubRun = (
   parameters: WorkflowParameters,
@@ -357,10 +388,7 @@ export const workflowEntrypoint = <A>(
       workspaceId,
     })
     let operation = 0
-    const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? detailsUrl(
-      this.env.EFFECT_CI_DETAILS_URL,
-      event.instanceId,
-    )
+    const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? runPageUrl(this.env, event.instanceId)
     const finalizationName = github && options.finalize ? options.finalizationCheck?.(event.payload) : undefined
     const reporter = github && token ? new GitHub.Reporter(
       {
@@ -392,15 +420,20 @@ export const workflowEntrypoint = <A>(
     // Unknown checkpoint/POST acknowledgements must not post another root.
     // Additional providers still receive subsequent semantic snapshots.
     let presentationBlocked = false
+    // Slack kept refusing: nothing waits for it, until it takes a message again.
+    let slackRefusing = false
     const threadMessages = new Map<string, string>()
     const blockedThreads = new Set<string>()
     let latestThread: string | undefined
     const channels = options.notificationChannels?.(this.env, event.payload) ?? this.env
+    const slackAnswers = Boolean(this.env.SLACK_SIGNING_SECRET && this.env.SLACK_APP_ID && this.env.SLACK_TEAM_ID && this.env.SLACK_APPROVER_IDS && this.env.SLACK_CHANNEL_ID)
+    /** Whether a question is in the channel message, with its buttons. Otherwise its step's reply has it. */
+    const asksInChannel = slackAnswers && Boolean(this.env.EFFECT_CI_PUBLIC_URL && this.env.EFFECT_CI_API_TOKEN)
     const card = new RunCard({
       instanceId: event.instanceId,
       repository: github?.repositoryName ?? event.payload.repository,
       revision: event.payload.revision,
-      slackApprovalsEnabled: Boolean(this.env.SLACK_SIGNING_SECRET && this.env.SLACK_APP_ID && this.env.SLACK_TEAM_ID && this.env.SLACK_APPROVER_IDS && this.env.SLACK_CHANNEL_ID),
+      slackApprovalsEnabled: slackAnswers,
       ...(workflowDetailsUrl ? { detailsUrl: workflowDetailsUrl } : {}),
     }, { ...(options.slackCommandOutput === "failed" ? { failedCommandOutput: {
       redactValues: Object.values(this.env).filter((value): value is string => typeof value === "string"),
@@ -410,7 +443,7 @@ export const workflowEntrypoint = <A>(
       step.do(`notification-provider:${provider}:${key}`, {
         retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds",
       }, deliver))
-    const notify = (key: string, update: () => boolean, override?: { readonly text: string; readonly blocks: ReadonlyArray<SlackBlock> }, required = false, threadKey?: string): Promise<void> => {
+    const notify = (key: string, update: () => boolean, override?: { readonly text: string; readonly blocks: ReadonlyArray<SlackBlock> }, required = false, threadKey?: string, last = false): Promise<void> => {
       const delivery = notificationQueue.then(async () => {
         if (!update()) return
         const deliveries = await Effect.runPromise(Effect.gen(function*() {
@@ -427,8 +460,12 @@ export const workflowEntrypoint = <A>(
         }
         const policy = { retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds" } as const
         const deliveryStep = async (name: string, deliver: () => Promise<NotificationResult>, observational = false): Promise<NotificationResult | undefined> => {
-          try { return await step.do(name, policy, deliver) }
-          catch (error) {
+          try {
+            const result = await step.do(name, policy, deliver)
+            slackRefusing = result.slackThrottled ?? (result.slackMessageTs ? false : slackRefusing)
+            return result
+          }
+          catch {
             if (!observational) presentationBlocked = true
             if (required && !observational) throw new NotificationDeliveryUnavailable()
             // This receipt is observational, not approval or business authority.
@@ -451,7 +488,7 @@ export const workflowEntrypoint = <A>(
           slackMessageTs,
           presentation.blocks,
           discordMessageId,
-          { privateImageValidation: required },
+          { privateImageValidation: required, once: slackRefusing && !last },
         )
         const result = await deliveryStep(`notification:${key}`, deliver)
         if (!result) return
@@ -463,8 +500,8 @@ export const workflowEntrypoint = <A>(
 
         if (result.failed && required) throw new NotificationDeliveryUnavailable()
         if (result.failed) {
-          // A root with no acknowledged identity is not safe to recreate later.
-          if ((channels.SLACK_BOT_TOKEN && !slackMessageTs) ||
+          // A root with no acknowledged identity is not safe to recreate later, unless Slack surely took none.
+          if ((channels.SLACK_BOT_TOKEN && !slackMessageTs && !result.slackThrottled) ||
               (channels.DISCORD_WEBHOOK_URL && !discordMessageId)) presentationBlocked = true
           console.warn("CI notification delivery failed; execution continues")
         }
@@ -473,7 +510,7 @@ export const workflowEntrypoint = <A>(
           const failed = () => { blockedThreads.add(threadKey); if (required) throw new NotificationDeliveryUnavailable() }
           if (blockedThreads.has(threadKey)) { failed(); return }
           const slack = { SLACK_BOT_TOKEN: channels.SLACK_BOT_TOKEN!, SLACK_CHANNEL_ID: channels.SLACK_CHANNEL_ID! }
-          let ts = threadMessages.get(threadKey)
+          let ts = threadMessages.get(threadKey), shown: string | undefined
           if (!ts) {
             // Establish a known reply before uploading an image frame or exposing a capability.
             // A lost post ACK blocks this step permanently; never repost it on a later update.
@@ -481,12 +518,14 @@ export const workflowEntrypoint = <A>(
               override ?? card.render({ onlyStep: threadKey })
             const posted = await deliveryStep(`notification:${key}:thread-post`, () => sendNotification(slack,
               initial.text, fetch, undefined, initial.blocks,
-              undefined, { slackThreadTs: slackMessageTs! }))
+              undefined, { slackThreadTs: slackMessageTs!, once: slackRefusing }))
+            if (posted?.slackThrottled && !required) return
             if (posted?.slackMessageTs === slackMessageTs && required)
               throw new Error("Host finalization thread identity mismatch")
             if (!posted || posted.failed || !posted.slackMessageTs || posted.slackMessageTs === slackMessageTs) { failed(); return }
             ts = posted.slackMessageTs
             threadMessages.set(threadKey, ts)
+            shown = JSON.stringify(initial)
           }
           const log = !override && card.commandLog(threadKey)
           if (log && options.slackCommandLog) {
@@ -498,8 +537,10 @@ export const workflowEntrypoint = <A>(
             } catch { /* journaled uncertainty retains inline output, never blocks the run */ }
           }
           const detail = override ?? card.render({ onlyStep: threadKey })
+          if (JSON.stringify(detail) === shown) return
           const updated = await deliveryStep(`notification:${key}:thread-update`, () => sendNotification(slack,
-            detail.text, fetch, ts, detail.blocks, undefined, { privateImageValidation: required }))
+            detail.text, fetch, ts, detail.blocks, undefined, { privateImageValidation: required, once: slackRefusing }))
+          if (updated?.slackThrottled && !required) return
           if (updated && !updated.failed && updated.slackMessageTs !== ts && required)
             throw new Error("Host finalization thread identity mismatch")
           if (!updated || updated.failed || updated.slackMessageTs !== ts) failed()
@@ -607,7 +648,9 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), event.workflowName, workflowDetailsUrl),
+            // Nothing else happens until somebody answers: no later event makes up for it.
+          }, undefined, false, undefined, true), workflowDetailsUrl, options.slackToken && ((channel, message, sent) =>
+          sendApprovalMessage(options.slackToken!(this.env), channel, { ...message, url: workflowDetailsUrl, from: runName(event.payload) }, sent))),
         ci: true,
         env: "cloudflare",
         event: runEvent,
@@ -631,12 +674,12 @@ export const workflowEntrypoint = <A>(
                 : runtimeEvent.type
           // Rebuild checklist state on replay and serialize concurrent edits.
           const threadKey = runtimeEvent.type === "step.command.failed" || runtimeEvent.type === "step.command.unavailable" ? runtimeEvent.stepId :
-            // Publish actual work, not the forecast. Subsequent status changes
-            // edit the same checkpointed reply rather than appending messages.
-            runtimeEvent.type === "step.status" && (!["planned", "queued", "skipped"].includes(runtimeEvent.status) || threadMessages.has(runtimeEvent.stepId)) ? runtimeEvent.stepId :
-            runtimeEvent.type === "approval.requested" || runtimeEvent.type === "approval.resolved" ? runtimeEvent.stepId : undefined
+            // One reply per step, once it has ended. What changes later edits it.
+            runtimeEvent.type === "step.status" && (["complete", "reused", "verified", "warning", "failed"].includes(runtimeEvent.status) || threadMessages.has(runtimeEvent.stepId)) ||
+            runtimeEvent.type === "approval.requested" && !asksInChannel ||
+            runtimeEvent.type === "approval.resolved" && threadMessages.has(runtimeEvent.stepId) ? runtimeEvent.stepId : undefined
           await notify(key, () => card.update(runtimeEvent), undefined, false,
-            threadKey ?? (runtimeEvent.type === "workflow.completed" ? latestThread : undefined))
+            threadKey, runtimeEvent.type === "workflow.completed")
         },
         output: "silent",
         ...(event.payload.trigger === "remote" && event.payload.force ? { force: true } : {}),
@@ -694,7 +737,7 @@ export const workflowEntrypoint = <A>(
       if (deferredCompletion) {
         if (!reporter?.isComplete) await reporter?.report(deferredCompletion)
         const completion = deferredCompletion
-        await notify("host-finalize:completed", () => card.update(completion))
+        await notify("host-finalize:completed", () => card.update(completion), undefined, false, undefined, true)
       }
       return options.executionEvidence ? { ...result.plan, evidence } : result.plan
     } catch (error) {
@@ -718,7 +761,7 @@ export const workflowEntrypoint = <A>(
         notificationQueue = notificationQueue.catch(() => undefined)
         // A distinct terminal update to a known message is safe; never re-create an unacknowledged root.
         if (slackMessageTs || discordMessageId) {
-          try { await notify("host-finalize:failed", () => card.update(failure), undefined, true, latestThread) } catch { /* retain original */ }
+          try { await notify("host-finalize:failed", () => card.update(failure), undefined, true, latestThread, true) } catch { /* retain original */ }
         }
       }
       if (deferredCompletion) {

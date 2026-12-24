@@ -17,6 +17,6 @@ const selected = Astro.props.selected ?? tabs[0]!.id
   button, span { all: unset; flex: none; box-sizing: border-box; padding: .6rem 1rem; font: 500 .78rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); white-space: nowrap; }
   button { cursor: pointer; }
   button:hover { color: var(--nb-foreground); }
-  button:focus-visible { outline: 2px solid #f38020; outline-offset: -3px; }
-  [aria-selected="true"] { color: var(--nb-foreground); background: var(--nb-background); box-shadow: inset 0 2px 0 #f38020; }
+  button:focus-visible { outline: 2px solid var(--orange); outline-offset: -3px; }
+  [aria-selected="true"] { color: var(--nb-foreground); background: var(--nb-background); box-shadow: inset 0 2px 0 var(--orange); }
 </style>

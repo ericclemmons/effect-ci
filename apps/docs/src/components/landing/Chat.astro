@@ -1,0 +1,76 @@
+---
+// The chat with your agent, one third of a window; its terminal is beside it (AgentStory, ProfileStory).
+// An approval is a card in the chat, like an agent app's own question: the demo's pointer presses
+// Approve, unless the reader answers first. A profile is the page's own timeline, in the chat too.
+import Pointer from "./Pointer.astro"
+import Timeline, { type Lane } from "./Timeline.astro"
+import type { On } from "./lines"
+export type Turn = { at: number; on?: On } & (
+  | { who: "you" | "agent"; text: string }
+  | { who: "tool"; text: string; tone?: "err" | "ok" | "reused" }
+  | { who: "edit"; text: string; diff: readonly string[] }
+  | { who: "ask"; title: string; what: string; where: string; press: number }
+  | { who: "profile"; title: string; total: string; lanes: Lane[]; max: number })
+interface Props { turns: readonly Turn[]; end: number }
+const { turns, end } = Astro.props
+const code = (text: string) => text.split("`")
+---
+<div class="app" data-pane data-done={end}>
+  <div class="chat body" data-from-bottom><ol>
+    {turns.map(turn => <li class="l turn" data-at={turn.at} data-on={turn.on}><div class="clip"><div class:list={["said", turn.who, turn.who === "tool" && turn.tone]}>
+      {(turn.who === "you" || turn.who === "agent") && <p>{code(turn.text).map((part, i) => i % 2 ? <code>{part}</code> : part)}</p>}
+      {turn.who === "tool" && <code class="tool">{turn.text}</code>}
+      {turn.who === "edit" && <><span class="dim">Edited</span> <code>{turn.text}</code>
+        <pre class="diff">{turn.diff.map(line => <span class:list={["d", line[0] === "+" ? "add" : line[0] === "-" && "del"]}>{line}</span>)}</pre></>}
+      {turn.who === "ask" && <>
+        <h4>{turn.title}</h4>
+        <p><b>{turn.what}</b><br />{turn.where}</p>
+        <div class="answers">
+          <button type="button" class="yes" data-answer="yes"><span data-on="open" hidden>Approve</span><span data-on="yes">Approved</span><span data-on="no" hidden>Approve</span><Pointer from={turn.press - 2200} click={turn.press} /></button>
+          <button type="button" class="no" data-answer="no"><span data-on="open" hidden>Reject</span><span data-on="yes">Reject</span><span data-on="no" hidden>Rejected</span></button>
+        </div></>}
+      {turn.who === "profile" && <>
+        <p class="head"><b>{turn.title}</b><b class="total">{turn.total}</b></p>
+        <Timeline lanes={turn.lanes} max={turn.max} still /></>}
+    </div></div></li>)}
+  </ol></div>
+</div>
+
+<style>
+  .app { display: grid; min-height: 0; }
+  /* Like every chat: the newest message is at the bottom, and each new one pushes the older ones up. The box is
+     turned around (column-reverse), so it starts at its bottom edge and stays there while it grows. */
+  .chat { position: relative; min-height: 0; padding: .3rem 1rem 1.1rem; display: flex; flex-direction: column-reverse; overflow-y: auto; scrollbar-width: thin; font: .88rem/1.45 var(--nb-font-sans, system-ui, sans-serif); color: var(--nb-foreground); }
+  ol { flex: none; margin: 0; padding: 0; list-style: none; }
+  .turn { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; margin: 0; transition: grid-template-rows .35s ease, opacity .25s ease; }
+  .turn[data-pending] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+  .clip { display: flow-root; min-width: 0; min-height: 0; overflow: clip; overflow-clip-margin: 1rem; }
+  .said { margin-top: .7rem; }
+  [hidden] { display: none !important; }
+  .said p { margin: 0; }
+  .you { width: fit-content; max-width: 88%; margin-left: auto; }
+  .you p { padding: .5rem .8rem; border-radius: 14px 14px 4px 14px; background: color-mix(in oklab, var(--nb-foreground) 8%, transparent); }
+  .dim { color: var(--nb-muted-foreground); }
+  code { padding: 0; background: none; font: .78rem var(--nb-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+  code.tool { display: inline-block; padding: .3rem .6rem; border-radius: 6px; border: 1px solid var(--nb-border); background: var(--nb-background); }
+  .err code.tool { border-color: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
+  .ok code.tool { border-color: var(--done); } .reused code.tool { border-color: var(--orange); }
+  .diff { margin: .35rem 0 0; padding: .35rem .55rem; border-radius: 6px; border: 1px solid var(--nb-border); background: var(--nb-background); color: var(--nb-foreground); font: .74rem/1.5 var(--nb-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .d { display: block; }
+  .add { background: color-mix(in oklab, #2da44e 22%, transparent); }
+  .del { color: var(--nb-muted-foreground); text-decoration: line-through; }
+  .ask, .profile { border: 1px solid var(--nb-border-strong, var(--nb-border)); border-radius: 12px; background: var(--nb-background); }
+  .ask { padding: .9rem 1rem 1rem; box-shadow: 0 10px 24px -16px rgb(0 0 0 / .5); }
+  h4 { margin: 0 0 .25rem; font-size: 1rem; font-weight: 650; color: var(--nb-foreground); }
+  .ask p { color: var(--nb-muted-foreground); font-size: .86rem; } .ask p b { color: var(--nb-foreground); font-weight: 600; }
+  .answers { display: flex; gap: .5rem; margin-top: .8rem; }
+  button { position: relative; padding: .5rem 1rem; border: 1px solid var(--nb-border-strong, var(--nb-border)); border-radius: 8px; background: var(--nb-card); color: var(--nb-foreground); font: 600 .86rem/1.1 inherit; font-family: inherit; cursor: pointer; }
+  .yes { border-color: var(--orange); background: var(--orange); color: var(--on-orange); }
+  button:not(:disabled):hover { filter: brightness(1.1); } button:disabled { cursor: default; }
+  button:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  :global([data-answered="yes"]) .no, :global([data-answered="no"]) .yes { opacity: .45; }
+  .profile { overflow: hidden; }
+  .head { display: flex; justify-content: space-between; padding: .5rem .75rem; } .head b { font-weight: 650; } .total { font-family: var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+  .profile :global(.timeline) { --who: 6.4rem; --x: .7rem; padding-top: .6rem; gap: .25rem; background: none; } .profile :global(.track) { height: .7rem; } .profile :global(.seg) { height: .7rem; min-width: 4px; } .profile :global(.who) { padding-right: .5rem; font-size: .74rem; font-weight: 500; }
+  @media (prefers-reduced-motion: reduce) { .turn { transition: none; } }
+</style>

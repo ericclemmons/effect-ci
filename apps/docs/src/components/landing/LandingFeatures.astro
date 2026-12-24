@@ -1,0 +1,59 @@
+---
+// Right under the hero: what Effect CI has, one icon each, and the page's navigation (Eric, 2026-12-23). It is the page's own list of
+// sections. It sticks under the site's header and gets flat; the line along its bottom shows how far you are.
+import Icon from "./Icon.astro"
+import { sections } from "./sections"
+---
+<nav class="different" id="different" aria-label="What Effect CI has">
+  <div class="row">
+    {sections.map(section => <a href={`#${section.id}`}><Icon name={section.icon} /><span>{"short" in section ? section.short : section.title}</span></a>)}
+    <i class="progress" aria-hidden="true"></i>
+  </div>
+</nav>
+
+<script>
+  const bind = () => {
+    const nav = document.querySelector<HTMLElement>("#different")
+    if (!nav) return
+    const row = nav.querySelector<HTMLElement>(".row")!, progress = nav.querySelector<HTMLElement>(".progress")!, links = [...nav.querySelectorAll("a")]
+    const parts = links.map(link => document.getElementById(link.hash.slice(1))!), after = document.getElementById("projects")!
+    const calm = matchMedia("(prefers-reduced-motion: reduce)")
+    let asked = 0, was = -2
+    const look = () => {
+      asked = 0
+      const stuck = nav.getBoundingClientRect().top <= parseFloat(getComputedStyle(nav).top) + 1
+      nav.toggleAttribute("data-stuck", stuck)
+      // A section begins when its heading is in the upper part of the screen; a link into a section lands higher.
+      const line = innerHeight * .4, tops = [...parts, after].map(part => part.getBoundingClientRect().top)
+      const now = stuck ? tops.findLastIndex(top => top <= line) : -1, link = links[now]
+      const share = link ? (line - tops[now]!) / (tops[now + 1]! - tops[now]!) : 0
+      progress.style.width = `${link ? link.offsetLeft + share * link.offsetWidth : now < 0 ? 0 : row.scrollWidth}px`
+      if (now === was) return
+      was = now
+      for (const other of links) other === link ? other.setAttribute("aria-current", "true") : other.removeAttribute("aria-current")
+      // Only the row's own sideways scroll: never the page's.
+      if (row.scrollWidth > row.clientWidth) row.scrollTo({ left: link ? link.offsetLeft - (row.clientWidth - link.offsetWidth) / 2 : now < 0 ? 0 : row.scrollWidth, behavior: calm.matches ? "auto" : "smooth" })
+    }
+    const scrolled = () => { asked ||= requestAnimationFrame(look) }
+    addEventListener("scroll", scrolled, { passive: true })
+    addEventListener("resize", scrolled, { passive: true })
+    document.addEventListener("astro:before-swap", () => { removeEventListener("scroll", scrolled); removeEventListener("resize", scrolled) }, { once: true })
+    look()
+  }
+  document.addEventListener("astro:page-load", bind)
+</script>
+
+<style>
+  /* It keeps its height when it gets flat, so the page below stays where it is; what is left over lets clicks through. */
+  .different { position: sticky; z-index: 20; top: var(--nb-header-height); height: 5.5rem; margin-top: 1.5rem; overflow-anchor: none; pointer-events: none; }
+  .row { position: relative; display: flex; height: 100%; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; border-block: 1px solid var(--nb-border); background: var(--nb-card); pointer-events: auto; transition: height .2s ease; }
+  .row::-webkit-scrollbar { display: none; }
+  a { flex: 1 0 auto; display: grid; justify-items: center; align-content: center; gap: .5rem; padding: 0 .5rem; color: var(--nb-foreground); font-size: clamp(.74rem, .95vw, .86rem); font-weight: 550; line-height: 1.2; white-space: nowrap; text-decoration: none; transition: gap .2s ease; }
+  a :global(svg) { width: 1.6rem; height: 1.6rem; color: var(--orange); transition: width .2s ease, height .2s ease; }
+  .different[data-stuck] .row { height: 3.25rem; } .different[data-stuck] a { gap: .2rem; } .different[data-stuck] a :global(svg) { width: 1.1rem; height: 1.1rem; }
+  a:hover, a[aria-current] { background: color-mix(in srgb, var(--orange) 10%, transparent); } a[aria-current] { font-weight: 700; }
+  a:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -3px; border-radius: 6px; }
+  .progress { position: absolute; left: 0; bottom: 0; width: 0; height: 3px; background: var(--orange); pointer-events: none; }
+  @media (max-width: 760px) { a { padding: 0 .9rem; font-size: .8rem; } }
+  @media (prefers-reduced-motion: reduce) { .row, a, a :global(svg) { transition: none; } }
+</style>

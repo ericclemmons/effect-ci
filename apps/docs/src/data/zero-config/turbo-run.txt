@@ -1,0 +1,84 @@
+0.34	▸ install  $ npm ci
+1.60	  install │ added 11 packages, and audited 15 packages in 1s
+1.60	  install │ 1 package is looking for funding
+1.60	  install │   run `npm fund` for details
+1.60	  install │ found 0 vulnerabilities
+1.60	  install │ npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+1.60	  install │ npm warn install-scripts   esbuild@0.28.1 (postinstall: node install.js)
+1.60	  install │ npm warn install-scripts
+1.60	  install │ npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+1.91	✓ install  1.6s
+2.58	▸ @turbo-ci/core#build  $ tsc -p tsconfig.json
+2.58	▸ @turbo-ci/web#lint  $ oxlint src
+2.58	▸ @turbo-ci/admin#lint  $ oxlint src
+2.58	▸ @turbo-ci/core#lint  $ oxlint src
+2.79	  @turbo-ci/core#lint  │ > @turbo-ci/core@1.0.0 lint
+2.79	  @turbo-ci/core#lint  │ > oxlint src
+2.81	  @turbo-ci/core#build │ > @turbo-ci/core@1.0.0 build
+2.81	  @turbo-ci/core#build │ > tsc -p tsconfig.json
+2.81	  @turbo-ci/admin#lint │ > @turbo-ci/admin@1.0.0 lint
+2.81	  @turbo-ci/admin#lint │ > oxlint src
+2.82	  @turbo-ci/web#lint   │ > @turbo-ci/web@1.0.0 lint
+2.82	  @turbo-ci/web#lint   │ > oxlint src
+3.49	  @turbo-ci/core#lint  │ Found 0 warnings and 0 errors.
+3.49	  @turbo-ci/core#lint  │ Finished in 14ms on 1 file with 96 rules using 10 threads.
+3.49	  @turbo-ci/web#lint   │ Found 0 warnings and 0 errors.
+3.49	  @turbo-ci/web#lint   │ Finished in 14ms on 1 file with 96 rules using 10 threads.
+3.49	  @turbo-ci/admin#lint │ Found 0 warnings and 0 errors.
+3.49	  @turbo-ci/admin#lint │ Finished in 13ms on 1 file with 96 rules using 10 threads.
+3.75	▸ @turbo-ci/admin#build  $ tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html
+3.75	▸ @turbo-ci/web#build  $ tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html
+3.75	▸ @turbo-ci/core#test  $ node --test test/*.test.mjs
+3.94	  @turbo-ci/core#test   │ > @turbo-ci/core@1.0.0 test
+3.94	  @turbo-ci/core#test   │ > node --test test/*.test.mjs
+3.94	  @turbo-ci/web#build   │ > @turbo-ci/web@1.0.0 build
+3.94	  @turbo-ci/web#build   │ > tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html
+3.94	  @turbo-ci/admin#build │ > @turbo-ci/admin@1.0.0 build
+3.94	  @turbo-ci/admin#build │ > tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html
+4.08	  @turbo-ci/web#build   │   dist/app.js  798b
+4.08	  @turbo-ci/web#build   │ ⚡ Done in 5ms
+4.08	  @turbo-ci/admin#build │   dist/app.js  711b
+4.08	  @turbo-ci/admin#build │ ⚡ Done in 3ms
+4.09	  @turbo-ci/core#test   │ ✔ prices are dollars (12.8515ms)
+4.10	▸ @turbo-ci/web#test  $ node --test test/*.test.mjs
+4.10	  @turbo-ci/core#test   │ ℹ tests 1
+4.10	  @turbo-ci/core#test   │ ℹ suites 0
+4.10	  @turbo-ci/core#test   │ ℹ pass 1
+4.10	  @turbo-ci/core#test   │ ℹ fail 0
+4.10	  @turbo-ci/core#test   │ ℹ cancelled 0
+4.10	  @turbo-ci/core#test   │ ℹ skipped 0
+4.10	  @turbo-ci/core#test   │ ℹ todo 0
+4.10	  @turbo-ci/core#test   │ ℹ duration_ms 87.708083
+4.21	  @turbo-ci/web#test    │ > @turbo-ci/web@1.0.0 test
+4.21	  @turbo-ci/web#test    │ > node --test test/*.test.mjs
+4.31	  @turbo-ci/web#test    │ ✔ the page has its app (0.411917ms)
+4.31	  @turbo-ci/web#test    │ ℹ tests 1
+4.31	  @turbo-ci/web#test    │ ℹ suites 0
+4.31	  @turbo-ci/web#test    │ ℹ pass 1
+4.31	  @turbo-ci/web#test    │ ℹ fail 0
+4.31	  @turbo-ci/web#test    │ ℹ cancelled 0
+4.31	  @turbo-ci/web#test    │ ℹ skipped 0
+4.31	  @turbo-ci/web#test    │ ℹ todo 0
+4.31	  @turbo-ci/web#test    │ ℹ duration_ms 51.423625
+4.34	✓ @turbo-ci/core#build  1.2s
+4.35	✓ @turbo-ci/web#lint  0.9s
+4.35	✓ @turbo-ci/admin#lint  0.9s
+4.35	✓ @turbo-ci/core#lint  0.9s
+4.35	✓ @turbo-ci/admin#build  0.3s
+4.35	✓ @turbo-ci/web#build  0.3s
+4.35	✓ @turbo-ci/core#test  0.4s
+4.35	✓ @turbo-ci/web#test  0.2s
+4.36	
+4.36	✓ passed in 4.3 s                                                          ran 9
+4.36	
+4.36	  install                1.6 s    █████████  ← longest  first run
+4.36	  @turbo-ci/core#build   1.2 s                 ███████
+4.36	  @turbo-ci/admin#lint   0.9 s                 ██████
+4.36	  @turbo-ci/core#lint    0.9 s                 ██████
+4.36	  @turbo-ci/web#lint     0.9 s                 ██████
+4.36	  @turbo-ci/admin#build  0.3 s                        ██
+4.36	  @turbo-ci/core#test    0.4 s                        ██
+4.36	  @turbo-ci/web#build    0.3 s                        ██
+4.36	  @turbo-ci/web#test     0.2 s                          ██
+4.36	
+4.36	ci profile · every call

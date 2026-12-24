@@ -3,6 +3,8 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline/promises"
+import { Writable } from "node:stream"
+import { setTimeout as delay } from "node:timers/promises"
 import type { LocalApprovalLinks } from "./approval-links.ts"
 
 export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
@@ -55,6 +57,8 @@ export interface HostedApprovalRequest {
   readonly key: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
+  /** The channel of the workflow's `Slack.layer`. */
+  readonly slack?: string
 }
 
 /** What a terminal prompt needs to ask; both hosted and local requests have it. */
@@ -81,6 +85,8 @@ export const environmentApprovalHandler = (
   /** The command an agent reruns with the decision, such as `ci run deploy`. */
   rerun = "ci run",
   links?: () => Promise<LocalApprovalLinks>,
+  /** Where the host posts the question. */
+  slack?: string,
 ): CI.ApprovalHandler => {
   let queue: Promise<unknown> = Promise.resolve()
   const hosted = environment.EFFECT_CI_HOSTED_APPROVALS === "1"
@@ -160,6 +166,7 @@ export const environmentApprovalHandler = (
           stepId: request.stepId, title: request.title, summary: request.summary, key: request.key,
           ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+          ...(slack ? { slack } : {}),
         }
         process.stderr.write(`${approvalRequestMarker}${JSON.stringify(report)}\n`)
         const reported = new CI.ApprovalError(request.stepId, "unavailable", `${request.stepId} waits for the host's approval: ${request.title}`)
@@ -235,6 +242,15 @@ export async function promptApproval(
   }
 }
 
+/** Reads and drops what a person types for a moment. Their question was just answered elsewhere, and its prompt closed as
+ * they typed: a yes meant for it must never reach the next question, which asks in the same words. */
+export const dropTyped = async (signal: AbortSignal, ms = 2000): Promise<void> => {
+  if (signal.aborted) return
+  const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_chunk, _encoding, done) => done() }), terminal: true })
+  rl.on("SIGINT", () => { rl.close(); process.kill(process.pid, "SIGINT") })
+  try { await delay(ms, undefined, { signal }).catch(() => {}) } finally { rl.close() }
+}
+
 /** A request the pushed run waits for, as the host's Git endpoint reports it. */
 export interface PushApproval extends PromptableApproval {
   readonly requestId: string
@@ -244,8 +260,8 @@ export interface PushApproval extends PromptableApproval {
   readonly runUrl: string
   /** The run's page in Cloudflare's dashboard, where a person can answer too. */
   readonly detailsUrl?: string
-  /** What answers it with the person's own `cf`. */
-  readonly event?: CIInternal.ApprovalEvent
+  /** What `ci approve` answers it by. */
+  readonly asked?: CIInternal.Asked
   /** The push ends and leaves the run waiting: nothing is asked here. */
   readonly left?: true
 }
@@ -264,13 +280,23 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
   try { new URL(url); new URL(runUrl) } catch { return undefined }
   const [approveLabel, rejectLabel, detailsUrl] = [value.approveLabel, value.rejectLabel, value.detailsUrl].map(optional)
   return { requestId, stepId, title, summary, url, runUrl, ...(detailsUrl ? { detailsUrl } : {}), ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}),
-    ...(value.event ? { event: value.event as CIInternal.ApprovalEvent } : {}), ...(value.left === true ? { left: true } : {}) }
+    ...(value.asked ? { asked: value.asked as CIInternal.Asked } : {}), ...(value.left === true ? { left: true } : {}) }
 }
 
-/** A pushed run's request and the one link that answers it, as the host's Git output shows them. */
+/** The host's line that a request was answered, and by whom when it was a yes. */
+export const pushAnsweredOf = (line: string): { readonly url: string; readonly said?: string } | undefined => {
+  if (!line.startsWith(CIInternal.pushAnsweredMarker)) return undefined
+  try {
+    const value: Record<string, unknown> = JSON.parse(line.slice(CIInternal.pushAnsweredMarker.length))
+    const url = optional(value.url), said = optional(value.said)
+    return url ? { url, ...(said ? { said } : {}) } : undefined
+  } catch { return undefined }
+}
+
+/** A pushed run's request and where to see and answer it, as the host's Git output shows them. */
 export const pushApprovalText = (approval: PushApproval): string =>
   `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}` +
-  (approval.detailsUrl ? `  Answer: ${approval.detailsUrl}\n` : `  Run: ${approval.runUrl}\n`)
+  (approval.detailsUrl ? `  View on Cloudflare: ${approval.detailsUrl}\n` : `  Run: ${approval.runUrl}\n`)
 
 /** The pushed run waits on the host, not on this process. An interactive terminal
  * may answer it with the push's own host sign-in; Enter leaves it waiting. Without a
@@ -284,13 +310,15 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly signal: AbortSignal
   /** Other output came after the lines that introduced it: name it again, with its run. */
   readonly waited?: boolean
+  /** Told as soon as the person typed an answer, before the host has it. */
+  readonly typed?: () => void
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch
 }): Promise<CI.ApprovalDecision | undefined> => {
   if (options.format !== "text" || !options.interactive) {
     // Text output shows Git's own lines already, with the request in them.
     process.stderr.write((options.format === "text" && !options.waited ? "" : pushApprovalText(approval)) +
-      CIInternal.approvalEventLines(approval.event).map(line => `  ${line}\n`).join(""))
+      (approval.asked ? CIInternal.answerLines(approval.asked) : []).map(line => `  ${line}\n`).join(""))
     return undefined
   }
   const route = new URL(approval.url)
@@ -300,18 +328,25 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   const decision = await ask(approval, options.signal).catch(() => undefined)
   if (options.signal.aborted) return undefined
   if (!decision) { console.log("  Left waiting; answer it from the link above."); return undefined }
+  options.typed?.()
+  const { ok, late, status } = await sendDecision(route, decision, options)
+  console.log(ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
+    : late ? `  ${late}`
+    : `  Could not record the decision (${status}); the run is still waiting. Answer it from the link above.`)
+  return ok ? decision : undefined
+}
+
+/** Sends a person's answer to the host's approval route, with their own sign-in to the host. */
+export const sendDecision = async (route: URL, decision: CI.ApprovalDecision, options: { readonly headers: () => Promise<HeadersInit>; readonly fetch?: typeof fetch }) => {
   const headers = new Headers(await options.headers())
   headers.set("content-type", "application/json")
   headers.set("origin", route.origin)
   const response = await (options.fetch ?? fetch)(route, { method: "POST", headers, body: JSON.stringify({ decision }),
     redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
   // A late answer (409): the host says why, such as a run that already ended.
-  const reason = response?.status === 409 ? (await response.text().catch(() => "")).trim() : ""
+  const late = response?.status === 409 ? (await response.text().catch(() => "")).trim() : ""
   await response?.body?.cancel().catch(() => {})
-  console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
-    : reason ? `  ${reason}`
-    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting. Answer it from the link above.`)
-  return response?.ok ? decision : undefined
+  return { ok: response?.ok ?? false, late, status: response?.status ?? "no response" }
 }
 
 /** A local run's prompt: shown like `ci push` shows a hosted request. */

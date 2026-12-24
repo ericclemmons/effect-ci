@@ -26,7 +26,7 @@ export class TrustedDemoChecks extends DurableObject<{ VERSION_METADATA?: { id: 
   #keys!: CryptoKeyPair;
   constructor(ctx: DurableObjectState, env: { VERSION_METADATA?: { id: string } }) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => {
+    void ctx.blockConcurrencyWhile(async () => {
       let stored = await ctx.storage.get<{ privateKey: JsonWebKey; publicKey: JsonWebKey }>("authority");
       if (!stored) {
         const generated = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as CryptoKeyPair;

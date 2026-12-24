@@ -1,16 +1,14 @@
-# Run checks in parallel, each with its own files
+# Install once and run checks in parallel
 
 > [!NOTE]
 > Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
 
-Checks run at the same time and can't overwrite each other's files. On your
-machine the shared preparation runs once. On an Effect CI host each check's
-Container runs it itself.
+Install once, then give parallel checks independent copies of the prepared files.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Prepare the workspace
+## Prepare the workspace once
 
 Create `.agents/ci/actions.ts`. Start with the SDK import:
 
@@ -38,10 +36,10 @@ Create one check per branch:
 
 ## Run the branches in parallel
 
-Create `.agents/ci.ts`. Neither check yields the other, so both run
-at once. On your machine `prepare()` runs once. Exporting `left` and `right` lets an Effect CI
-host run each check in its own Container; each Container checks out and runs
-`prepare()` itself, as a GitHub job does:
+Create `.agents/ci.ts`. Neither check yields the other, so both run at once.
+With `effect-ci run`, `prepare()` runs once. On an Effect CI host each check has
+its own Container, which checks out and runs `prepare()` itself, as a GitHub job
+does:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source {5-6,8}")
 

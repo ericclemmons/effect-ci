@@ -51,6 +51,23 @@ test("a hosted run reports its request for the host to ask, with no CI_APPROVAL_
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test("a hosted run names the channel its workflow's Slack.layer posts to, for the host to ask there, and doesn't ask for the token", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-approval-slack-"))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      import * as Slack from ${JSON.stringify(fileURLToPath(new URL("../../ci/src/slack.ts", import.meta.url)))}
+      const ship = CI.step("ship", function* () { yield* (yield* CI.Approval).request({ title: "Ship it?" }) })
+      export default CI.workflow("ship", function* () { yield* ship }).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`)
+    const hosted = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts"), "--format=text"],
+      { cwd: root, encoding: "utf8", timeout: 30000, env: { ...process.env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", SLACK_BOT_TOKEN: "",
+        EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_HOST_WORKSPACE: "1" } })
+    assert.equal(hosted.status, 4, hosted.stderr)
+    const line = hosted.stderr.split("\n").find(line => line.startsWith(CIInternal.approvalRequestMarker))!
+    assert.equal(JSON.parse(line.slice(CIInternal.approvalRequestMarker.length)).slack, "#deploys")
+    assert.doesNotMatch(hosted.stderr + hosted.stdout, /SLACK_BOT_TOKEN/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test("the agent hint, a pushed run's prompt and its answer line need no summary", () => {
   assert.equal(agentApprovalHint({ stepId: "deploy", title: "Ship it?", summary: "" }, "ci run").split("\n")[1]?.startsWith("🤖"), true)
   const line = `${CIInternal.pushApprovalMarker}${JSON.stringify({ requestId: "r1", stepId: "deploy", title: "Ship it?", summary: "",
@@ -60,16 +77,27 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
   assert.equal(pushApprovalText(approval), "⏸ Approval requested: Ship it?\n  Run: https://host.example/runs/1\n")
   // A host that knows its dashboard page: that one link, and nothing else to read.
   const detailsUrl = "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/1"
-  assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  Answer: ${detailsUrl}\n`)
+  assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  View on Cloudflare: ${detailsUrl}\n`)
 })
 
-test("the command that answers a run is only made of plain names", () => {
-  const event = { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: "run-1" }
-  assert.deepEqual(CIInternal.approvalEventLines(event).slice(1, 3), [
-    `   cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id run-1 --body '{"decision":"yes"}'`,
-    `   After their no, the same with "no".`])
-  for (const forged of ["", "x; rm -rf .", "$(id)", "a b", "--body", "x\n", undefined, 1])
-    for (const name of Object.keys(event)) assert.deepEqual(CIInternal.approvalEventLines({ ...event, [name]: forged as string }), [], `${name}: ${forged}`)
+test("the command that answers a run is safe to copy into a shell, whatever a branch is called", () => {
+  const commit = "7b3e19d".padEnd(40, "0")
+  assert.equal(CIInternal.answerCommand("approve", { commit, code: "3fa92c" }), "ci approve 7b3e19d.3fa92c")
+  assert.equal(CIInternal.answerCommand("reject", { commit, code: "3fa92c", branch: "feat/x" }), "ci reject 7b3e19d.3fa92c --branch feat/x")
+  for (const text of ["x; rm -rf .", "$(id)", "`id`", "it's $HOME", "a\"b", "--to"]) {
+    const command = CIInternal.answerCommand("approve", { commit, code: "3fa92c", branch: text })
+    assert.deepEqual(spawnSync("bash", ["-c", `ci() { printf '%s\\n' "$@"; }; ${command}`], { encoding: "utf8" }).stdout.split("\n"), ["approve", "7b3e19d.3fa92c", "--branch", text, ""])
+  }
+})
+
+test("a run's questions: open until answered, and open again after something that was no answer", () => {
+  const ask = (step: string, title: string) => ({ type: "step_completed", stepName: `approval:request:${step}:${step}-1`, timestamp: 1, output: { approval: { requestId: `ci:${step}:${step}`, stepId: step, title } } })
+  const wait = (type: string, step: string, timestamp: number, again = "") => ({ type: `wait_${type}`, stepName: `approval:${step}:${step}${again}-1`, timestamp })
+  const open = (events: Parameters<typeof CIInternal.runQuestions>[0]) => CIInternal.runQuestions(events).map(({ stepId, answeredAt }) => [stepId, answeredAt])
+  const both = [ask("deploy", "Ship it?"), wait("started", "deploy", 2), ask("announce", "Tell them?"), wait("started", "announce", 2)]
+  assert.deepEqual(open(both), [["deploy", undefined], ["announce", undefined]])
+  assert.deepEqual(open([...both, wait("completed", "deploy", 3)]), [["deploy", 3], ["announce", undefined]])
+  assert.deepEqual(open([...both, wait("completed", "deploy", 3), wait("started", "deploy", 4, " (wait 2)")]), [["deploy", undefined], ["announce", undefined]])
 })
 
 test("an answered approval says so in the run's output: approved, or rejected without a failure footer", () => {

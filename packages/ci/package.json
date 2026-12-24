@@ -11,12 +11,14 @@
   "exports": {
     ".": "./src/index.ts",
     "./internal": "./src/internal.ts",
+    "./answer-command": "./src/answer-command.ts",
     "./command-diagnostics": "./src/command-diagnostics.ts",
     "./directory-deployment": "./src/directory-deployment.ts",
     "./source-changes": "./src/source-changes.ts",
     "./source-schemas": "./src/source-schemas.ts",
     "./task-cache": "./src/task-cache.ts",
     "./trace": "./src/trace.ts",
+    "./kept-build": "./src/kept-build.ts",
     "./supersede": "./src/supersede.ts",
     "./paths": "./src/paths.ts",
     "./project-node": "./src/project-node.ts",
@@ -27,7 +29,6 @@
     "./slack": "./src/slack.ts",
     "./slack-card": "./src/slack-card.ts",
     "./discord": "./src/discord.ts",
-    "./ntfy": "./src/ntfy.ts",
     "./google-chat": "./src/google-chat.ts"
   },
   "scripts": {

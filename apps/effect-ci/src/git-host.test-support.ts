@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import { basename, join } from "node:path";
 import { runWithDeadline } from "./deadline.test-support.ts";
-import type { Answered } from "./artifacts-push.ts";
+import type { Answered, RunIndex } from "./artifacts-push.ts";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { gitReader } from "./git-reader.test-support.ts";
 import { memoryQueues } from "./merge-queue.ts";
@@ -54,7 +54,14 @@ const backend = (root: string, request: IncomingMessage, response: Sink, body?: 
   child.on("close", () => { response.end(); resolve(); });
 });
 
+/** A runtime that keeps the runs, instead of the stand-in's own states. */
+export interface RunsElsewhere {
+  /** `file` reads what a commit's file.txt says. */
+  readonly workflow: (file: (repository: string, revision: string) => string) => object;
+  readonly events: (id: string, cursor?: number) => Promise<Response>;
+}
 export interface StorageOptions {
+  readonly runs?: RunsElsewhere;
   /** Behave like live Artifacts (quiet, busy); otherwise a plain Git server. */
   readonly artifacts?: boolean;
   /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
@@ -63,6 +70,18 @@ export interface StorageOptions {
   readonly calls?: boolean;
   /** What a run's Workflow says it did, before how it ended. */
   readonly told?: (id: string) => ReadonlyArray<object>;
+  /** Where the host keeps a commit's newest attempt: without one, a failed run isn't run again. */
+  readonly index?: RunIndex;
+  /** How long the host takes to record an answer, in ms. */
+  readonly answerAfter?: number;
+  /** How long a run takes to notice an answer the host recorded, in ms. */
+  readonly takesAfter?: number;
+  /** How long it then works without saying anything, in ms. */
+  readonly worksFor?: number;
+  /** What a "ship" run asks, all at once: a step and its question. */
+  readonly questions?: (run: string) => ReadonlyArray<readonly [step: string, title: string]>;
+  /** How long a run's event stream takes to say its first event, in ms. */
+  readonly eventsAfter?: number;
   /** Whether an earlier run answers a commit, so that it needs none. */
   readonly answered?: Answered;
   /** The password a Git request needs. Default: none is asked. */
@@ -173,6 +192,7 @@ export const setup = async (options: StorageOptions = {}) => {
       return { status: async () => ({ status: states.get(id), ...(states.get(id) === "complete" ? { output: outputs.get(id) ?? {} } : {}) }) };
     },
   } as unknown as Workflow<never>;
+  if (options.runs) Object.assign(workflow, options.runs.workflow((repository, revision) => git(storageOf(repository), "show", `${revision}:file.txt`)));
   const ARTIFACTS = {
     create: async (name: string, options: { setDefaultBranch?: string } = {}) => {
       // As Artifacts: a second creation is refused, and changes nothing.
@@ -199,23 +219,56 @@ export const setup = async (options: StorageOptions = {}) => {
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
-  const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+  const questionsOf = options.questions ?? (() => [["deploy", "Ship it?"]] as const), asking = new Set<string>(), answers = new Map<string, { readonly at: number; readonly decision: string }>();
+  const asked = (id: string): object[] => {
+    if (states.get(id) === "waiting") asking.add(id);
+    return !asking.has(id) ? [] : questionsOf(id).flatMap(([step, title], n) => [
+      { eventId: 2 * n + 1, type: "step_completed", timestamp: Date.now(), stepName: `approval:request:${step}${n || ""}-1`, output: { approval: { requestId: `${step}${n || ""}-request`, stepId: step, title, summary: "Lint and build passed.", path: `runs/${id}/approvals/${step}${n || ""}-request` } } },
+      { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}${n || ""}-1` },
+      ...(answers.has(`${id} ${step}${n || ""}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}${n || ""}`)!.at, stepName: `approval:${step}${n || ""}-1` },
+        { type: "step_completed", timestamp: Date.now(), stepName: `approval:answered:${step}${n || ""}-1`, output: { answered: { requestId: `${step}${n || ""}-request`, decision: answers.get(`${id} ${step}${n || ""}`)!.decision, actor: "ada@example.com" } } }] : []),
+    ]).concat([...new Set(questionsOf(id).map(([step]) => step))].filter(step => !["running", "errored"].includes(states.get(id)!) && questionsOf(id).every(([other], n) => other !== step || answers.has(`${id} ${step}${n || ""}`)))
+      .map(step => ({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } })) as never);
+  };
+  /** Whoever reads a waiting run's events hears of its answer as it comes. */
+  const listeners = new Map<string, Set<() => void>>();
+  const events = options.runs?.events ?? (async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
+    if (options.eventsAfter) await new Promise(resolve => setTimeout(resolve, options.eventsAfter));
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
-    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: Date.now(),
-      stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
-        path: `runs/${id}/approvals/deploy-request`, event: { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: id } } } })}\n`));
-  } }));
+    if (cursor === undefined) {
+      const send = (event: object) => { try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`)); } catch { /* Its reader left. */ } };
+      asked(id).forEach(send);
+      // One that ended before its reader came says it all again, its end included.
+      if (asking.has(id) && ["complete", "errored"].includes(states.get(id)!)) send({ type: states.get(id) === "complete" ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
+      listeners.set(id, (listeners.get(id) ?? new Set()).add(() => {
+        asked(id).filter(event => (event as { type: string }).type === "wait_completed" || (event as { stepName?: string }).stepName?.startsWith("approval:answered:")).forEach(send);
+        const passed = states.get(id) === "complete";
+        if (passed) for (const step of new Set(questionsOf(id).map(([step]) => step))) send({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } });
+        if (["complete", "errored"].includes(states.get(id)!)) send({ type: passed ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
+      }));
+    }
+  } })));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
     const run = request.url!.match(/^\/runs\/([^/]+)\/events$/)?.[1];
-    if (run) return void response.writeHead(states.has(run) ? 200 : 404).end((options.told?.(run) ?? []).map(event => JSON.stringify(event)).join("\n"));
-    const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
+    if (run) return void response.writeHead(states.has(run) ? 200 : 404).end([...options.told?.(run) ?? [], ...asked(run)].map(event => JSON.stringify(event)).join("\n"));
+    const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/(\w+)-request$/);
     if (approval && request.method === "POST") {
+      if (options.answerAfter) await new Promise(resolve => setTimeout(resolve, options.answerAfter));
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const decision = JSON.parse(Buffer.concat(chunks).toString()) as { decision: string };
       decisions.push({ path: request.url!, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}), body: decision });
-      states.set(approval[1]!, decision.decision === "approved" ? "complete" : "errored");
+      const [, id, step] = approval as unknown as [string, string, string], tell = () => listeners.get(id)?.forEach(listener => listener());
+      const take = () => {
+        answers.set(`${id} ${step}`, { at: Date.now(), decision: decision.decision });
+        if (decision.decision !== "rejected" && !questionsOf(id).every(([step], n) => answers.has(`${id} ${step}${n || ""}`))) return tell();
+        const end = () => { states.set(id, decision.decision === "approved" ? "complete" : "errored"); tell(); };
+        if (!options.worksFor) return end();
+        states.set(id, "running"); tell();
+        setTimeout(end, options.worksFor).unref();
+      };
+      if (options.takesAfter) setTimeout(take, options.takesAfter).unref(); else take();
       return void response.writeHead(200).end("{}");
     }
     const body = request.method === "POST" ? new ReadableStream<Uint8Array>({
@@ -232,7 +285,7 @@ export const setup = async (options: StorageOptions = {}) => {
     } } : {};
     const answer = await gitEndpoint(new Request(`http://${request.headers.host}${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      ...calls, environment, workflow, queue, pollMs: 20, ...(options.answered ? { answered: options.answered } : {}),
+      ...calls, environment, workflow, queue, pollMs: 20, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();

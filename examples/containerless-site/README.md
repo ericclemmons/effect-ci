@@ -12,8 +12,8 @@ end.
 
 ## Try the site
 
-[Open the example](https://effect-ci-containerless-site.ericclemmons.workers.dev/r/cf6dd38f2cbb6e89840fb7dc75b6ee681c5eb3c0/index.html)
-and click the counter.
+[Run it locally](#run-it-locally) or [deploy your own](#deploy-your-own), then
+click the counter. [Recorded browser run](./verification/published/transcript-cf6dd38.md)
 
 ## Write the template builder
 

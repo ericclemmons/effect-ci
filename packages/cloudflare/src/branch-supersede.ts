@@ -20,9 +20,10 @@
 import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
-import type { RawTrace } from "@effect-ci/ci/trace"
-import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, sayTooMany, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
-import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
+import { rawTrace } from "@effect-ci/ci/trace"
+import { checkoutBefore, describeCheckout, endLook, installTracePath, keptReads, readsFile, noTrace, sayTooMany, startLook, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
+import { changedRead, unpackReads, withReads, type PackedReads } from "./packed-reads.ts"
+import { broughtPath, buildFile } from "@effect-ci/ci/kept-build"
 import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
 
@@ -32,9 +33,12 @@ export interface CheckResult {
   readonly stderr: string
 }
 
-/** What a check was given, by name: its secrets, and the plain variables it read. Each value only as the
- * host's keyed hash (`BranchState.seal`), null for none. */
+/** What a check was given, by name: its secrets, what the run's questions answered (`answerName`), and the plain variables it
+ * read. Each value only as the host's keyed hash (`BranchState.seal`), null for none. */
 export type CheckVariables = Readonly<Record<string, { readonly secret: boolean; readonly seen: string | null }>>
+/** The name of what `CI.always` step `id` answered. No variable's: those have no colon. */
+const answerName = (id: string) => `answer:${id}`
+const answersIn = (variables: CheckVariables | undefined) => Object.keys(variables ?? {}).filter(name => name.startsWith(answerName("")))
 
 /** What an install of a commit's dependencies depends on: its hash, which is part of `environment`, and each file it is made from
  * with a hash of its own, to name the one that changed. */
@@ -43,15 +47,30 @@ export interface InstalledFrom { readonly key: string; readonly made: Readonly<R
 /** Why a check ran, only where the host knows it for certain: shown, and never part of a decision. */
 export interface Because {
   /** `first-run`: no run of it before, on its branch or the default branch. `not-reusable`: a pass exists, and `name` says why it
-   * doesn't count. */
-  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
+   * doesn't count. `superseded`: a newer commit stopped its last run, on commit `name`. */
+  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "superseded" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
   /** At most three, the one that decided first. A folder ends in `/`. */
   readonly files?: ReadonlyArray<string>
+  /** The one file in `files` appeared or went. */
+  readonly is?: "new" | "gone"
   /** What changed or stands in the way, by name: never a value. */
   readonly name?: string
   /** The two versions, for the host's own (`name: "effect-ci"`). */
   readonly from?: string
   readonly to?: string
+}
+
+/** The files a passed check wrote, as its host keeps them, for a check that starts with it (kept-build.ts). */
+export interface KeptFiles {
+  readonly key: string
+  /** The SHA-256 of what the host itself read from the check's Container. */
+  readonly hash: string
+  readonly size: number
+  readonly at: number
+  /** A hash of its commands, as the plan had them (`CIInternal.keptWorkMark`). */
+  readonly work: string
+  /** Every variable it read or declared, none of them a secret it was given. */
+  readonly variables: CheckVariables
 }
 
 /** One run of one check command on one commit. */
@@ -87,6 +106,7 @@ export interface CheckAttempt {
   /** Its CLI said which plain variables it read: they are in `variables`. Without that its pass counts for no other run. */
   readonly reported?: true
   readonly result?: CheckResult
+  readonly files?: KeptFiles | { readonly no: string }
   readonly cancelled?: { readonly by: string; readonly input: string }
   /** The last of the branch's runs (`since`) it is known to count for: its own, or a later one that reused it. */
   readonly through?: number
@@ -104,10 +124,12 @@ export interface CheckAttempt {
 
 /** The coordinator's RPC surface, as a runner calls it. */
 export interface BranchCoordinatorApi {
-  push(commit: string): Promise<string | undefined>
+  /** `replaced`: the branch's commit before it. Told of that one later, the branch doesn't go back to it. */
+  push(commit: string, replaced?: string): Promise<string | undefined>
   head(): Promise<string | undefined>
   last(key: string): Promise<PackedReads | undefined>
-  latest(key: string, run: string): Promise<CheckAttempt | undefined>
+  /** The newest attempt at `key` by another run. `ended`: that passed or failed, as one that still runs or was stopped says nothing of the check. */
+  latest(key: string, run: string, ended?: boolean): Promise<CheckAttempt | undefined>
   attempt(id: string): Promise<CheckAttempt | undefined>
   /** The steps `run` left to a commit that landed later and passed them first, with that commit. */
   replaced(run: string): Promise<Readonly<Record<string, string>>>
@@ -155,7 +177,7 @@ export interface Waiter { readonly run: string; readonly stepId: string; readonl
 export type BranchEvent = { readonly head: string } | { readonly attempt: CheckAttempt }
 
 /** What a run changes on an attempt: its outcome, or a newer commit it counts for. */
-export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through">> & { readonly countFor?: string }
+export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through" | "files">> & { readonly countFor?: string }
 
 /** Results kept per attempt. A Durable Object value holds at most 2 MB. */
 const outputLimit = 32 * 1024
@@ -195,7 +217,8 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   /** Moves the branch head to `commit`, unless the head was already there before (a late start). */
-  async push(commit: string): Promise<string | undefined> {
+  async push(commit: string, replaced?: string): Promise<string | undefined> {
+    if (replaced && !await this.storage.get(`seen:${replaced}`)) await this.storage.put(`seen:${replaced}`, Date.now())
     const previous = await this.storage.get<string>("head")
     // Every run in order, an older commit's rerun too.
     const { count, commits } = await this.#runs()
@@ -286,12 +309,11 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     return this.storage.get<PackedReads>(`last:${key}`)
   }
 
-  /** The newest attempt at `key` by another run, if any. */
-  async latest(key: string, run: string): Promise<CheckAttempt | undefined> {
+  async latest(key: string, run: string, ended = false): Promise<CheckAttempt | undefined> {
     const ids = await this.storage.get<ReadonlyArray<string>>(`attempts:${key}`) ?? []
     for (const id of [...ids].reverse()) {
       const attempt = await this.storage.get<CheckAttempt>(`attempt:${id}`)
-      if (attempt && attempt.run !== run) return attempt
+      if (attempt && attempt.run !== run && !(ended && (attempt.state === "cancelled" || attempt.state === "running"))) return attempt
     }
     return undefined
   }
@@ -645,7 +667,7 @@ export interface SupersededCommand {
   /** This run (Workflow instance) and its commit. */
   readonly run: string
   readonly commit: string
-  /** The secrets the host gives its command, sealed by whoever gives them (`sealedVariables`). Read again
+  /** The secrets and answers the host gives its command, sealed by whoever gives them (`sealedVariables`). Read again
    * elsewhere, a secret changed meanwhile would be recorded as shipped. */
   readonly variables?: CheckVariables | undefined
   /** Runs a shell command in the check's Container. `attempt`: this check's on the branch, for `recordStoredResult`. */
@@ -660,6 +682,14 @@ export interface SupersededCommand {
   readonly interrupt: (reason: string) => Promise<void>
   /** It runs, and this is why. */
   readonly because?: (why: Because) => void
+  /** The host's store of the files builds wrote. Without it, every build is made again. */
+  readonly files?: KeepsFiles
+}
+export interface KeepsFiles {
+  /** Stores `size` bytes of `path`, a file of the Container, and `record`s it. Nobody waits for it but the end of the Container. */
+  readonly keep: (path: string, size: number, record: (file: Pick<KeptFiles, "key" | "hash" | "size"> | { readonly no: string }) => Promise<void>) => void
+  /** Writes them to `broughtPath` in the Container. False: they are gone, or aren't what was stored. */
+  readonly bring: (files: KeptFiles) => Promise<boolean>
 }
 
 /** The most bytes the host reads back to know what a check and its install read: above it the check counts for no other commit. */
@@ -753,10 +783,11 @@ export const supersededExitCode = 130
  * Runs one check command with per-check supersession (see the module comment). Returns its result,
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
+const lineOf = (mark: string, command: string) => new RegExp(`^ ?${mark}(.*)$`, "m").exec(command)?.[1]
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-13": left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-14": every name as the program wrote it, left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag, and one behind an approval in its mark: it answers for the same check.
-  JSON.stringify(["reads-13", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, ""), check.cwd])
+  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, "").replace(new RegExp(`^ ?(${CIInternal.keptWorkMark}|${CIInternal.broughtMark}).*\n`, "gm"), ""), check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -765,16 +796,25 @@ const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "ste
 type AskedCheck = Pick<SupersededCommand, "stepId" | "command" | "cwd" | "run" | "commit" | "variables">
 /** It runs a `CI.always` step: no pass stands in for it. */
 const runsAlways = (check: Pick<SupersededCommand, "command">) => check.command.includes(alwaysCheckMarker)
+/** Which step makes it run every time, as its command says it for people. */
+const alwaysWhy = new RegExp(` ${CIInternal.alwaysCheckWhy}'((?:[^']|'\\\\'')*)'`)
+const always = ({ command }: Pick<SupersededCommand, "command">): Because => {
+  const why = alwaysWhy.exec(command)?.[1]?.replaceAll("'\\''", "'")
+  return { reason: "always", ...(why ? { name: why } : {}) }
+}
 
 /** A person just approved it: it runs. An older pass, from before something else shipped, never
  * stands in for that answer (`approvedResult` decides before anyone is asked). */
 const justApproved = (check: Pick<SupersededCommand, "command">) => check.command.includes(CIInternal.approvedRequestPrefix)
 
-/** What a run gives a check granted `secrets`. Undefined when it gets none. */
-export const sealedVariables = async (options: Pick<SupersedeOptions, "variables">, secrets: ReadonlyArray<string>): Promise<CheckVariables | undefined> => {
-  if (!options.variables || !secrets.length) return undefined
-  const sealed = await options.variables.seal.seal(await options.variables.given(secrets))
-  return Object.fromEntries(Object.entries(sealed).map(([name, seen]) => [name, { secret: true, seen }]))
+/** What a run gives a check granted `secrets` and given `answers` (JSON, by step). Undefined when it gets none. */
+export const sealedVariables = async (options: Pick<SupersedeOptions, "variables">, secrets: ReadonlyArray<string>, answers: Readonly<Record<string, string>> = {}): Promise<CheckVariables | undefined> => {
+  const answered = Object.fromEntries(Object.entries(answers).map(([id, value]) => [answerName(id), value]))
+  // Nothing to compare an answer with: it is never the same one.
+  if (!options.variables) return Object.keys(answered).length ? Object.fromEntries(Object.keys(answered).map(name => [name, { secret: false, seen: null }])) : undefined
+  if (!secrets.length && !Object.keys(answered).length) return undefined
+  const sealed = await options.variables.seal.seal({ ...secrets.length ? await options.variables.given(secrets) : {}, ...answered })
+  return Object.fromEntries(Object.entries(sealed).map(([name, seen]) => [name, { secret: !Object.hasOwn(answered, name), seen }]))
 }
 /** The plain variables `names`, as a run's commands are `given` them. */
 const plainOf = async (options: SupersedeOptions, names: ReadonlyArray<string>, given: Readonly<Record<string, string>>): Promise<CheckVariables> => {
@@ -798,10 +838,11 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
   const now = { ...plain.length ? await plainOf(options, plain, await options.variables?.plain?.() ?? {}) : {}, ...check.variables }
   // The commit's name, as when it asks Git for it (`changesFor`).
   const sameButName = (name: string) => Supersede.commitVariables.includes(name) && !mayShip(check) && !!now[name] && !!saw[name] && !now[name]!.secret && !saw[name]!.secret && !!attempt.reads && unpackReads(attempt.reads)?.answers?.[Supersede.nothingMore] === ""
-  return [...new Set([...Object.keys(now), ...Object.keys(saw)])].find(name => now[name]?.seen !== saw[name]?.seen && !sameButName(name))
+  const answers = new Set([...answersIn(now), ...answersIn(saw)])
+  return [...new Set([...Object.keys(now), ...Object.keys(saw)])].find(name => (now[name]?.seen !== saw[name]?.seen || answers.has(name) && !now[name]?.seen) && !sameButName(name))
 }
 
-/** It is given a secret, or a person approves it, or what it waits for. */
+/** It is given a secret or an answer from outside, or a person approves it, or what it waits for. */
 const mayShip = (check: AskedCheck): boolean => Object.keys(check.variables ?? {}).length > 0 || check.command.includes(CIInternal.approvalCheckMarker) || justApproved(check)
 
 /** What changed between two commits, for `check`. Another commit gives a check that asked for the commit's name the same
@@ -819,11 +860,11 @@ const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: st
  * variable its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
  * have shipped something else.
  */
-const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true } | { readonly through: number }> => {
+const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true; readonly changes?: Supersede.CommitChanges } | { readonly through: number }> => {
   const since = await options.coordinator.since(attempt.id, asking)
   for (const by of new Set([check.commit, ...since?.commits ?? []])) {
-    const input = changedRead(attempt.reads, await changesFor(options, check, attempt.commit, by))
-    if (input !== undefined) return { input, by }
+    const changes = await changesFor(options, check, attempt.commit, by), input = changedRead(attempt.reads, changes)
+    if (input !== undefined) return { input, by, changes }
   }
   if (!since) return { input: "what ran since", by: check.commit }
   const variable = await changedVariable(options, attempt, check)
@@ -832,23 +873,32 @@ const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, ch
 
 /** What stands in the way of a pass when no file or variable does: `changedSince`'s own words, by the name people see. */
 const notReusable: Readonly<Record<string, string>> = { "its result": "no result", "what ran since": "other runs since", "a variable it didn't report": "unreported variables",
-  "no trace yet": "no trace", "a record that can't be read": "no trace", "an unreadable diff": "no diff" }
+  "no trace yet": "untraced: counts for its own commit only", "a record that can't be read": "no trace", "an unreadable diff": "no diff" }
+/** The files that changed `input`: a folder a check listed changed by what came or went in it, one it read whole by any file below it.
+ * More than three say no more than the folder. */
+const filesOf = (input: string, changes: Supersede.CommitChanges | undefined): Pick<Because, "files" | "is"> => {
+  const folder = input.replace(/\*\*$/, ""), above = folder === "/" ? "" : folder, all = [...changes?.files ?? []].filter(file => !changes?.folders?.has(file))
+  const found = !folder.endsWith("/") ? all.filter(file => file === input)
+    : all.filter(file => file.startsWith(above) && (input.endsWith("**") || changes?.came?.has(above + file.slice(above.length).split("/")[0])))
+  const files = found.length && found.length <= 3 ? found.sort() : [folder], is = files.length === 1 ? changes?.came?.get(files[0]!) : undefined
+  return { files, ...(is ? { is } : {}) }
+}
 /** What `changedSince` or `changedRead` found, as a reason. */
-const becauseOf = ({ input, variable }: { readonly input: string; readonly variable?: true }): Because =>
+const becauseOf = ({ input, variable, changes }: { readonly input: string; readonly variable?: true; readonly changes?: Supersede.CommitChanges }): Because =>
   input in notReusable ? { reason: "not-reusable", name: notReusable[input]! }
-    : variable ? { reason: "setting-changed", name: input }
+    : variable ? { reason: "setting-changed", name: input.replace(answerName(""), "") }
     // Turborepo reads Git's index, which lists every file: which one of them changed may be nothing to the check.
     : input === ".git/index" || input === ".git, asked for its files" ? { reason: "setting-changed", name: "Git's file list" }
-    : { reason: "inputs-changed", files: [input.startsWith(".git, asked for ") ? ".git/" : input.replace(/\*\*$/, "")] }
-const becauseText = ({ reason, files, name, from, to }: Because): string =>
-  reason === "inputs-changed" ? `${files!.join(", ")} changed` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
-    : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before"
-    : reason === "first-run" ? "its first run" : reason === "asks-approval" ? "it asks for approval each time" : reason === "forced" ? "asked to run everything" : "it always runs"
+    : { reason: "inputs-changed", ...input.startsWith(".git, asked for ") ? { files: [".git/"] } : filesOf(input, changes) }
+const becauseText = ({ reason, files, is, name, from, to }: Because): string =>
+  reason === "inputs-changed" ? `${files!.join(", ")} ${is ? `is ${is}` : "changed"}` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
+    : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before" : reason === "superseded" ? `its run on ${name} was superseded`
+    : reason === "first-run" ? "its first run" : reason === "asks-approval" ? "it asks for approval each time" : reason === "forced" ? "asked to run everything" : `it always runs${name ? `: ${name}` : ""}`
 
 /** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
 const asksFirst: Because = { reason: "asks-approval" }
-/** An attempt that ended without a pass. One that stopped to ask for an approval didn't fail. */
-const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
+/** An attempt that ended without a pass. One that a newer commit stopped, or that stopped to ask for an approval, didn't fail. */
+const notPassed = ({ result, cancelled, commit }: CheckAttempt): Because => cancelled ? { reason: "superseded", name: short(commit) } : result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
 /** What a newer commit changed, for people. */
 const changedText = (input: string): string =>
   input === "no trace yet" || input === "a record that can't be read" ? "nothing earlier to compare with on this version"
@@ -880,11 +930,12 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
   }
   const [, environment, , command] = JSON.parse(before.key) as ReadonlyArray<string>
   if (environment !== options.environment) return updated
-  if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return { reason: "setting-changed", name: "command" }
+  if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3])
+    return answersIn(check.variables).length && !answersIn(before.variables).length ? { reason: "not-reusable", name: "no answer to compare" } : { reason: "setting-changed", name: "command" }
   if (before.state === "running") return undefined
   if (before.state !== "passed") return notPassed(before)
-  const input = changedRead(before.reads, await changesFor(options, check, before.commit, check.commit))
-  if (input !== undefined) return becauseOf({ input })
+  const changes = await changesFor(options, check, before.commit, check.commit), input = changedRead(before.reads, changes)
+  if (input !== undefined) return becauseOf({ input, changes })
   const variable = await changedVariable(options, before, check)
   if (variable !== undefined) return becauseOf({ input: variable, variable: true })
   // Nothing differs. What is given a secret may ship, so its pass on another branch, or before the queue, counts for no other run.
@@ -896,12 +947,15 @@ export interface ReusedFrom {
   /** The commit it ran on. */
   readonly commit: string
   readonly why: "same commit" | "only the commit id changed" | "inputs unchanged"
+  /** What that pass said of the files it wrote (`placeholderNotes`): still true. */
+  readonly notes?: ReadonlyArray<string>
 }
 /** A result with where it comes from. */
 export type ReusedCheck = CheckResult & { readonly reused: ReusedFrom }
-const reusedFrom = async (options: SupersedeOptions, { from: first, commit }: CheckAttempt, to: string): Promise<ReusedFrom> => {
+const reusedFrom = async (options: SupersedeOptions, { from: first, commit, result }: CheckAttempt, to: string): Promise<ReusedFrom> => {
   const from = first ?? commit, { unknown, files, dirs } = await options.changes(from, to)
-  return { commit: from, why: from === to ? "same commit" : !unknown && !files.size && !dirs.size ? "only the commit id changed" : "inputs unchanged" }
+  const notes = CIInternal.placeholderNotes(`${result?.stdout ?? ""}\n${result?.stderr ?? ""}`)
+  return { commit: from, why: from === to ? "same commit" : !unknown && !files.size && !dirs.size ? "only the commit id changed" : "inputs unchanged", ...(notes.length ? { notes } : {}) }
 }
 
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */
@@ -918,7 +972,8 @@ const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: Check
  * this branch as its own. Undefined unless `landedFrom` (main's run of a landed commit) holds one that ran
  * there: for one the queue reused, main's own records say whether anything else ran since. */
 const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
-  if (!options.landedFrom) return undefined
+  // An answer counts only where its branch's own runs were given it.
+  if (!options.landedFrom || answersIn(check.variables).length) return undefined
   const proven = await options.landedFrom.latest(checkKey(options, check), check.run)
   if (proven?.state !== "passed" || proven.reused || !proven.result || proven.commit !== check.commit || await changedVariable(options, proven, check) !== undefined) return undefined
   return adopt(options, check, proven, proven.result, `passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
@@ -931,7 +986,8 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
   const pushed = await options.pushed()
-  const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run)
+  // An older push's run may come to this check after the last push's passed it, and is stopped then.
+  const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run, true)
   if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
   const changes = await changesFor(options, check, proven.commit, check.commit)
   if (changes.unknown) return undefined
@@ -948,6 +1004,7 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
  * (`changedSince`). */
 const queuedResult = async (options: SupersedeOptions, check: AskedCheck, ranThere = false): Promise<ReusedCheck | undefined> => {
   const since = [check.commit]
+  if (answersIn(check.variables).length) return undefined
   for (const { commit, coordinator } of await options.landings?.() ?? []) {
     const proven = await coordinator.latest(checkKey(options, check), check.run)
     if (ranThere && proven?.reused) { since.push(commit); continue }
@@ -1045,7 +1102,8 @@ export const attemptEnds = async (options: SupersedeOptions, check: AskedCheck, 
  * that asked, the question and then its yes, so the next run finds them together.
  */
 export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly ahead?: boolean; readonly sameFiles?: boolean; readonly later?: ReadonlyArray<AskedCheck> | undefined }): Promise<CheckResult | undefined> => {
-  if (!options.landed || options.forced || runsAlways(check)) return undefined
+  // An equal answer is no yes.
+  if (!options.landed || options.forced || runsAlways(check) || [check, ...check.later ?? []].some(({ variables }) => answersIn(variables).length)) return undefined
   const [last, proven] = await Promise.all([options.coordinator.latest(checkKey(options, { ...check, command: check.asked }), check.run),
     options.coordinator.latest(checkKey(options, check), check.run)])
   if (!last || last.run !== proven?.run || proven.state !== "passed" || !proven.result) return undefined
@@ -1069,6 +1127,38 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
     await options.coordinator.update(id, { state, ...(result ? { result } : {}), ...(reads ? { reads } : {}) })
   }
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)
+}
+
+/** The build a check starts with, when one passed with the very same inputs: as for a check, but its files ship, so another commit id
+ * is another input. What it wrote is compared by the commit it really ran on, whichever run took that pass over since. */
+const keptBuild = async (options: SupersedeOptions, check: SupersededCommand): Promise<{ readonly id: string } & ({ readonly no: string } | { readonly build: CheckAttempt & { readonly files: KeptFiles }; readonly said: string }) | undefined> => {
+  const line = lineOf(CIInternal.broughtMark, check.command)
+  if (!line || !check.files) return undefined
+  const { id, stepId, command } = JSON.parse(line) as { readonly id: string; readonly stepId: string; readonly command: string }
+  const key = checkKey(options, { ...check, stepId, command }), plain = await options.variables?.plain?.()
+  let no: string | undefined
+  for (const from of [options.landedFrom, options.coordinator]) {
+    const attempt = await from?.latest(key, check.run), files = attempt?.files, ran = attempt?.from ?? attempt?.commit
+    if (attempt?.state !== "passed" || !files || !plain) continue
+    if ("no" in files) { no ??= files.no; continue }
+    const changed = async (): Promise<string | undefined> => {
+      if (files.work !== lineOf(CIInternal.keptWorkMark, command)) return "its commands changed"
+      const input = changedRead(attempt.reads, await options.changes(ran!, check.commit))
+      if (input !== undefined) return input === ".git/commit" || input.endsWith("its commit") ? "the commit id changed" : becauseText(becauseOf({ input }))
+      const names = Object.keys(files.variables), now = await plainOf(options, names, plain), given = await options.variables!.given(names)
+      const other = names.find(name => given[name] !== null || now[name]!.seen !== files.variables[name]!.seen)
+      if (other !== undefined) return Supersede.commitVariables.includes(other) ? "the commit id changed" : `${other} changed`
+      if (!await check.files!.bring(files)) return `the build from ${short(ran!)} is no longer kept`
+    }
+    const why = await changed()
+    if (why === undefined) return { id, build: { ...attempt, files }, said: `reused from ${short(ran!)}, built ${ago(Date.now() - files.at)}: ${ran === check.commit ? "same commit" : "inputs unchanged"}` }
+    no ??= why
+  }
+  return { id, no: no ?? "no earlier build of it to use" }
+}
+const ago = (ms: number): string => {
+  const minutes = Math.floor(ms / 60_000), [count, unit] = minutes < 60 ? [minutes, "minute"] : [Math.floor(minutes / 60), "hour"]
+  return count === 0 ? "just now" : `${count} ${unit}${count === 1 ? "" : "s"} ago`
 }
 
 /** For one check's first look: why it runs again (`whyAnew`) reads the same lists that were just looked through for a pass. */
@@ -1101,7 +1191,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   if (queued) return queued
   const main = options.mainRun && !earlier && !fresh ? await mainResult(first, check) : undefined
   if (main) return main
-  let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? { reason: "always" } : justApproved(check) ? asksFirst
+  let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? always(check) : justApproved(check) ? asksFirst
     : fresh || earlier ? undefined : await whyAnew(first, check).catch(() => undefined)
   // What this run writes on its branch before its command goes together: `coordinator` gets it in order, and all of it is there before that starts.
   const wrote: Array<Promise<unknown>> = []
@@ -1136,7 +1226,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
         because = since && "input" in since ? becauseOf(since) : !done.abandoned && done.state !== "passed" ? notPassed(done) : undefined
         await say(`on ${short(done.commit)} ${done.state === "passed" && done.result && !done.abandoned ? `read '${read}', which ${short(since && "by" in since ? since.by : check.commit)} changed` : read}: running on ${short(check.commit)}`)
       } else {
-        because = predicted in notReusable ? undefined : becauseOf({ input: predicted })
+        because = predicted in notReusable ? undefined : becauseOf({ input: predicted, changes })
         await say(`running on ${short(earlier.commit)}, but ${short(check.commit)} changed '${predicted}': running on ${short(check.commit)}`)
       }
     }
@@ -1186,13 +1276,17 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     throw error
   })
   const variablesPath = `.effect-ci/cache/variables-${crypto.randomUUID()}.json`
+  const kept = await keptBuild(options, check).catch(error => { console.warn("[kept-build] not looked up", String(error)); return undefined })
+  const brings = kept ? `export ${CIInternal.broughtVariable}=${quote(JSON.stringify("no" in kept ? kept : { id: kept.id, path: broughtPath, said: kept.said }))}; ` : ""
+  // Given a secret, or what the run's questions answered, what it writes is never kept.
+  const work = check.files && plain && Object.values(check.variables ?? {}).every(({ secret, seen }) => secret && seen === null) ? lineOf(CIInternal.keptWorkMark, check.command) : undefined
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
   // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
   const calls = `made() { [ -z "$${CIInternal.callsName}" ] || { n=$(date +%s%3N); [ -z "$1" ] || printf '["%s",%s,%s]\\n' "$1" "$m" "$n" >>"$${CIInternal.callsName}"; m=$n; }; }; made; `
-  const traced = calls + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  const traced = calls + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', summarizer)}made "node: what it read"; (exit $c); ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; ${startLook}EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; ${endLook}made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', work ? `${summarizer} keep` : summarizer)}made "node: what it read"; (exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.
@@ -1207,6 +1301,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     } else {
       const input = changedRead(prediction, await changesFor(options, check, current, head))
       if (input !== undefined) return { head, input }
+      // That commit's own run compares what it is answered.
+      if (answersIn(check.variables).length) return undefined
       await coordinator.update(id, { countFor: head })
       await say(`${short(head)} landed on ${options.branch}, inputs unchanged: keeps running for ${short(head)}`)
     }
@@ -1260,13 +1356,15 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   let summary = summarized ? summaryOf(summarized) ?? { unknown: "what it read couldn't be read back" } : undefined
   if (!summary) try {
     const text = await check.readFile(tracePath)
-    const trace = text ? JSON.parse(text) as RawTrace : undefined
+    const trace = text ? rawTrace(text) : undefined
     const before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }
-  const { reads, incomplete, unknown, tools } = summary
+  const { incomplete, unknown, tools, files } = summary
+  // Its own CLI never opened what the brought step read, and depends on it all the same.
+  const reads = kept && "build" in kept ? withReads(summary.reads, kept.build.reads) : summary.reads
   const names = passed && plain ? reportedNames(variables) : undefined
-  const read = names && { variables: { ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
+  const read = names && { variables: { ...kept && "build" in kept ? kept.build.files.variables : {}, ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
   const saved = coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
   const note = async () => {
     if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
@@ -1279,6 +1377,13 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   }
   // The result leaves only once its record is there.
   await Promise.all([saved, closed, note().finally(() => saved)])
+  if (work && passed && reads && names && files) {
+    if ("no" in files) await coordinator.update(id, { files })
+    else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: "no" in file ? file : { ...file, at: Date.now(), work,
+      variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
+  }
+  if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
+    return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }
   // Whoever pushed sees why it runs every time.
   return passed && unknown?.endsWith(tooManyFiles) ? { ...result, stderr: `${result.stderr}effect-ci: ${unknown}: it runs again on every push\n` } : result
 }

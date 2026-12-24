@@ -1,0 +1,38 @@
+0.30	▸ install  $ npm ci
+0.81	  install │ added 4 packages, and audited 5 packages in 409ms
+0.81	  install │ 1 package is looking for funding
+0.82	  install │   run `npm fund` for details
+0.82	  install │ found 0 vulnerabilities
+1.04	✓ install  0.7s
+1.21	▸ lint  $ npm run lint
+1.21	▸ test  $ npm run test
+1.21	▸ build  $ npm run build
+1.32	  lint    │ > lint
+1.32	  lint    │ > oxlint src
+1.33	  test    │ > test
+1.33	  test    │ > node --test
+1.33	  build   │ > build
+1.33	  build   │ > tsc
+1.43	  test    │ ✔ greets by name (0.3145ms)
+1.44	  test    │ ℹ tests 1
+1.44	  test    │ ℹ suites 0
+1.44	  test    │ ℹ pass 1
+1.44	  test    │ ℹ fail 0
+1.44	  test    │ ℹ cancelled 0
+1.44	  test    │ ℹ skipped 0
+1.44	  test    │ ℹ todo 0
+1.44	  test    │ ℹ duration_ms 66.302791
+1.47	✓ test  0.3s
+1.72	  lint    │ Found 0 warnings and 0 errors.
+1.72	  lint    │ Finished in 6ms on 1 file with 96 rules using 10 threads.
+1.76	✓ lint  0.7s
+2.03	✓ build  0.8s
+2.04	
+2.04	✓ passed in 2.0 s                                                          ran 4
+2.04	
+2.04	  install  0.7 s         ███████████████████
+2.04	  lint     0.7 s                             █████████████████
+2.04	  test     0.3 s                               ████████
+2.04	  build    0.8 s                                █████████████████████  ← longest
+2.04	
+2.04	ci profile · every call

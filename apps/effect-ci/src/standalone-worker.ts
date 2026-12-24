@@ -1,12 +1,15 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import type * as CI from "@effect-ci/ci";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { operatorRemote } from "./remote-identity.ts";
 import { checkEndStep, gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
-import { verifyGitSignIn } from "./git-auth.ts";
+import { accessIdentity, verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import type { CheckEnd } from "./run-events.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
@@ -21,11 +24,12 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, deploy
 import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
-import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
+import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, runPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
-import { handedSecrets, hostSecrets } from "./host-secrets.ts";
+import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
+import { SshAsk, sshKey, sshOf, sshRunId, sshStep, type SshStarted } from "./ssh.ts";
 import { storedSecrets } from "./stored-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, requiredImage, registryCredential, staleImages, writtenBuildCommand,
@@ -159,10 +163,10 @@ const hostImage = async (environment: Environment): Promise<string | undefined> 
   return image === managedImage ? image : (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
     .getByName("image-identity").getImageIdentity({ image }).catch(() => undefined);
 };
-const hex = async (value: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
-  .map(byte => byte.toString(16).padStart(2, "0")).join("");
 
 const hostLandedRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+  // A person may get into its machine: it is never the branch's own run, whatever commit it names.
+  if (sshOf(parameters)) return false;
   const main = await defaultRef(environment, parameters);
   if (parameters.trigger === "remote" && parameters.event) return false;
   return landedRun(runIndex(exports), artifactsRepoName(environment, parameters.repository), main?.replace(/^refs\/heads\//, ""),
@@ -173,6 +177,7 @@ const hostLandedRun = async (environment: Environment, exports: unknown, paramet
 /** An event run (event-ingest.ts) of a commit the host landed on its default branch: its handler runs
  * landed code, so a step that declares CLOUDFLARE_API_TOKEN deploys. Its receipts and snapshot stay off. */
 const landedEventRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
+  if (sshOf(parameters)) return false;
   const main = await defaultRef(environment, parameters);
   const repo = artifactsRepoName(environment, parameters.repository);
   return !!main && landedRun(runIndex(exports), repo, main.replace(/^refs\/heads\//, ""), { ref: main, revision: parameters.revision });
@@ -309,7 +314,17 @@ async function route(request: Request, environment: Environment, context: Execut
       return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
-    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
+    if (access && isRunPageRequest(request, path)) return runPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person);
+    // An answer to a run's question. The page's buttons are for a person. `ci approve` may also pass on a person's yes with
+    // an agent's token, and the record says that: only a token Access signed names somebody, never a header.
+    if (isAnswerRequest(request, path)) {
+      const who = await accessIdentity(request, environment), headers = new Headers(request.headers);
+      // A browser says where a request comes from; no page can leave that out.
+      if (!who?.person && request.headers.has("sec-fetch-site")) return new Response("Only a person who signs in to this host can answer here.\n", { status: 403 });
+      headers.delete("cf-access-authenticated-user-email");
+      if (who || access) headers.set("cf-access-authenticated-user-email", who?.person ?? (who ? "an agent token" : "somebody signed in through Access"));
+      return operatorRemote(new Request(request, { headers }), environment, forward, async () => access || who !== undefined);
+    }
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
@@ -327,6 +342,15 @@ async function route(request: Request, environment: Environment, context: Execut
       const namespace = (context.exports as unknown as { readonly Branch: DurableObjectNamespace }).Branch;
       return Response.json(await Cloudflare.branchCoordinator(namespace, repository, branch).timeline());
     }
+    // `ci ssh` (ssh.ts): never under /runs, whose routes a workload may use too.
+    if (path === "/ssh" && request.method === "POST") {
+      const key = environment.EFFECT_CI_API_TOKEN, origin = request.headers.get("origin");
+      if (!access && !(key && request.headers.get("authorization") === `Bearer ${key}`)) return new Response("Unauthorized", { status: 401 });
+      // A page on another site can't send this for a person who is signed in here.
+      if (origin !== null && origin !== new URL(request.url).origin || request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
+        return new Response("Unauthorized", { status: 401 });
+      return startSsh(request, environment, context.exports);
+    }
     const token = environment.EFFECT_CI_API_TOKEN;
     const signedIn = access || Boolean(token && request.headers.get("authorization") === `Bearer ${token}`);
     // The signed-in landing page: Access, or the configured API token.
@@ -337,7 +361,7 @@ async function route(request: Request, environment: Environment, context: Execut
     // Each commit's run and checks, for the repository browser's commit list (commit-checks.ts).
     if (path === "/api/checks" && request.method === "GET") {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
-      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports));
+      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports), repos => imageStore(context.exports).latestRuns(repos));
     }
     // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
     if (isRepoBrowserRoute(path)) {
@@ -348,6 +372,34 @@ async function route(request: Request, environment: Environment, context: Execut
     return new Response("Not found", { status: 404 });
   }
 }
+
+/** `POST /ssh`: a run of one check of the caller's last push, or the one that goes already. It runs as the event that the push
+ * did, and counts for nothing (`sshOf`). */
+const startSsh = async (request: Request, environment: Environment, exports: unknown): Promise<Response> => {
+  const no = (status: number, message: string) => Response.json({ message }, { status });
+  const asked = await request.json().then(body => Schema.decodeUnknownOption(SshAsk)(body), () => Option.none());
+  if (Option.isNone(asked)) return no(400, "This host can't read what ci ssh asked: update the host or the CLI");
+  const { repo, branch, commits, check, yes, accounts } = asked.value, index = runIndex(exports), account = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID;
+  if (account && !accounts.includes(account)) return no(403, "cf is signed in, but not to the Cloudflare account this host is in, so it can't get into its machines. Sign in to that one: cf auth login");
+  if (!environment.ARTIFACTS || !await artifactsRemote(environment.ARTIFACTS, repo)) return no(404, `This host has no repository ${repo}`);
+  using artifacts = await environment.ARTIFACTS.get(repo);
+  const { remote, defaultBranch } = await artifacts.info(), main = defaultBranch || "main";
+  let pushed: string | undefined;
+  for (const commit of commits) if (!pushed && await artifacts.readCommit(commit).catch(() => null)) pushed = commit;
+  if (!pushed) return no(404, "The host has none of this checkout's last commits: ci push first");
+  const { refused, lines } = await refusedByBudget(index);
+  if (refused) return no(402, lines.join("\n"));
+  const workflow = effectCIWorkflow({ exports }), key = sshKey(pushed, check), going = await index.runFor(repo, key);
+  // The next command finds the same machine. One that can't be asked is left alone.
+  if (going && !await runEnded(workflow as unknown as Parameters<typeof runEnded>[0], going).catch(() => true)) return Response.json({ run: going, commit: pushed, joined: true } satisfies SshStarted);
+  // Not landed: its push was checked in the queue.
+  const base = branch === main && !await index.landed!(repo, main, pushed) ? main : undefined, id = sshRunId(repo, pushed, check);
+  await index.setRunFor(repo, key, id);
+  await workflow.create({ id, params: { trigger: "remote", repository: remote, revision: pushed, ref: base ? queueRef(base, pushed) : `refs/heads/${branch}`,
+    ssh: { check, ...(yes ? { yes } : {}), ...(base ? { base } : {}) } } as unknown as GitHubCloudflare.WorkflowParameters });
+  console.info("[ssh] started", { id, repo, revision: pushed, check });
+  return Response.json({ run: id, commit: pushed } satisfies SshStarted);
+};
 
 /** A pushed repository's remote, as runs name it; undefined when there is no such repository. */
 const artifactsRemote = async (binding: Artifacts, repo: string) => {
@@ -379,7 +431,7 @@ export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unkno
   }
 }
 
-/** 4 vCPU (GitHub `ubuntu-latest` parity), 4 GiB, 10 GB; a step's `memory` raises it. */
+/** 4 vCPU (GitHub `ubuntu-latest` parity), 4 GiB, 10 GB; `CI.container` around a step changes it. */
 export const hostInstance: Cloudflare.ContainerInstance = { vcpu: 4, memoryMib: 4096, diskMb: 10_000 };
 const instance = (environment: Environment): Cloudflare.ContainerInstance =>
   instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
@@ -411,12 +463,17 @@ const isWithheld = (environment: Environment) => (name: string): boolean =>
 /** Writes down in the host's Object that a run mints a token: its end asks there whether there is anything to revoke. */
 const minting = (exports: unknown): Minting => run => imageStore(exports).minting(run);
 
+/** The merge queue whose event the run's project sees. A `ci ssh` run only sees it: `queue` itself would land the commit. */
+const queueOf = (parameters: GitHubCloudflare.RemoteWorkflowParameters): { readonly base: string } | undefined => {
+  const base = sshOf(parameters)?.base;
+  return base ? { base } : parameters.queue;
+};
 /** What identifies a run's event to runEnvironment. */
 const runEventOf = (parameters: GitHubCloudflare.WorkflowParameters) => ({
   ...(parameters.ref ? { ref: parameters.ref } : {}),
   ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
   ...(parameters.trigger === "remote" && parameters.event ? { event: parameters.event } : {}),
-  ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}),
+  ...(parameters.trigger === "remote" && queueOf(parameters) ? { queue: queueOf(parameters)!, revision: parameters.revision } : {}),
 });
 
 /** What every command of a run is given that isn't secret, besides its event. */
@@ -465,7 +522,7 @@ const timedSupersede = (plain: Awaited<ReturnType<typeof runSupersede>>, calls: 
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
   const repo = artifactsRepoName(host, parameters.repository);
-  if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
+  if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters) || sshOf(parameters)) return undefined;
   const known = (await defaultRef(host, parameters))?.slice("refs/heads/".length);
   const ask = async () => { using artifacts = await host.ARTIFACTS!.get(repo); return (await artifacts.info()).defaultBranch; };
   const defaultBranch = known ?? await ask();
@@ -516,7 +573,7 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
   const artifacts = environment.ARTIFACTS;
   if (!loader || !repo || !artifacts || GitHubCloudflare.runBuild(parameters) || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
   const event = planEvent(parameters.trigger === "remote" ? { revision: parameters.revision, ...(parameters.ref ? { ref: parameters.ref } : {}),
-    ...(parameters.queue ? { queue: parameters.queue } : {}), ...(parameters.schedule ? { schedule: parameters.schedule } : {}),
+    ...(queueOf(parameters) ? { queue: queueOf(parameters)! } : {}), ...(parameters.schedule ? { schedule: parameters.schedule } : {}),
     ...(parameters.event ? { event: parameters.event } : {}) } : {});
   return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters), failed?: ReadonlyArray<CIInternal.FailedCheck>) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
     image, failed, loader, artifacts, repo, revision: parameters.revision });
@@ -546,7 +603,7 @@ const repositoryOnHost = (environment: Environment, repository: string) => {
 /** The event the run's project sees (deploy-credentials.ts's runEnvironment), as a CI event. */
 const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readonly event?: CI.Event } => {
   if (parameters.trigger !== "remote") return {};
-  const event = runEventName({ ...(parameters.ref ? { ref: parameters.ref } : {}), ...(parameters.queue ? { queue: parameters.queue } : {}),
+  const event = runEventName({ ...(parameters.ref ? { ref: parameters.ref } : {}), ...(queueOf(parameters) ? { queue: queueOf(parameters)! } : {}),
     ...(parameters.schedule ? { schedule: parameters.schedule } : {}), ...(parameters.event ? { event: parameters.event } : {}) });
   return event ? { event: CIInternal.eventFromName(event.name, { provider: "cloudflare", ...(event.ref ? { ref: event.ref } : {}),
     ...(parameters.event ? { payload: parameters.event.payload } : {}) }) } : {};
@@ -585,7 +642,7 @@ const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: 
  * counts only once it landed (host-object.ts `setLanded`). Any other kind of run neither gives an answer nor gets one. */
 const keptBranch = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
   const repo = artifactsRepoName(environment, parameters.repository);
-  if (!repo || parameters.trigger !== "remote" || !parameters.ref || parameters.schedule || parameters.event || parameters.targets || parameters.target
+  if (!repo || parameters.trigger !== "remote" || sshOf(parameters) || !parameters.ref || parameters.schedule || parameters.event || parameters.targets || parameters.target
     || projectSelection(parameters)) return undefined;
   const { ref, revision, queue } = parameters;
   if (queue) return { repo, ref: queueRef(queue.base, "landed"), keep: queueRef(queue.base, revision), run: queueRunId(repo, revision) };
@@ -625,7 +682,7 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
   return supersede && { already: () => already, changes: (from: string) => supersede.changes(from, parameters.revision),
     /** `goesOn`: called with another run's attempt that still checks the same, and what waits for it. */
     ask: async (check: AskedCommand, goesOn?: (attempt: Cloudflare.CheckAttempt, ends: (event: Parameters<typeof Cloudflare.attemptEnds>[3]) => Promise<void>) => void) => {
-      const asked = { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision };
+      const asked = { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets, check.answers)), run, commit: parameters.revision };
       return await Cloudflare.reusedResult(supersede, asked, () => { already = true; }, goesOn && (attempt => goesOn(attempt, event => Cloudflare.attemptEnds(supersede, asked, attempt, event))));
     } };
 };
@@ -644,17 +701,17 @@ const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.
   const own = planned && !("refused" in planned) ? answerableChecks(planned.planned, event) : undefined;
   return own && { checks: own.checks.map(checkCommands({ root: ".", reports: true, trusted: true, event }).askedCheck), skipped: own.skipped };
 };
-/** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
-const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit, reused = [] }: AnsweredBy): Promise<AnsweredBy> => {
+/** The run of a queued commit, or of the branch it squashes, that passed on its branch: not the one of what landed last. */
+const passOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string): Promise<{ readonly run: string; readonly commit?: string; readonly why: string } | undefined> => {
   const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
-  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}`, reused };
+  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, why: `already passed on ${pushed!.branch}` };
   // The branch's last push started no run: an earlier one of that branch answered it.
   for (const run of pushed?.runs ?? []) {
     const by = await runIndex(exports).answeredBy?.(run).catch(() => undefined);
-    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}`, reused };
+    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}` };
   }
   // Its checks passed one by one, over more than one run.
-  return { run: first, commit, reused };
+  return undefined;
 };
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
@@ -670,7 +727,7 @@ const releaseCheck = async (exports: unknown, parameters: GitHubCloudflare.Workf
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run.
  * When a run must decide, the Containers of the checks it starts with start beside it (`startAhead`). */
-export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog(), later?: (work: Promise<unknown>) => void): Answered => async ({ repository, ref, revision, queue }) => {
+export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog(), later?: (work: Promise<unknown>) => void): Answered => Object.assign(async ({ repository, ref, revision, queue }: Parameters<Answered>[0], wanted?: Promise<boolean>): ReturnType<Answered> => {
   const started = Date.now(), pushed: GitHubCloudflare.WorkflowParameters = { trigger: "remote", repository, ref, revision, ...(queue ? { queue } : {}) };
   try {
     const at = await keptBranch(environment, pushed), own = at && await calls.time("worker", "host.keptPlan", async () => imageStore(exports).keptPlan(at.repo, at.ref));
@@ -686,6 +743,9 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // Every question below needs this, and the isolate remembers what it reads: beside the image's choice, not after it.
     // `later`: other requests may wait for the same read, so this push doesn't end before it does.
     if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
+    // As early: only a pusher's words need it.
+    const onBranch = queue && calls.time("worker", "the branch's pass", () => passOnBranch(timed, exports, at.repo, revision)).catch(() => undefined);
+    if (onBranch) later?.(onBranch);
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
     const answers = new Map<string, Promise<Cloudflare.ReusedCheck | undefined>>();
     /** The checks another run is still at. This push's run waits for that one's result, so it starts nothing for them, and asks again. */
@@ -702,6 +762,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
       const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root, image));
       const parameters = { ...pushed, ...(image ? { image: image.image, imageName: image.name } : {}), ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
       const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
+      // Asking may take a pass, and writes that down.
+      if (!await (wanted ?? true)) return undefined;
       const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
       asked = { parameters, question };
       return question && { changes: question.changes, ask: (check: AskedCommand) => ask(check) };
@@ -728,7 +790,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     // Each was asked above: its answer is there.
     const heard: AnsweredBy | undefined = by && { ...by, reused: (await Promise.all(asks.map(async check => { const pass = await ask(check); return pass ? [{ check: check.stepId, ...pass.reused }] : []; }))).flat() };
-    const answer = heard && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, heard) : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
+    const passed = heard && queue && question!.already() ? await onBranch ?? await passOnBranch(environment, exports, at.repo, revision) : undefined;
+    const answer = heard && question!.already() ? queue ? { ...passed ?? { run: heard.run }, commit: passed?.commit ?? heard.commit, reused: heard.reused ?? [] } : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
     // Its run starts in the host's image, which asks for the other one: nothing said here is about that.
@@ -739,7 +802,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
       ...(ahead.length ? { startAhead: (run: string, of: AheadOf) => later!(startAhead(environment, exports, parameters, run, ahead, of)) } : {}) };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
-};
+}, { started: ({ repository, ref, revision, before }: Parameters<NonNullable<Answered["started"]>>[0]) => calls.time("worker", "coordinator.push", () =>
+  Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, ref.slice("refs/heads/".length)).push(revision, before)) });
 const workspaces = (exports: unknown) => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
 /** Wakes the Objects of the checks a run would start with: no slot, no Container, and nothing written. */
 const wakeChecks = async (exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string, checks: ReadonlyArray<string>) => {
@@ -753,8 +817,8 @@ const startAhead = async (environment: Environment, exports: unknown, parameters
   const free = (await Promise.all(checks.map(async check => await budget.acquireAhead(instanceId, check.stepId, aheadMs).catch(failed(check.stepId)) ? [check] : []))).flat();
   for (const { stepId } of checks) if (!free.some(check => check.stepId === stepId)) console.info("[phase] started ahead", { run: instanceId, check: stepId, slot: false, ms: Date.now() - started });
   if (!free.length) return;
-  const starts = free.map(({ stepId, memory }) => {
-    const ahead = Cloudflare.checkAhead(workspaces(exports), { workspaceId, repository: parameters.repository, revision: parameters.revision, stepId, container, keepMs: aheadMs, ...(memory ? { memory } : {}) });
+  const starts = free.map(({ stepId, container: size }) => {
+    const ahead = Cloudflare.checkAhead(workspaces(exports), { workspaceId, repository: parameters.repository, revision: parameters.revision, stepId, container, keepMs: aheadMs, ...(size ? { size } : {}) });
     return { ...ahead, stepId, up: ahead.start().then(() => true, error => { failed(stepId)(error); return false; }) };
   });
   const checkOut = (token: string | undefined) => Promise.all(starts.map(async ({ stepId, up, checkout }) => {
@@ -828,8 +892,15 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       },
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged check, by what it read, starts no Container at all.
-      { containers: runContainers(environment as unknown as Environment),
+      { containers: runContainers(environment as unknown as Environment), memoryMib: Cloudflare.instanceMemoryMib(instance(environment as unknown as Environment)),
         ...(signsReceipts(parameters) ? {} : { unsigned: true }),
+        ...(sshOf(parameters) ? { ssh: { ...sshOf(parameters)!,
+          say: says => attemptSteps.get(parameters)!.do(sshStep(says), async () => ({ ...says })),
+          open: async stepId => {
+            const account = (environment as unknown as Environment).EFFECT_CI_DEPLOY_ACCOUNT_ID;
+            const container = await attemptSteps.get(parameters)!.do("ssh:close it off", () => workspaces(exports).getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).openForSsh());
+            return { container, ...(account ? { account } : {}) };
+          } } } : {}),
         ...projectEvent(parameters),
         releaseCheckpoint: handle => besideTheEnd(parameters, releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle)
           .catch(error => console.warn("[approval-checkpoint] not released", { instanceId, error: String(error) }))),
@@ -844,10 +915,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         },
         holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async (check, waits) => {
-          plans.get(parameters)?.asked.set(check.stepId, check);
+          // Kept for the next push, which has no answer of its own: its run asks.
+          const { answers, ...asked } = check;
+          plans.get(parameters)?.asked.set(check.stepId, asked);
           // The push that started this run just asked. In a CI.image it is another question, and a check that waited for
           // others asks again: an earlier commit's run may have passed it since.
-          if (mustRun && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
+          if (mustRun && !answers && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
           const started = Date.now(), calls = new Cloudflare.SpanLog(), waited = new Set<string>();
           const question = await reuseQuestion(environment as unknown as Environment, exports, parameters, workspace, calls);
           let earlier: Awaited<ReturnType<NonNullable<typeof question>["ask"]>>;
@@ -872,7 +945,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           if (!supersede) return false;
-          const given = async ({ secrets, ...asked }: AskedCommand) => ({ ...asked, variables: await Cloudflare.sealedVariables(supersede, secrets), run: workspace, commit: parameters.revision });
+          const given = async ({ secrets, answers, ...asked }: AskedCommand) => ({ ...asked, variables: await Cloudflare.sealedVariables(supersede, secrets, answers), run: workspace, commit: parameters.revision });
           return !!await Cloudflare.approvedResult(supersede, { ...await given(check), asked: check.asked, ahead: check.ahead === true, sameFiles: check.sameFiles, later: check.later && await Promise.all(check.later.map(given)) });
         } }),
         landedLater: () => landedLater(environment as unknown as Environment, exports, parameters),
@@ -882,10 +955,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => {
-          const { calls: spans, because: known } = checksRan.get(parameters)?.get(end.check) ?? {};
+          const { calls: spans, because: known, notes } = checksRan.get(parameters)?.get(end.check) ?? {};
           // Where the host doesn't know what differs, this much is true of every check that ran.
           const because = known ?? (end.result === "passed" || end.result === "failed" ? { reason: "no-earlier-pass" } : undefined);
-          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
+          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}), ...(notes ? { notes } : {}) });
         },
         versions: () => versions,
         planInIsolate }).workflow;
@@ -913,6 +986,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
+    slackToken: environment => slackToken(environment),
+    // Whoever asked for a `ci ssh` run follows it; nobody else needs to hear of it.
+    notificationChannels: (environment, parameters) => sshOf(parameters) ? {} : environment,
     slackCommandOutput: "failed",
     // The default image, or the CI.image a workflow asked for on its rerun: the
     // name a host deploy bound, or the digest this host built in a run. An image
@@ -1189,7 +1265,10 @@ export class EffectCIWorkflow extends RunWorkflow {
       // Beside the steps before the plan, not after them.
       plannedAhead.set(event.instanceId, planAhead(environment, event.payload));
       const on = artifactsRepoName(environment, event.payload.repository), { ref } = event.payload;
-      if (on && ref && ref === await defaultRef(environment, event.payload)) {
+      // For the repository list only: no run waits for it, or fails with it.
+      if (on && !sshOf(event.payload)) this.ctx.waitUntil(Promise.resolve().then(() => imageStore(this.ctx.exports).startedRun(on, event.instanceId, event.timestamp.getTime()))
+        .catch(error => console.warn("[runs] start not recorded", String(error))));
+      if (on && ref && !sshOf(event.payload) && ref === await defaultRef(environment, event.payload)) {
         main = ref;
         // Any run there, by hand or on a schedule too, may ship. `startLandedRun` already said so for its own.
         await step.do("a run of the default branch starts", async () => { await imageStore(this.ctx.exports).startPlan(on, ref, event.instanceId); });

@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib"
 import { join } from "node:path"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, alwaysCheckMarker, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, alwaysCheckMarker, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, sealedVariables, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 import { changedRead, packReads, unpackReads } from "./packed-reads.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
@@ -65,7 +65,7 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
   const command = `node check.mjs ${folder}`
   let stop: (() => void) | undefined
   let executed = 0
-  let trace: string | undefined
+  let trace: string | undefined, because: object | undefined
   const result = runSuperseded(options, {
     stepId: `check-${folder}`, command, root, cwd: root, run, commit,
     execute: () => new Promise<CheckResult>((resolve, reject) => {
@@ -79,8 +79,9 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
     }),
     readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace,
     interrupt: async () => stop?.(),
+    because: why => { because = why },
   })
-  return { result, executed: () => executed }
+  return { result, executed: () => executed, because: () => because }
 }
 
 const newState = () => new EventedState(storage())
@@ -133,13 +134,16 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
   assert.equal(again.executed(), 0)
 })
 
-test("a check cancelled before any run of it is on record says that, not that a file changed", async () => {
+test("a check cancelled before any run of it is on record says that, and the next run that it was superseded, not that it failed", async () => {
   const state = newState(), options = branch(state, "feature")
   await state.push("c1")
   const first = check(options, "run1", "c1", "a", 0.3)
   await new Promise(resolve => setTimeout(resolve, 50))
   await state.push("c2")
   assert.match((await first.result).stderr, /superseded by c2: nothing earlier to compare with on this version, cancelled; the run for c2 reruns it/)
+  const next = check(options, "run2", "c2", "a", 0)
+  assert.equal((await next.result).exitCode, 0)
+  assert.deepEqual([next.executed(), next.because()], [1, { reason: "superseded", name: "c1" }])
 })
 
 test("a check's pass counts only in the image it ran in", async () => {
@@ -277,6 +281,21 @@ test("where the tracer can't start, the check runs once without it, and its pass
   } finally {
     rmSync(folder, { force: true, recursive: true })
   }
+})
+
+test("a push cancels only its own branch's older work: not another branch's, and not another check of the same push", async () => {
+  const main = newState(), mine = newState(), theirs = newState()
+  await main.push("c0")
+  for (const folder of ["a", "b"] as const) await check(branch(main, "main"), "run0", "c0", folder, 0).result
+  await mine.push("c1")
+  // Two checks of one push, running at the same time.
+  const checks = (["a", "b"] as const).map(folder => check(branch(mine, "mine", main), "run1", "c1", folder, 0.2))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  // The commit that cancels check-a on its own branch (the test above) goes to another one.
+  await theirs.push("c2")
+  await check(branch(theirs, "theirs", main), "run2", "c2", "a", 0).result
+  for (const { result, executed } of checks) assert.deepEqual([(await result).exitCode, executed()], [0, 1])
+  assert.ok(!(await mine.timeline()).some(line => line.includes("superseded")))
 })
 
 test("on the protected default branch, a new commit never cancels a running check", async () => {
@@ -452,7 +471,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
-  const attempt = (await feature.latest(JSON.stringify(["reads-13", "image", "check-b", "node check.mjs b", root]), "run2"))!
+  const attempt = (await feature.latest(JSON.stringify(["reads-14", "image", "check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -582,7 +601,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
-  assert.equal((await main.latest(JSON.stringify(["reads-13", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  assert.equal((await main.latest(JSON.stringify(["reads-14", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")
@@ -785,4 +804,81 @@ test("a check's records go to its branch together: all are there before its comm
   await assert.rejects(run("run1", "c1"), /was reset/)
   assert.ok(!seen.includes("command"))
   assert.equal(state.listeners.size, 0)
+})
+
+// One host has one key, for all its branches.
+const answered = { given: async () => ({}), seal: new BranchState(storage()) }
+/** A branch whose `deploy` is given what the run's question answered; `push` runs it, and says whether it started. */
+const asking = (state: EventedState, name = "main", more: Partial<SupersedeRun> = {}) => {
+  const options: SupersedeRun = { ...branch(state, name), ...more, variables: answered }
+  return async (run: string, commit: string, answer: string | undefined, { exitCode = 0 }: { readonly exitCode?: number } = {}) => {
+    const check = { stepId: "deploy", command: "deploy", cwd: root, run, commit, variables: await sealedVariables(options, [], answer === undefined ? {} : { content: answer }) }
+    await state.push(commit)
+    if (await reusedResult(options, check)) return "reused"
+    let ran = false
+    await runSuperseded(options, { ...check, root, interrupt: async () => {}, execute: async () => { ran = true; return { exitCode, stdout: "", stderr: "" } },
+      readFile: async (path) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+    return ran ? "ran" : "reused"
+  }
+}
+test("a check that is given an answer is reused only while its last run got the same one, passed or not", async () => {
+  const push = asking(newState())
+  assert.equal(await push("one", "c1", '"A"'), "ran")
+  assert.equal(await push("two", "c1", '"A"'), "reused", "the same commit")
+  assert.equal(await push("three", "c2", '"A"'), "reused", "nothing it read changed")
+  assert.equal(await push("four", "c2", undefined), "ran", "no answer")
+  assert.equal(await push("five", "c2", '"A"'), "ran")
+  assert.equal(await push("six", "c2", '"B"', { exitCode: 1 }), "ran", "another answer")
+  assert.equal(await push("seven", "c2", '"A"'), "ran", "B got halfway")
+  assert.equal(await push("eight", "c2", '"A"'), "reused")
+})
+test("an answer the host can't compare is never the same one", async () => {
+  const state = newState(), options = branch(state, "main")
+  assert.deepEqual(await sealedVariables(options, [], { content: '"A"' }), { "answer:content": { secret: false, seen: null } })
+  const push = asking(state), check = { stepId: "deploy", command: "deploy", cwd: root, commit: "c1", variables: await sealedVariables(options, [], { content: '"A"' }) }
+  await push("one", "c1", '"A"')
+  for (const run of ["two", "three"]) {
+    let ran = false
+    assert.equal(await reusedResult(options, { ...check, run }), undefined)
+    await runSuperseded(options, { ...check, run, root, interrupt: async () => {}, execute: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "" } }, readFile: async () => undefined })
+    assert.ok(ran)
+  }
+})
+test("an answer another branch's run got, or the merge queue's, reuses nothing", async () => {
+  const main = newState(), queue = newState(), feature = newState()
+  assert.equal(await asking(main)("one", "c1", '"A"'), "ran")
+  assert.equal(await asking(queue, "queue/main/c1", { protected: true })("two", "c1", '"A"'), "ran")
+  const landings = async () => [{ commit: "c1", coordinator: queue }]
+  assert.equal(await asking(feature, "feature", { fallback: main, landings })("three", "c1", '"A"'), "ran", "a new branch")
+  assert.equal(await asking(newState(), "main", { landedFrom: queue, landings })("four", "c1", '"A"'), "ran", "main, of what its queue landed")
+})
+test("a running check that was given an answer never counts for a newer commit, whose run asks again", async () => {
+  const state = newState(), first = asking(state, "feature"), options = { ...branch(state, "feature"), variables: answered }
+  assert.equal(await first("zero", "c1", '"A"'), "ran")
+  const check = { stepId: "deploy", command: "deploy again", cwd: root, root, commit: "c1", run: "one", variables: await sealedVariables(options, [], { content: '"A"' }), interrupt: async () => {}, readFile: async () => undefined }
+  const running = runSuperseded(options, { ...check, execute: () => new Promise((resolve) => setTimeout(() => resolve({ exitCode: 0, stdout: "", stderr: "" }), 200)) })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await state.push("c2")
+  await running
+  assert.deepEqual((await state.timeline()).filter((line) => line.includes("keeps running for")), [])
+})
+for (const name of ["main", "feature"]) test(`two runs at once with different answers, on ${name}: each runs the check itself, and the one that started last decides`, async () => {
+  const state = newState(), options: SupersedeRun = { ...branch(state, name), variables: answered, ...(name === "main" ? { landed: async () => ["c1"] } : {}) }
+  let open = 0, together = 0
+  const run = async (id: string, answer: string) => {
+    const check = { stepId: "deploy", command: "deploy", cwd: root, run: id, commit: "c1", variables: await sealedVariables(options, [], { content: answer }) }
+    await state.push("c1")
+    if (await reusedResult(options, check)) return "reused"
+    let ran = false
+    await runSuperseded(options, { ...check, root, interrupt: async () => {},
+      execute: async () => { ran = true; together = Math.max(together, ++open); await new Promise((resolve) => setTimeout(resolve, 150)); open--; return { exitCode: 0, stdout: "", stderr: "" } },
+      readFile: async (path) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+    return ran ? "ran" : "reused"
+  }
+  const nightly = run("nightly", '"A"')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(await Promise.all([nightly, run("push", '"B"')]), ["ran", "ran"])
+  if (name === "main") assert.equal(together, 1, "main's take turns: B ships after A")
+  assert.equal(await run("next", '"B"'), "reused")
+  assert.equal(await run("last", '"A"'), "ran")
 })

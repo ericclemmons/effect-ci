@@ -143,7 +143,7 @@ test("bad identities, redirects, malformed responses and reflected failures cann
 });
 
 test("operation failure or an overprivileged token still revokes; revocation failure cannot claim success", async () => {
-  for (const scenario of ["operation", "scope", "revocation"] as const) {
+  for (const scenario of ["operation", "scope", "revocation", "operation and revocation"] as const) {
     let writes = 0,
       operations = 0;
     const request: typeof fetch = async (url, init) => {
@@ -159,7 +159,7 @@ test("operation failure or an overprivileged token still revokes; revocation fai
         );
       assert.equal(init?.method, "DELETE");
       writes++;
-      return new Response(null, { status: scenario === "revocation" ? 503 : 204 });
+      return new Response(null, { status: scenario.endsWith("revocation") ? 503 : 204 });
     };
     await assert.rejects(
       withRepositoryCheckoutToken(
@@ -167,11 +167,11 @@ test("operation failure or an overprivileged token still revokes; revocation fai
         repository,
         async () => {
           operations++;
-          if (scenario === "operation") throw Error("checkout failed");
+          if (scenario.startsWith("operation")) throw Error("checkout failed");
         },
         request,
       ),
-      scenario === "operation"
+      scenario.startsWith("operation")
         ? /checkout failed/
         : /GitHub checkout (token scope|revocation) failed/,
     );

@@ -1,0 +1,47 @@
+---
+// Three branches that were there already are pushed to `main`, one shortly after the other. Between them and `main` is the merge
+// queue: a place, not a branch (Eric, 2026-12-23). A caption there says what is checked together. No steps on top.
+import Demo from "./Demo.astro"
+import GitGraph, { type Commit, type Line } from "./GitGraph.astro"
+import Term from "./Term.astro"
+import { agents, at } from "./merge-queue"
+const spot = { a: 34, b: 50, c: 66, again: 82 }
+const enter = (row: number, x: number, start: number): Line[] => [{ from: [11, row], to: [x - 9, row], start, end: start + 350 }, { from: [x - 9, row], to: [x, 1], start: start + 350, end: start + 700 }]
+const lines: Line[] = [
+  ...[2, 3, 4].map((row): Line => ({ from: [0, 0], to: [11, row] })),
+  { from: [spot.a, 1], to: [spot.b, 1], start: at.b + 700, end: at.b + 900, until: at.landed, look: "link" }, { from: [spot.b, 1], to: [spot.c, 1], start: at.c + 700, end: at.c + 900, until: at.refused, look: "link" },
+  ...enter(2, spot.a, at.a), ...enter(3, spot.b, at.b), ...enter(4, spot.c, at.c),
+  { from: [spot.a, 1], to: [spot.a + 9, 0], start: at.ok, end: at.landed }, { from: [0, 0], to: [spot.a + 9, 0], start: at.landed - 400, end: at.landed, look: "main" },
+  { from: [spot.b, 1], to: [spot.b + 4, 3], start: at.refused, end: at.again, look: "dotted" },
+  { from: [spot.c, 1], to: [spot.again, 1], start: at.again, end: at.again + 500 },
+  { from: [spot.again, 1], to: [spot.again + 9, 0], start: at.passed, end: at.last }, { from: [spot.a + 9, 0], to: [spot.again + 9, 0], start: at.last - 400, end: at.last, look: "main" },
+]
+const messages = ["`feat: Add|the time`", "`feat: Add|the version`", "`feat: Say|goodbye`"]
+const commits: Commit[] = [
+  { x: 0, row: 0, state: "done", label: "`feat: Create the worker`", narrow: "", anchor: "start" },
+  ...[2, 3, 4].map((row, i): Commit => ({ x: 11, row, label: messages[i], place: "below", anchor: "start" })),
+  { x: spot.a, row: 1, at: at.a + 700, checks: [at.a + 700, at.ok], state: "done", label: "main + a", narrow: "a", anchor: "end" },
+  { x: spot.b, row: 1, at: at.b + 700, checks: [at.b + 700, at.failed], state: "warn", label: "main + a + b", narrow: "a+b", anchor: "end", narrowAnchor: "middle" },
+  { x: spot.c, row: 1, at: at.c + 700, checks: [at.c + 700, at.again], label: "main + a + b + c", narrow: "a+b+c", anchor: "end", narrowAnchor: "middle" },
+  { x: spot.again, row: 1, at: at.again + 500, checks: [at.again + 500, at.passed], state: "done", label: "main + a + c", narrow: "a+c", anchor: "end" },
+  { x: spot.b + 4, row: 3, at: at.again, state: "warn", label: "not on main: a type error", narrow: "type|error", place: "below", anchor: "end" },
+  { x: spot.a + 9, row: 0, at: at.landed, state: "done", label: messages[0] },
+  { x: spot.again + 9, row: 0, at: at.last, state: "done", label: messages[2] },
+]
+---
+<div class="scene">
+<Demo label="three agents push to main, one right after the other" end={at.end} source="Local recording, effect-ci after 0.1.328, 2026-12-23; lines left out, the pauses shortened (src/data/merge-queue.json)">
+  <GitGraph wide={960} gap={[66, 58]} top={[58, 76]} left={[128, 110]} label="feature-a, feature-b and feature-c are pushed to main one right after the other, and wait in the merge queue. Each is checked together with the ones ahead. feature-a lands. feature-b has a type error and drops out. feature-c is checked again without it, and lands"
+    lanes={[{ name: "main" }, { name: "merge queue", ghost: [22, 100] }, { name: "feature-a" }, { name: "feature-b" }, { name: "feature-c" }]} lines={lines} commits={commits} />
+  <div slot="below" class="trio">
+    {agents.map(({ name, branch, lines }) => <div><div class="file"><span>{name}</span><code>{branch}</code></div><Term lines={lines} height="21.5rem" /></div>)}
+  </div>
+</Demo>
+</div>
+<style>
+  .scene { position: relative; } .scene :global(.top.bare) { position: absolute; z-index: 3; top: 0; right: 0; min-height: 0; padding: 0; border: 0; } .scene :global(.top.bare > .again) { top: .5rem; right: .6rem; }
+  .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #0d1015; } .trio > * + * { border-left: 1px solid #1f2630; }
+  .file { display: flex; border-block: 1px solid #1f2630; background: #161b22; } .file span { padding: .55rem 1rem; background: #0d1015; font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #d7dce4; }
+  .file code { align-self: center; margin-left: auto; padding: 0 1rem; background: none; font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
+  @media (max-width: 760px) { .trio { grid-template-columns: minmax(0, 1fr); } .trio > * + * { border-left: 0; } }
+</style>

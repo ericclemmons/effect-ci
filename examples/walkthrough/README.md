@@ -4,7 +4,7 @@ Take a React app with a Worker API from zero to a deploy you approve from the
 terminal, on your own Cloudflare account, and clean it all up again. Steps 1–4
 run on your machine with no accounts. Output is trimmed; `<…>` values vary.
 
-Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
+Prerequisites: Git, Node 22.19+, and pnpm.
 
 ## 1. Install Effect CI
 
@@ -224,7 +224,10 @@ Add it to this Cloudflare account? Its other Access applications that don't choo
 ```
 
 **Enter** changes nothing in the account: only you can sign in, with a code by
-email. **`y`** lets every member of the account in.
+email. **`y`** lets every member of the account in, with their Cloudflare login.
+
+Someone outside the account signs in with a code by email, once you name them:
+`ci setup --email them@example.com`.
 
 | If setup stops with                    | Type                                |
 | -------------------------------------- | ----------------------------------- |
@@ -252,26 +255,35 @@ lint and build side by side on it:
 
 [`.agents/ci.ts`](./tutorial/ci.push.ts "source {15}")
 
-Yield them one after another instead, and build waits for lint:
+`ci plan` shows what runs for each event. Yield them one after another instead, and
+build waits for lint:
 
 ```console frame="terminal" tab="CI.all([lint, build])"
 $ ci plan
+▸ Push
 ○ install
   $ pnpm install --frozen-lockfile
 ○ build depends on install
   $ pnpm build
 ○ lint depends on install
   $ pnpm lint
+
+▸ Merge queue
+  same as Push
 ```
 
 ```console frame="terminal" tab="yield* lint; yield* build"
 $ ci plan
+▸ Push
 ○ install
   $ pnpm install --frozen-lockfile
 ○ lint depends on install
   $ pnpm lint
 ○ build depends on install after lint
   $ pnpm build
+
+▸ Merge queue
+  same as Push
 ```
 
 When one fails, `CI.all` still lets the other finish and reports both. With
@@ -466,6 +478,8 @@ remote: effect-ci: × build: failed (exit 2), src/ changed
 remote: effect-ci:   src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
 …
 remote: effect-ci: ✗ main 191728c: checks failed: build, lint
+remote: effect-ci:   build: src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
+…
 remote: effect-ci: ✗ main was not updated: b47af9d did not pass
  ! [remote rejected] bad -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-b47af9d…))
 ```
@@ -500,8 +514,7 @@ Add a deploy for main that waits for lint and build, then asks you:
 
 [`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16-17,19-22,24-25,31}")
 
-`CI.when` deploys only from main; branches just lint and build. The plan still
-shows the deploy and its condition there. With a plain `if`, it would be missing.
+`CI.when` deploys only from main; branches just lint and build.
 `CI.Approval` asks a person before the deploy runs. `CI.env` gives the
 commands after it `CLOUDFLARE_API_TOKEN`, and keeps the value out of logs. On
 your host, a run on `main` gets a short-lived token. `cf deploy --prebuilt` deploys the files `build` made, without building
@@ -511,6 +524,7 @@ The approval is its own node in the plan, with an `approved` edge to the deploy:
 
 ```console frame="terminal"
 $ ci plan
+▸ Push to main
 ○ install
   $ pnpm install --frozen-lockfile
 ○ build depends on install
@@ -522,6 +536,17 @@ $ ci plan
   if: ref in [refs/heads/main]
   secrets: CLOUDFLARE_API_TOKEN
   $ pnpm exec cf deploy --prebuilt
+
+▸ Push to another branch
+○ install
+  $ pnpm install --frozen-lockfile
+○ build depends on install
+  $ pnpm build
+○ lint depends on install
+  $ pnpm lint
+
+▸ Merge queue
+  same as Push to another branch
 ```
 
 ```mermaid
@@ -555,7 +580,7 @@ remote: effect-ci: ✓ main → 54d58de (0.3 s)
 remote: effect-ci: 54d58de on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-54d58de…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/effect-ci-walkthrough/instance/artifacts-landed-walkthrough-54d58de…
+remote: effect-ci:   Run: https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-54d58de…
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ deploy: ran, it asks for approval each time, dependencies ready
@@ -575,11 +600,11 @@ While it waits, the host snapshots the workspace and frees the container.
 
 - **`y`** deploys.
 - **`n`** deploys nothing. Main keeps the commit, and `ci push` exits 1.
-- **Enter** leaves it waiting. The **Answer** link opens the run in Cloudflare's
+- **Enter** leaves it waiting. Answer it later with `ci approve`, or in Cloudflare's
   dashboard, on a phone too ([what to send](../../packages/cli/README.md#approvals)).
   The push keeps following; Ctrl-C is safe, since main already moved.
 
-Only `ci push` and `ci merge` in a terminal ask. A plain `git push` prints the link.
+Only `ci push` and `ci merge` in a terminal ask. A plain `git push` prints the question, the link and the `ci approve` command.
 
 `ci run` on your machine asks the same question. A coding agent has no terminal,
 so its run stops and names the command that approves:

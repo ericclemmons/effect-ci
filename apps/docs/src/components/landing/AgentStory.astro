@@ -1,0 +1,22 @@
+---
+// The lead demo: the plan on top, the chat with your agent on the left, what it runs on the right, one clock. Its data: agent-story.ts.
+import Demo from "./Demo.astro"
+import Term from "./Term.astro"
+import Chat from "./Chat.astro"
+import AgentPlan from "./AgentPlan.astro"
+import { ask, chat, end, press, steps, terminal } from "./agent-story"
+---
+<div class="story">
+  <Demo label="one change, from your chat to production" chat steps={steps} end={end} height="31rem" tabs={{ left: "Your agent", right: "Terminal" }} ask={ask} press={press} class="agent-story" source="One run of a small Worker on a laptop's effect-ci 0.1.353 host, commit 7541f75, 2026-12-23, dependencies unchanged, lines left out; the chat is a scene and nothing was really deployed">
+    <Chat slot="left" turns={chat} end={end} />
+    <Term slot="right" lines={terminal} class="full" />
+    <AgentPlan slot="below" />
+  </Demo>
+  <p class="from">These times are from a Mac, and a stand-in took the deploy's place.</p>
+</div>
+<style>
+  .from { margin: .9rem 0 0; font-size: .84rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  /* The plan stands between the steps and the panels, also on a phone. */
+  .story { min-width: 0; } .story :global(.agent-story) { display: flex; flex-direction: column; } .story :global(.agent-story > .panels) { order: 1; }
+  .story :global(.ts) { white-space: nowrap; }
+</style>

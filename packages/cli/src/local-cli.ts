@@ -57,8 +57,9 @@ export const deferToLocalCli = (
     delete environment[localEnvironment]
     return { args: own }
   }
-  // Opted out, or host management, which should use the global (latest) CLI.
-  if (environment[noLocalEnvironment] === "1" || own.length !== args.length || own[0] === "setup" || own[0] === "teardown")
+  // Opted out, or a command that is only between this CLI and the host: a project's effect-ci may be older than what the
+  // host's push told a person to run.
+  if (environment[noLocalEnvironment] === "1" || own.length !== args.length || ["setup", "teardown", "approve", "reject"].includes(own[0]!))
     return { args: own }
   const self = cliPackage()
   const local = localCli(cwd, self?.root)

@@ -1,42 +1,49 @@
 ---
 // The race's step bar: one pull request as a Git graph. `main`, `feature`, three commits, the squash.
-// Each stretch fills while that push's checks run, and its commit turns solid when they passed.
+// A commit's dot is solid the moment it is made, with its `git commit` line in the terminal; the line to
+// the next dot fills while its push runs (Eric, 2026-12-23; scripts/replay.test.mjs checks it).
 // A commit is labelled with its message, the same text the terminal types.
-interface Props { parts: { id: string; from: number; to: number; message: string }[]; side: "effect" | "github" }
+interface Props { parts: { id: string; from: number; to: number; message: string; reused?: boolean }[]; side: "effect" | "github" }
 const { parts, side } = Astro.props
-const spots: Record<string, { x: number; y: number; path: string }> = {
-  "open": { x: 120, y: 30, path: "M16 66 C62 66 68 30 120 30" },
-  "affects-something": { x: 255, y: 30, path: "M120 30 H255" },
-  "affects-nothing": { x: 390, y: 30, path: "M255 30 H390" },
-  "merge-squash": { x: 500, y: 66, path: "M390 30 C446 30 450 66 500 66" },
+const spots: Record<string, { x: number; y: number; next: string; bolt?: [number, number] }> = {
+  "open": { x: 90, y: 30, bolt: [155, 30], next: "M90 30 H220" },
+  "affects-something": { x: 220, y: 30, bolt: [285, 30], next: "M220 30 H350" },
+  "affects-nothing": { x: 350, y: 30, bolt: [396, 48], next: "M350 30 C396 30 400 66 440 66" },
+  "merge-squash": { x: 440, y: 66, bolt: [476, 66], next: "M440 66 H512" },
 }
-const steps = parts.map(part => ({ ...part, ...spots[part.id]! }))
+const places = Object.values(spots), steps = parts.map((part, i) => ({ ...part, ...places[i]! }))
 ---
 <svg class:list={["git", side]} viewBox="0 0 520 90" role="img" aria-label={`main, a branch feature with three commits (${steps.slice(0, 3).map(step => step.message).join(", ")}), squashed into main`}>
-  <path class="rail" d="M16 66 H500" />
-  {steps.map(step => <path class="rail" d={step.path} />)}
-  {steps.map(step => <path class="fill" d={step.path} pathLength="1" data-start={step.from} data-end={step.to} />)}
+  <path class="rail" d="M16 66 H512" />
+  <path class="was" d="M16 66 C54 66 56 30 90 30" />
+  {steps.map(step => <path class="rail" d={step.next} />)}
+  {steps.map(step => <path class="fill" d={step.next} pathLength="1" data-start={step.from} data-end={step.to} />)}
+  {/* Where the checks were reused, so nothing ran again. */}
+  {steps.filter(step => step.reused).map(step => <g class="bolt" data-bolt={step.to}><circle cx={step.bolt![0]} cy={step.bolt![1]} r="8.5" /><path d={`M${step.bolt![0] + 1.6} ${step.bolt![1] - 6} l-6 6.9 h4.1 l-1.3 5.1 l6 -6.9 h-4.1 z`} /></g>)}
   <circle class="dot from" cx="16" cy="66" r="3.5" />
   <text class="ref" x="12" y="85">main</text>
-  <text class="ref" x="187" y="48" text-anchor="middle">feature</text>
+  <text class="ref" x="155" y="48" text-anchor="middle">feature</text>
   {steps.map(step => <g data-step data-start={step.from} data-end={step.to}>
     <circle class="dot" cx={step.x} cy={step.y} r="3.5" />
-    <text x={step.y === 30 ? step.x : 508} y={step.y === 30 ? 15 : 85} text-anchor={step.y === 30 ? "middle" : "end"}>{step.message}</text>
+    <text class:list={{ low: step.y !== 30 }} x={step.x} y={step.y === 30 ? 15 : 85} text-anchor="middle">{step.message}</text>
   </g>)}
 </svg>
 
 <style>
   .git { display: block; width: 100%; max-width: 42rem; height: auto; margin: 0 auto; --on: var(--nb-foreground); }
-  .effect { --on: #f38020; }
+  .effect { --on: var(--orange); }
   path { fill: none; stroke-width: 1.4; }
   .rail { stroke: var(--nb-border-strong, var(--nb-border)); }
+  .was { stroke: var(--on); }
   .fill { stroke: var(--on); stroke-dasharray: var(--p, 1) 2; }
   .dot { fill: var(--nb-card); stroke: var(--nb-muted-foreground); stroke-width: 1.4; }
   .from { fill: var(--on); stroke: var(--on); }
+  .bolt circle { fill: var(--orange); } .bolt path { fill: var(--on-orange); stroke: none; } .bolt[data-later] { opacity: 0; }
   text { fill: var(--nb-muted-foreground); font: 500 11px var(--nb-font-sans, system-ui, sans-serif); }
   .ref { font-family: var(--nb-font-mono, ui-monospace, monospace); font-size: 10px; }
   g[data-now-step] .dot { stroke: var(--on); }
   g[data-now-step] text, g[data-done-step] text, g:not([data-painted]) text { fill: var(--nb-foreground); }
   g[data-done-step] .dot, g:not([data-painted]) .dot { fill: var(--on); stroke: var(--on); }
-  @media (max-width: 48rem) { text { font-size: 16px; } .ref { font-size: 14px; } path, .dot { stroke-width: 1.8; } }
+  /* On a phone the words are bigger: clear of the bolt above them. */
+  @media (max-width: 36rem) { .git { overflow: visible; margin-bottom: .5rem; } .low { transform: translateY(9px); } text { font-size: 14.5px; } .ref { font-size: 13px; } path, .dot { stroke-width: 1.8; } }
 </style>

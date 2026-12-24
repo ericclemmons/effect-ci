@@ -15,6 +15,7 @@ that dependency. Ordering only in a default workflow cannot provide this guarant
 
 Retries and timeouts belong in the third argument. The runtime retries and
 times the whole body. On a host, each command is its own durable checkpoint.
+Inside the body, `Effect.timeout` and `Effect.retry` work as usual; around a step they stop with the option to use.
 
 [Retry and timeout options](./src/index.ts#symbol=WorkflowStepConfig "source")
 
@@ -30,13 +31,26 @@ export const install = (options: InstallOptions = {}) =>
   CI.step("install", function* () { … })
 ```
 
+Provide a service around a step, or around several, as anywhere in Effect. The step gets
+the same value on a host, also when the event decides it:
+
+```ts
+Push: ({ branch }) =>
+  deploy.pipe(Effect.provideService(Stage, branch === "main" ? "production" : "preview"))
+```
+
+A step that several others use runs once. When it uses a service, provide the same value in
+all of them, or inside the step: a plan stops when they differ. For both values, make two steps.
+Two different clients (objects with functions) can't be told apart: the first one counts.
+
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
 
 ## always
 
 `.pipe(CI.always)` runs a step every time. Any other step can be reused while its
-traced inputs are unchanged. See [CI.always](./ALWAYS.md).
+traced inputs are unchanged. See [CI.always](./ALWAYS.md), also for
+[content from outside your repository](./ALWAYS.md#content-from-outside-your-repository).
 
 ## rollback
 

@@ -98,15 +98,6 @@
   "missing-concurrency-option": 1,
   "prefer-schema-tagged-error": 1
  },
- "packages/ci/src/ntfy.ts": {
-  "any-unknown-in-error-context": 1,
-  "async-function": 1,
-  "effect-try-without-catch": 1,
-  "global-fetch-in-effect": 1,
-  "global-json-in-effect": 1,
-  "no-throw": 1,
-  "prefer-schema-over-json": 1
- },
  "packages/ci/src/observers.ts": {
   "async-function": 2,
   "global-timers": 1,

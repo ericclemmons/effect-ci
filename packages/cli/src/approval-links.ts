@@ -1,5 +1,5 @@
 // A local run's approval links: `ci run` serves them while a request waits, so a
-// notification (ntfy, Google Chat, Slack) can answer with one tap.
+// notification (Slack, Google Chat) can answer with one tap.
 import type * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -34,8 +34,8 @@ const toRequest = async (message: IncomingMessage, origin: string): Promise<Requ
 
 /**
  * Serves `/approvals/{token}` on 127.0.0.1. Links use `EFFECT_CI_APPROVAL_URL`
- * when set (a tunnel to `EFFECT_CI_APPROVAL_PORT`, 8790 by default), so a phone
- * can reach them; otherwise the local address. Each run signs with its own key.
+ * when set (a tunnel to `EFFECT_CI_APPROVAL_PORT`, 8790 by default), so another
+ * device can reach them; otherwise the local address. Each run signs with its own key.
  */
 export const startApprovalLinks = async (environment: NodeJS.ProcessEnv): Promise<LocalApprovalLinks> => {
   const secret = randomBytes(32).toString("hex")
@@ -71,7 +71,7 @@ export const startApprovalLinks = async (environment: NodeJS.ProcessEnv): Promis
       .then((request) => CIInternal.handleApprovalLink(request, {
         secret,
         pending: pendingFor(answered),
-        // Unverified: the notifier adds `?via=ntfy` so the run says where the answer came from.
+        // Unverified: the notifier adds `?via=slack` so the run says where the answer came from.
         actor: (request) => new URL(request.url).searchParams.get("via")?.slice(0, 64) || undefined,
       }))
       .then(async (answer) => {
@@ -107,7 +107,7 @@ export const startApprovalLinks = async (environment: NodeJS.ProcessEnv): Promis
           reject(new Error("its approval links expired"))
         }, entry.expires - Date.now())
         signal.addEventListener("abort", () => clearTimeout(expired), { once: true })
-        entry.answered.then((result) => {
+        void entry.answered.then((result) => {
           clearTimeout(expired)
           resolve(result)
         })

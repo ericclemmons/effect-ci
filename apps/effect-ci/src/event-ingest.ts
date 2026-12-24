@@ -17,8 +17,6 @@ export const eventTags = {
 } as const;
 export type EventName = keyof typeof eventTags;
 
-const allTags = ["Push", "PullRequest", "MergeQueue", "Dispatch", "Schedule", ...Object.values(eventTags)] as const;
-
 /**
  * Which event tags the repository's workflows handle at `revision`: each exported workflow's
  * `CI.on({ … })` keys (plan-manifest.ts, from evaluating the landed ci.ts in a sandbox), or "all"
@@ -64,6 +62,9 @@ const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
 
+/** The name in a list of one: an alert about several Workers names none of them as its own. */
+const onlyName = (list: unknown, key: string) => Array.isArray(list) && list.length === 1 ? text(record(list[0])[key]) : undefined;
+
 /** Equal in constant time: compares the two values' HMACs under a random key. */
 const sameSecret = async (given: string | null, secret: string): Promise<boolean> => {
   if (!given) return false;
@@ -88,7 +89,8 @@ const signedEvent = async (request: Request, secret: string, body: string): Prom
 /**
  * `POST /events/<repo>/cloudflare`: a Cloudflare Notifications generic webhook, such as a Workers
  * alert. Cloudflare sends the destination's secret (EFFECT_CI_EVENTS_SECRET) in `cf-webhook-auth`.
- * It becomes a `WorkersAlert`: `worker` is the script it names, `alert` its alert type.
+ * It becomes a `WorkersAlert`: `worker` is the script it names (the policy's name when it names none,
+ * or several), `alert` its alert type.
  * One alert (`alert_correlation_id`) is one delivery, so a resent alert is the same run.
  */
 const cloudflareAlert = async (request: Request, secret: string, body: string): Promise<Received | Rejected> => {
@@ -97,7 +99,8 @@ const cloudflareAlert = async (request: Request, secret: string, body: string): 
   let payload: Record<string, unknown>;
   try { payload = record(JSON.parse(body)); } catch { return { status: "rejected", code: 400, reason: "body is not JSON" }; }
   const data = record(payload.data);
-  const worker = text(data.script_name) ?? text(data.scriptName) ?? text(data.worker) ?? text(data.service) ?? text(payload.policy_name);
+  const worker = text(data.script_name) ?? text(data.scriptName) ?? text(data.worker) ?? text(data.service)
+    ?? onlyName(data.scripts, "script_name") ?? onlyName(record(data.issue).services, "name") ?? text(payload.policy_name);
   const alert = text(payload.alert_type) ?? text(payload.name);
   // Cloudflare's "Test" button sends only { text }: accepted, routed nowhere.
   if (!worker || !alert) return { status: "rejected", code: 400, reason: "not a Cloudflare alert (no alert_type and worker)" };

@@ -3,7 +3,7 @@ name: Examples
 # Two examples, always the same, on every pull request and at every release (publish.yml dispatches it):
 # a single app and a Turborepo monorepo, both as a user has them. Each goes through a host as a user's push would (scripts/examples.ts: the
 # queue, main, then empty commits that must reuse every check), with no Cloudflare and no secret.
-# Every other example runs in e2e.yml, started by hand.
+# Every other example runs in e2e.yml, started by hand. One more job runs ci push on the oldest Node.js it supports.
 on:
   pull_request:
   workflow_dispatch:
@@ -33,3 +33,32 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - run: node scripts/examples.ts ${{ matrix.example }} --verbose
+
+  # The oldest Node.js effect-ci runs on (packages/cli/src/node-version.ts): the built CLI starts, and
+  # ci push follows a local host's run to the end, green and red, as in GitHub Actions on Ubuntu 24.04.
+  node-22:
+    name: Node.js 22.19
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install
+      - run: node packages/effect-ci/build.ts
+      # Not in `pnpm check`: CI traces that, and this starts the tracer.
+      - run: node --test --test-name-pattern="installed package finds" packages/effect-ci/package.test.ts
+      - run: echo "NODE_24=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+      - run: node packages/effect-ci/dist/effect-ci.js --version
+      - run: node --test packages/cli/src/node-version.test.ts packages/cli/src/actions-push.test.ts
+      # The host is Worker code (Node.js 24, as workerd); only the CLI it answers runs on 22.19.
+      - run: EFFECT_CI_CLI_NODE="$(command -v node)" "$NODE_24" --test --test-name-pattern="$PUSH_TESTS" apps/effect-ci/src/git-endpoint-real-git.test.ts
+        env:
+          # ci push to the end: the waterfall (text and JSON), green and red, and in GitHub Actions.
+          PUSH_TESTS: "ci push ends with what its checks did|effect-ci push without a terminal"

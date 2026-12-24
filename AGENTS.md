@@ -58,13 +58,25 @@ instead of prose that describes a feature, using tabs to save space. Keep every
 comparison apples-to-apples: the same commands and inputs on both sides, with
 real numbers and the real reason for each difference.
 
+## Fastest checks after an edit
+
+Run the narrowest one that can fail, then widen:
+
+| After | Run | Takes |
+|---|---|---|
+| one file | `node_modules/.bin/oxlint --type-check path/to/file.ts` (also lists its known violations) | 1 s |
+| any edit | `node scripts/lint.ts` (types and lint of the whole repository) | 7–13 s |
+| a file with a test beside it | `node --test path/to/file.test.ts` | seconds |
+| the host's pages (`apps/effect-ci/repo-browser`) | `pnpm --dir apps/effect-ci build:repo-browser` (doesn't check types; `lint.ts` does) | 5–9 s |
+| before a pull request | `pnpm check` | about 5 minutes, nearly all of it the CLI tests |
+
 ## Effect lint
 
 `pnpm lint` checks types and lints in one Oxlint pass: TypeScript's errors, every Effect rule as
 an error, and our own bans on `throw` and `try` (`oxlint.config.ts`). `pnpm check` includes it.
 Violations that were already there are counted per file and rule in `lint-baseline/`, one file per
 package. It fails only where a file's count goes up, so a pull request doesn't touch the baseline.
-Tests and fixtures get only the type check for now. Until `strict` is on in `scripts/lint.ts`, a rule that
+Tests and fixtures get only the type check and the `mistakes` rules for now. Until `strict` is on in `scripts/lint.ts`, a rule that
 already has known violations only warns.
 
 - New code follows every rule: Schema instead of `JSON.parse`, tagged errors instead of

@@ -56,8 +56,7 @@ export const hostThings = async (login: Login, host: string, record: HostRecord,
     // A binding is a name: someone may have made another bucket by it since. It counts only where the state has nothing better.
     if (!record.bucketRules.length && !record.tearingDown && workerIsOurs && worker!.bindings!.some(binding => binding.type === "r2_bucket" && binding.bucket_name === `${host}-cache`)) return true
     if (record.tearingDown?.bucket !== undefined && record.tearingDown.bucket === bucket?.creation_date) return true
-    const { rules = [] } = await get<{ rules?: ReadonlyArray<{ id?: string }> }>(`/r2/buckets/${host}-cache/lifecycle`) ?? {}
-    return rules.some(({ id }) => id !== undefined && [...record.bucketRules, ...record.ids.map(bucketRule)].includes(id))
+    return (await rulesOf(get, host)).some(id => [...record.bucketRules, ...record.ids.map(bucketRule)].includes(id))
   }
   // The host's runs push these, and only its Worker says so. A repository without images is as good as none.
   const images = registry(login.accountId, host), runImagesAreOurs = workerIsOurs || record.tearingDown !== undefined
@@ -86,6 +85,33 @@ export const workerContainers = async (login: Login, host: string): Promise<Host
     get<ReadonlyArray<{ id: string; name: string; durable_objects?: { namespace_id?: string } }>>("/containers/applications")])
   const own = new Set(namespaces.filter(({ script }) => script === host).map(({ id }) => id))
   return applications.filter(({ durable_objects }) => own.has(durable_objects?.namespace_id ?? "")).map(({ id, name }) => ({ id, name }))
+}
+
+const rulesOf = async (get: ReturnType<typeof reader>, host: string): Promise<ReadonlyArray<string>> =>
+  ((await get<{ rules?: ReadonlyArray<{ id?: string }> }>(`/r2/buckets/${host}-cache/lifecycle`))?.rules ?? []).flatMap(({ id }) => id === undefined ? [] : [id])
+/** The ids of the lifecycle rules the task cache's bucket has now. */
+export const cacheRules = (login: Login, host: string) => rulesOf(reader(login, `Could not look at the bucket ${host}-cache. ${nothingChanged("teardown")}`), host)
+
+/** The host's images that its record has lost: an earlier version of its Worker started Containers from them. Only for a Worker shown
+ * to be the host's. The name alone is no proof: an image that no version names is left, and said to be. */
+export const workerImages = async (login: Login, host: string, record: HostRecord): Promise<HostRecord["containers"]> => {
+  const get = reader(login, `Could not look for the host's images. ${nothingChanged("teardown")}`), at = `/workers/scripts/${host}/versions`
+  const catalog = await registryCatalog(await registryCredential({ host: "registry.cloudflare.com", accountId: login.accountId, repository: "" }, login.token, ["pull"]))
+  const unknown = new Set(hostImageRepositories(login.accountId, host, catalog).map(repository => repository.slice(login.accountId.length + 1))
+    .filter(name => name !== `${host}-ci-images` && !record.containers.some(container => container.name === name)))
+  const found: Array<{ id: string; name: string }> = []
+  for (let page = 1; unknown.size; page++) {
+    const { items = [] } = await get<{ items?: ReadonlyArray<{ id: string }> }>(`${at}?per_page=100&page=${page}`) ?? {}
+    for (let index = 0; index < items.length && unknown.size; index += 10) {
+      const versions = await Promise.all(items.slice(index, index + 10).map(({ id }) => get<{ resources?: { script_runtime?: { containers?: ReadonlyArray<{ images?: Record<string, string> }> } } }>(`${at}/${id}`)))
+      for (const ref of versions.flatMap(version => version?.resources?.script_runtime?.containers ?? []).flatMap(({ images = {} }) => Object.values(images))) {
+        const [, name = ""] = new RegExp(`^registry\\.cloudflare\\.com/${login.accountId}/([^/@:]+)[@:]`).exec(ref) ?? []
+        if (unknown.delete(name)) found.push({ id: "", name })
+      }
+    }
+    if (items.length < 100) break
+  }
+  return found
 }
 
 /** Deletes a Container application of the host's that the state didn't have, if it's still there. */

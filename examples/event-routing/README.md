@@ -1,7 +1,7 @@
 # A workflow for any event
 
-A push runs checks. A Workers alert pages, and a flag going live posts to ntfy.
-Every other event runs nothing.
+A push runs checks. A Workers alert pages, and a flag going live is announced
+in your terminal. Every other event runs nothing.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
@@ -10,8 +10,9 @@ Every other event runs nothing.
 ```console
 $ EFFECT_CI_EVENT=push effect-ci run
 ✓ test
-$ NTFY_TOPIC=<your-topic> EFFECT_CI_EVENT=flag_changed \
+$ EFFECT_CI_EVENT=flag_changed \
   EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true,"delivery":"d1"}' effect-ci run
+🚩 new-checkout is live
 ✓ announce new-checkout
 $ EFFECT_CI_EVENT=slack_reaction EFFECT_CI_EVENT_PAYLOAD='{"reaction":"eyes","message":{"channel":"C1","ts":"1"}}' effect-ci run
 Nothing ran: no workflow handles slack_reaction.
@@ -40,8 +41,9 @@ Add a Notifications **generic webhook** destination:
 - Secret: the host's `EFFECT_CI_EVENTS_SECRET`
 
 Then send a Workers alert policy to that destination. Each alert becomes a
-`WorkersAlert` with `worker`, `alert` (the alert type), `url` and `text`. One
-alert is one run, so a resent alert doesn't run twice.
+`WorkersAlert` with `worker` (the policy's name when the alert doesn't name one
+Worker), `alert` (the alert type), `url` and `text`. One alert is one run, so a
+resent alert doesn't run twice.
 
 ## Your own events
 

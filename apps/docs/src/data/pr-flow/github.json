@@ -1,0 +1,523 @@
+{
+ "side": "github",
+ "format": 1,
+ "app": "examples/walkthrough with three ordinary steps (pnpm typecheck, pnpm test, pnpm build) and grafana/dashboard.json",
+ "times": "seconds after the push arrived; `upload` is what the push itself took before that; GitHub's job and step times have 1 s resolution",
+ "pullRequest": "https://github.com/ericclemmons/effect-ci-github-baseline/pull/78",
+ "workflow": "one job on ubuntu-latest, as people write it: checkout, pnpm/action-setup, setup-node with pnpm cache, pnpm install --frozen-lockfile, pnpm typecheck, pnpm test, pnpm build; push trigger points at the base branch",
+ "landing": "One squashed commit pushed to the base branch (same tree as the PR head), then the PR closed. GitHub's merge button does the same squash.",
+ "pushes": [
+  {
+   "label": "add feature",
+   "sha": "8dc1a35ebff571fe39ca5b1aa5997f48bbce087a",
+   "upload": 1.4,
+   "total": 28.6,
+   "run": {
+    "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51526394053"
+   },
+   "rows": [
+    {
+     "name": "app",
+     "kind": "job",
+     "queued": 3.6,
+     "start": 10.6,
+     "end": 28.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Set up job",
+     "job": "app",
+     "kind": "step",
+     "start": 11.6,
+     "end": 12.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 12.6,
+     "end": 12.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 12.6,
+     "end": 16.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 16.6,
+     "end": 19.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm install --frozen-lockfile",
+     "job": "app",
+     "kind": "step",
+     "start": 19.6,
+     "end": 20.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm typecheck",
+     "job": "app",
+     "kind": "step",
+     "start": 20.6,
+     "end": 20.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm test",
+     "job": "app",
+     "kind": "step",
+     "start": 20.6,
+     "end": 23.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm build",
+     "job": "app",
+     "kind": "step",
+     "start": 23.6,
+     "end": 26.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 26.6,
+     "end": 26.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 26.6,
+     "end": 26.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 26.6,
+     "end": 26.6,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Complete job",
+     "job": "app",
+     "kind": "step",
+     "start": 26.6,
+     "end": 26.6,
+     "status": "success",
+     "how": "ran"
+    }
+   ]
+  },
+  {
+   "label": "update the dashboard",
+   "sha": "b81eaf32dabcd9f3418e565d5f7c80db2185f815",
+   "upload": 1.6,
+   "total": 33.4,
+   "run": {
+    "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51526481219"
+   },
+   "rows": [
+    {
+     "name": "app",
+     "kind": "job",
+     "queued": 4.4,
+     "start": 14.4,
+     "end": 33.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Set up job",
+     "job": "app",
+     "kind": "step",
+     "start": 15.4,
+     "end": 16.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 16.4,
+     "end": 17.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 17.4,
+     "end": 20.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 20.4,
+     "end": 23.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm install --frozen-lockfile",
+     "job": "app",
+     "kind": "step",
+     "start": 23.4,
+     "end": 24.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm typecheck",
+     "job": "app",
+     "kind": "step",
+     "start": 24.4,
+     "end": 24.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm test",
+     "job": "app",
+     "kind": "step",
+     "start": 24.4,
+     "end": 27.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm build",
+     "job": "app",
+     "kind": "step",
+     "start": 27.4,
+     "end": 30.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 30.4,
+     "end": 30.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 30.4,
+     "end": 30.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 30.4,
+     "end": 30.4,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Complete job",
+     "job": "app",
+     "kind": "step",
+     "start": 30.4,
+     "end": 30.4,
+     "status": "success",
+     "how": "ran"
+    }
+   ]
+  },
+  {
+   "label": "update feature",
+   "sha": "71917cdd9126161aa048fc60b7810220eda65469",
+   "upload": 1.4,
+   "total": 26.2,
+   "run": {
+    "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51526539006"
+   },
+   "rows": [
+    {
+     "name": "app",
+     "kind": "job",
+     "queued": 5.2,
+     "start": 11.2,
+     "end": 26.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Set up job",
+     "job": "app",
+     "kind": "step",
+     "start": 11.2,
+     "end": 12.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 12.2,
+     "end": 13.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 13.2,
+     "end": 16.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 16.2,
+     "end": 18.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm install --frozen-lockfile",
+     "job": "app",
+     "kind": "step",
+     "start": 18.2,
+     "end": 19.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm typecheck",
+     "job": "app",
+     "kind": "step",
+     "start": 19.2,
+     "end": 20.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm test",
+     "job": "app",
+     "kind": "step",
+     "start": 20.2,
+     "end": 22.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm build",
+     "job": "app",
+     "kind": "step",
+     "start": 22.2,
+     "end": 24.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 24.2,
+     "end": 24.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 24.2,
+     "end": 24.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 24.2,
+     "end": 24.2,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Complete job",
+     "job": "app",
+     "kind": "step",
+     "start": 24.2,
+     "end": 24.2,
+     "status": "success",
+     "how": "ran"
+    }
+   ]
+  },
+  {
+   "label": "land",
+   "sha": "a8fd09c8145bd76466491ff6486858ed77ad3995",
+   "upload": 1.4,
+   "total": 27.9,
+   "run": {
+    "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51526609064"
+   },
+   "rows": [
+    {
+     "name": "app",
+     "kind": "job",
+     "queued": 1.9,
+     "start": 8.9,
+     "end": 27.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Set up job",
+     "job": "app",
+     "kind": "step",
+     "start": 9.9,
+     "end": 10.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 10.9,
+     "end": 11.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 11.9,
+     "end": 14.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 14.9,
+     "end": 18.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm install --frozen-lockfile",
+     "job": "app",
+     "kind": "step",
+     "start": 18.9,
+     "end": 19.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm typecheck",
+     "job": "app",
+     "kind": "step",
+     "start": 19.9,
+     "end": 19.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm test",
+     "job": "app",
+     "kind": "step",
+     "start": 19.9,
+     "end": 21.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Run pnpm build",
+     "job": "app",
+     "kind": "step",
+     "start": 21.9,
+     "end": 24.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/setup-node@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 24.9,
+     "end": 24.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run pnpm/action-setup@v4",
+     "job": "app",
+     "kind": "step",
+     "start": 24.9,
+     "end": 24.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Post Run actions/checkout@v7",
+     "job": "app",
+     "kind": "step",
+     "start": 24.9,
+     "end": 24.9,
+     "status": "success",
+     "how": "ran"
+    },
+    {
+     "name": "Complete job",
+     "job": "app",
+     "kind": "step",
+     "start": 24.9,
+     "end": 24.9,
+     "status": "success",
+     "how": "ran"
+    }
+   ]
+  }
+ ]
+}

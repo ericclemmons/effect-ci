@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
 import test from "node:test"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { approvalAnswer, approvalEventType } from "./worker.ts"
 
 const require = createRequire(import.meta.url)
@@ -25,13 +26,18 @@ const held = CI.step("held", function* () {
   yield* (yield* CI.Approval).request({ title: "Announce it?" });
   return did;
 });
+const slack = CI.step("ship", function* () {
+  const approval = yield* CI.Approval, asked = { summary: "3 commits, <!channel>", [CIInternal.slackChannel]: "#deploys" };
+  yield* approval.request({ title: "Ship to staging?", ...asked });
+  yield* approval.request({ title: "Ship to production?", ...asked });
+});
 const deploy = CI.step("deploy web", function* () {
   const approval = yield* CI.Approval;
   const first = yield* approval.request({ title: "Ship it?" });
   const second = yield* approval.request({ title: "Announce it?" });
   return { first, second };
 });
-export const Run = workflowEntrypoint((_, { ref }) => CI.workflow("release", function* () { return yield* ref === "refs/heads/held" ? held : deploy; }), { cache: false });
+export const Run = workflowEntrypoint((_, { ref }) => CI.workflow("release", function* () { return yield* ref === "refs/heads/held" ? held : ref === "refs/heads/slack" ? slack : deploy; }), { cache: false, slackToken: environment => environment.TOKEN });
 export default { async fetch(request, env, ctx) {
   const { op, id, type, payload, ref = "refs/heads/main" } = await request.json();
   if (op === "start") {
@@ -49,17 +55,22 @@ export default { async fetch(request, env, ctx) {
   return Response.json({ status: await run.status(), events });
 } };`
 
-const host = async () => {
+const host = async (slack?: (method: string, body: { readonly blocks: ReadonlyArray<object> }) => object, token = "xoxb-host") => {
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: worker },
     bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:workers", "node:*"] })
   return new Miniflare({ workers: [{ config: { name: "approval-answers", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
     exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Run: { type: "workflow", name: "approval-answers-run" } },
-    env: { EFFECT_CI_DETAILS_URL: { type: "text", value: "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/{id}" } },
-  } }] })
+    env: { EFFECT_CI_DETAILS_URL: { type: "text", value: "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/{id}" },
+      EFFECT_CI_RUN_URL: { type: "text", value: "https://my-host.example.workers.dev/runs/{id}" },
+      ...(slack && token ? { TOKEN: { type: "text", value: token } } : {}) },
+  }, ...(slack ? { dev: { outboundService: { type: "fetcher", handler: async (request: Request) => {
+    assert.equal(request.headers.get("authorization"), "Bearer xoxb-host")
+    return Response.json(slack(new URL(request.url).pathname.split("/").at(-1)!, await request.json()))
+  } } } } : {}) }] })
 }
 
-interface Seen { status: { status: string; output?: unknown; error?: { message: string } }; events: Array<{ type: string; stepName?: string; eventType?: string; output?: unknown }> }
+interface Seen { status: { status: string; output?: unknown; error?: { message: string } }; events: Array<{ type: string; stepName?: string; eventType?: string; timestamp?: number; output?: unknown }> }
 
 test("an approval is answered by its own event: nothing in it is a yes, \"no\" is a no, anything else still waits", { timeout: 60_000 }, async t => {
   const runtime = await host()
@@ -83,13 +94,16 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const asked = await until("yes", waiting(1))
   const [first] = waits(asked)
   assert.match(first!, /^approve-deploy-web-[0-9a-f]{8}$/, "a person can read what it approves")
-  assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/dash\.cloudflare\.com\/\?to=\/:account\/workers\/workflows\/my-host\/instance\/yes"/)
-  assert.ok(JSON.stringify(asked.events).includes(JSON.stringify({ type: first, workflow: "approval-answers-run", instance: "yes" })), "who follows the run learns the event that answers it")
+  assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/my-host\.example\.workers\.dev\/runs\/yes"/, "its links go to the host's own page")
+  // What `ci approve` reads: the question, open until it is answered.
+  const open = (seen: Seen) => CIInternal.runQuestions(seen.events).map(({ requestId, answeredAt }) => [typeof requestId, answeredAt === undefined])
+  assert.deepEqual(open(asked), [["string", true]])
 
   // Unclear: still the same question, and the run says so.
   await call({ op: "send", id: "yes", type: first, payload: { decision: "maybe" } })
   const still = await until("yes", waiting(2))
   assert.deepEqual(waits(still), [first, first])
+  assert.deepEqual(open(still), [["string", true]])
   assert.match(JSON.stringify(still.events), /That was no answer to .*Ship it\?.* so it still waits/)
 
   // Sent twice, with nothing in it: the second never answers the next question.
@@ -98,6 +112,10 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const next = await until("yes", waiting(3))
   const second = waits(next)[2]!
   assert.notEqual(second, first)
+  assert.deepEqual(open(next).map(([, waits]) => waits), [false, true])
+  // Once, with who gave it: what a push says about an answer from elsewhere.
+  assert.deepEqual(next.events.flatMap(({ type, stepName, output }) => type === "step_completed" && stepName!.startsWith("approval:answered:") ? [(output as { answered: { decision: string; actor: string } }).answered] : [])
+    .map(({ decision, actor }) => [decision, actor]), [["approved", "someone signed in to Cloudflare"]])
   await call({ op: "send", id: "yes", type: second, payload: { decision: "approved", actor: "ada" } })
   const done = await until("yes", seen => seen.status.status === "complete")
   assert.match(JSON.stringify(done.status.output), /"title":"Ship it\?","summary":"","after":0,"status":"approved".*"title":"Announce it\?","summary":"","after":0,"status":"approved"/)
@@ -153,4 +171,51 @@ test("an approval's event names its step, and two questions never share one", as
     "approve-release", "approve", `approve-${"long-".repeat(16).slice(0, -1)}`])
   assert.equal(new Set(types).size, types.length)
   for (const type of types) assert.match(type, /^[A-Za-z0-9_-]{1,100}$/)
+})
+
+test("a question with a Slack channel is one message there: its button opens the run's page, and the message then says who answered", { timeout: 60_000 }, async t => {
+  const sent: Array<{ method: string; channel?: string; ts?: string; text?: string; blocks: ReadonlyArray<object> }> = []
+  let refuse = false
+  const follow = async (runtime: Awaited<ReturnType<typeof host>>, id: string) => {
+    const call = async (body: object): Promise<Seen> => (await runtime.dispatchFetch("https://host.invalid", { method: "POST", body: JSON.stringify(body) })).json()
+    const waits = (seen: Seen) => seen.events.filter(event => event.type === "wait_started").map(event => event.eventType!)
+    await call({ op: "start", id, ref: "refs/heads/slack" })
+    for (const [index, payload] of [{ decision: "approved", actor: "ada@example.com" }, { decision: "no", actor: "an agent token" }].entries()) {
+      let seen = await call({ op: "see", id })
+      for (let tries = 0; waits(seen).length <= index && tries < 40; tries++) seen = await call({ op: "see", id })
+      await call({ op: "send", id, type: waits(seen)[index], payload })
+    }
+    let seen = await call({ op: "see", id })
+    for (let tries = 0; seen.status.status !== "errored" && tries < 40; tries++) seen = await call({ op: "see", id })
+    return seen
+  }
+  const runtime = await host((method, body) => {
+    sent.push({ method, ...body })
+    return refuse ? { ok: false, error: "not_in_channel" } : { ok: true, channel: "C0123", ts: `1.${method === "chat.update" ? (body as { ts?: string }).ts!.slice(2) : sent.length}` }
+  })
+  t.after(() => runtime.dispose())
+  await follow(runtime, "slack")
+  const plain = (text: string) => ({ type: "plain_text", text, emoji: false })
+  const from = "shop · slack · aaaaaaa", page = "https://my-host.example.workers.dev/runs/slack"
+  assert.deepEqual(sent.map(({ method, channel, ts, text }) => [method, channel, ts, text]), [
+    ["chat.postMessage", "#deploys", undefined, `Ship to staging? (${from})`],
+    ["chat.update", "C0123", "1.1", `Approved by ada@example.com: Ship to staging? (${from})`],
+    ["chat.postMessage", "#deploys", undefined, `Ship to production? (${from})`],
+    ["chat.update", "C0123", "1.3", `Rejected by an agent token: Ship to production? (${from})`],
+  ])
+  const [asked, answered] = sent
+  assert.deepEqual(asked!.blocks, [
+    { type: "header", text: plain("Ship to staging?") }, { type: "section", text: plain("3 commits, <!channel>") },
+    { type: "actions", elements: [{ type: "button", text: plain("Review"), url: page, action_id: "review" }] },
+    { type: "context", elements: [plain(from)] }])
+  assert.deepEqual(answered!.blocks[2], { type: "section", text: plain("Approved by ada@example.com") }, "its button is gone")
+
+  // Slack that takes nothing: the run goes on, and says why.
+  refuse = true
+  const refused = await follow(runtime, "refused")
+  assert.match(JSON.stringify(refused.events), /Slack took no message for #deploys: not_in_channel/)
+  assert.match(refused.status.error!.message, /rejected by an agent token/)
+  const without = await host(() => assert.fail("no request without a token"), "")
+  t.after(() => without.dispose())
+  assert.match(JSON.stringify((await follow(without, "unset")).events), /ci secrets set SLACK_BOT_TOKEN --host slack\.com/)
 })

@@ -15,6 +15,7 @@ $ effect-ci plan
 CI plan: my-worker
 Environment: development
 
+▸ Push to main
 ○ install
   $ npm ci
 ○ build depends on install
@@ -28,7 +29,28 @@ Environment: development
   $ npm test
 ○ smoke depends on deploy after lint, test
   $ npm run smoke
+
+▸ Push to another branch
+○ install
+  $ npm ci
+○ build depends on install
+  $ npm run build
+○ lint depends on install
+  $ npm run lint
+○ test depends on install
+  $ npm test
+
+▸ Pull request
+  same as Push to another branch
+
+▸ Merge queue
+  same as Push to another branch
+
+▸ Schedule
+  same as Push to another branch
 ```
+
+The push to `main`, as a graph:
 
 ```mermaid
 flowchart LR
@@ -167,7 +189,8 @@ Environment: development
 
 `CI.all([...])` starts every action at once and returns their results in the
 same order. A record works too: `CI.all({ test: test(), build: build() })`
-returns `{ test, build }`. Whatever you yield next waits for all of them, so
+returns `{ test, build }`. Whole workflows work as well: `CI.all([checks, release])`
+runs a step both ask for once. Whatever you yield next waits for all of them, so
 the result can gate a deploy:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source {2}")
@@ -185,6 +208,27 @@ Error [CI_WORKFLOW_FAILED]: 2 steps failed:
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'lint'
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'test'
 ```
+
+To deploy more than one build, give each deploy its own build and list the deploys
+in the workflow. On a host each then gets its own Container:
+[Deploy two environments](../../examples/workers-deploy/README.md#deploy-two-environments).
+
+Actions that one action uses share its folder, and so do actions made while the
+workflow runs. On a host they take turns, each with the actions it uses. If an
+unrelated action changed a file that the next one needs, the run fails and names
+both. Four things it doesn't notice:
+
+- Leftovers: `dist` may still hold files of an earlier build. Let each build empty it.
+- Files a build generates into `node_modules`.
+- A file from your repository that an unrelated action changed.
+- Files outside the project, like `/tmp`, and commands started together inside one
+  action, like `a & b`.
+
+Start a server in the command that needs it (`node server.js & npm test`): as an
+action of its own it never ends, so the run fails after ten silent minutes.
+
+On your own machine every action shares one folder, and they run at the same time.
+Deploy one at a time there.
 
 Two options change this:
 
@@ -209,13 +253,14 @@ filesystem depends on the runner.
 
 ## when
 
-An `if` decides at run time, so the plan shows only the branch that was taken.
-`deploy.pipe(CI.when(condition))` puts the condition in the plan instead:
+The plan of an `if` shows what each event runs, not why.
+`deploy.pipe(CI.when(condition))` puts the condition in the plan too:
 
 [Deploy on main](../../examples/ordered-deploy/.agents/ci.ts "source {6}")
 
 ```console
 $ effect-ci plan
+▸ Push to main
 …
 ○ deploy depends on deploy backend, deploy frontend
   if: ref in [refs/heads/main]
@@ -234,6 +279,7 @@ only `announce`, with no checkout:
 
 ```console
 $ EFFECT_CI_EVENT=flag_changed EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true}' effect-ci run
+🚩 new-checkout is live
 ✓ announce new-checkout
 $ EFFECT_CI_EVENT=push effect-ci run
 ✓ test

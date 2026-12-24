@@ -1,6 +1,7 @@
-import { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit, nothingMore } from "@effect-ci/ci/supersede"
+import { answeredByHost, gitPhrases, gitQuestions, harmlessSettings, harmlessVariables, namesCommit, nothingMore } from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { linkFollower } from "@effect-ci/ci/trace"
+import { dockerRan } from "./docker-ran.ts"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
 export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}
@@ -14,7 +15,7 @@ const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => 
  * What stays unknown leaves the trace `incomplete`.
  */
 const program = String.raw`
-import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFile, execFileSync } from "node:child_process"; import { promisify } from "node:util"; import { pathToFileURL } from "node:url"
+import fs from "node:fs"; import http from "node:http"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFile, execFileSync } from "node:child_process"; import { promisify } from "node:util"; import { pathToFileURL } from "node:url"
 ${"${follower}"}
 // What it spends its time on, for "ci profile" (as branch-supersede.ts writes it): each since the one before.
 let since = Math.round(performance.timeOrigin)
@@ -27,6 +28,7 @@ const ask = (program, args) => { const said = promisify(execFile)(program, args,
 const list = async said => (await said).split("\0").filter(Boolean)
 const inCommit = ask("git", ["ls-tree", "-r", "-z", "--full-tree", commit]), noLonger = ask("git", ["diff-index", "--name-only", "--diff-filter=D", "-z", commit])
 const settings = ask("/usr/bin/git", ["config", "--list", "--name-only"])
+const docker = process.platform === "linux" && dockerRan(fs, http, process.env, file + ".before")
 const lstat = at => { try { return fs.lstatSync(at, { throwIfNoEntry: false }) } catch (error) { if (error.code !== "ENOTDIR") throw error } }
 let follow, removed
 // The commit's folders.
@@ -91,7 +93,8 @@ const answersOf = async () => {
   // Settings can include any file, Git's own HEAD too. So it read the usual ones, as they are now, and they include nothing.
   const { HOME, XDG_CONFIG_HOME } = process.env, isSettings = /\/(\.gitconfig|git\/config)$/
   const usual = [HOME + "/.gitconfig", (XDG_CONFIG_HOME || HOME + "/.config") + "/git/config"]
-  if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
+  // One it looked for elsewhere, as a check with a HOME of its own does, says nothing when there is none.
+  if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name) && lstat(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
   try { if (/^include/im.test(await settings)) return putBack(byGit) } catch { return putBack(byGit) }
   // No tracked file differs from the commit's, nor did this command write one and put it back.
   let clean
@@ -99,7 +102,8 @@ const answersOf = async () => {
   const unchanged = () => { try { return clean ??= said("diff", "HEAD", "--no-ext-diff", "--name-only") === "" && !said("ls-files", "-z").split("\0").some(name => name && wroteHere.has(name)) } catch { return clean = false } }
   const wroteHere = new Set(wrote.flatMap(name => own.filter(at => name.startsWith(at)).map(at => name.slice(at.length))))
   // What it asked: one of the questions, or a phrase that asks one or more of them.
-  const answers = {}, asks = ({ asked: [program, ...args], variables }) => program !== git || variables.some(name => !harmlessVariables.includes(name)) ? undefined
+  const plain = args => args[0] === "-c" && harmlessSettings.includes(args[1]) ? plain(args.slice(2)) : args
+  const answers = {}, asks = ({ asked: [program, ...given], variables }, args = plain(given)) => program !== git || variables.some(name => !harmlessVariables.includes(name)) ? undefined
     : phrases.find(phrase => JSON.stringify(phrase.arguments) === JSON.stringify(args) && (!phrase.empty || unchanged()))?.asks
   // With the commit's name, anything else that reads Git's history finds its message, its author and what came before it.
   const history = byGit.some(read => !asks(read)) || [...trace.reads, ...trace.readDirs].some(name => follow(path.resolve(name)).paths.some(at => /^\.git\/objects(\/|$)/.test(data(at) ?? "")))
@@ -120,6 +124,8 @@ else try {
   if (reason) trace.incomplete = reason
   else {
     await answersOf()
+    if (await docker) trace.docker = true
+    mark("node: what Docker ran")
     const real = fs.realpathSync(root), links = new Set()
     const named = name => name === real ? root : name.startsWith(real + "/") ? root + name.slice(real.length) : name
     const all = (list, paths) => [...new Set(list.flatMap(name => {
@@ -142,7 +148,7 @@ mark("node: where its paths lead, and what it asked Git")
 fs.writeFileSync(file, JSON.stringify(trace))
 if (next && fs.existsSync(next)) await import(pathToFileURL(next))
 mark("node: its record")`.replace("${follower}", () => `${linkFollowerSource}
-const questions = ${JSON.stringify(gitQuestions)}, phrases = [...Object.keys(questions).map(question => ({ asks: [question], arguments: questions[question] })), ...${JSON.stringify(gitPhrases)}], answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}`)
+const questions = ${JSON.stringify(gitQuestions)}, phrases = [...Object.keys(questions).map(question => ({ asks: [question], arguments: questions[question] })), ...${JSON.stringify(gitPhrases)}], answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessSettings = ${JSON.stringify(harmlessSettings)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}, dockerRan = ${String(dockerRan)}`)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 /** Follows the links in `trace`, whatever the check's own result was. `commit` and `next` are shell words: what was checked out when

@@ -21,32 +21,53 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { before, commandPrinted, grantedSecrets, heldApproval, uncached, type HeldApproval } from "./uncached.ts"
+export { before, commandPrinted, givenAnswers, grantedSecrets, heldApproval, slackChannel, uncached, type HeldApproval } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics, namesFailure, ownExitCode, plainText, unprefixed } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
 export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"
+import { slackChannel } from "./uncached.ts"
 /** The Slack run card the hosted GitHub app and effect-ci/slack share. */
 export { SlackCard }
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import type { FailedCheck } from "./plan-checks.ts"
+import type { Services } from "./provided.ts"
 export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
+import { answerCommand, type Asked } from "./answer-command.ts"
+export { answerCommand, type Asked } from "./answer-command.ts"
 import * as StepReplay from "./step-replay.ts"
+export { modules } from "./step-replay.ts"
 import * as Trace from "./trace.ts"
+import { onHost } from "./step-environment.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
-export { hideVariables, startedWith } from "./event-inputs.ts"
-export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
+export { turboGoals, turboProject, type TurboGoals, type TurboManifest } from "./turbo-graph.ts"
+export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
+export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
+export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
+export { givenSteps, startsBody } from "./given-services.ts"
 
+/** What came of piping a step (`deploy.pipe(Effect.provide(…))`), with that step and what it was piped through. */
+export const pipedSteps = new WeakMap<object, { readonly step: object; readonly through: ReadonlyArray<(self: unknown) => unknown> }>()
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
 /** `inline`: the workflow makes it while it runs, so it may hold what an earlier step returned. */
-export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean }
+export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean
+  /** What the project provides to it where the workflow first asks for it, whether it provides anything there or later, and the
+   * fields of the event its code used until then. */
+  readonly services: Services; readonly provided: boolean; readonly used: ReadonlyArray<string> }
+/** The one step ci.ts made with an id while it loaded. Undefined where it made more: the event may pick. */
+export const loadedSteps = new Map<string, Effect.Effect<unknown, unknown, any> | undefined>()
 /** Gathers every step a plan asks for, by id: exactly the one the workflow yields, exported or not. */
 export const StepsAsked = Context.Reference<Map<string, AskedStep> | undefined>("@effect-ci/StepsAsked", { defaultValue: () => undefined })
+/** While `id` runs by itself, the code that provides services to it stays where it asked for it: what a layer holds open is
+ * open until `over` ends. `ready`: nothing else has to be found after it. */
+export const StepReached = Context.Reference<{ readonly id: string; readonly ready: () => boolean; readonly over: Effect.Effect<void> } | undefined>("@effect-ci/StepReached", { defaultValue: () => undefined })
+/** The services each step gets, by id, when a run asks for it away from the workflow's code. Others get what is around them. */
+export const StepServices = Context.Reference<ReadonlyMap<string, Services>>("@effect-ci/StepServices", { defaultValue: () => new Map() })
 /** A host asks a plan which checks to run, given those that failed. Undefined: nobody asks. */
 export const ChecksAsked = Context.Reference<ReadonlyArray<FailedCheck> | undefined>("@effect-ci/ChecksAsked", { defaultValue: () => undefined })
 /** How `effect-ci run` ends on a host when its step failed itself, when one the workflow asks for before it did (`--needs`),
@@ -56,6 +77,9 @@ export const checkExit = { own: 105, needed: 106, prerequisite: 107 } as const
 /** How long a host lets the workflow's code take to plan. */
 export const PlanLimit = Context.Reference<number>("@effect-ci/PlanLimit", { defaultValue: () => 60_000 })
 export const StepsNeeded = Context.Reference<{ readonly ids: ReadonlyArray<string>; readonly failed: () => void }>("@effect-ci/StepsNeeded", { defaultValue: () => ({ ids: [], failed: () => {} }) })
+/** The step an export pipes through something. */
+export const pipedStep = (value: unknown): Effect.Effect<unknown, unknown, any> | undefined =>
+  typeof value === "object" && value !== null ? pipedSteps.get(value)?.step as Effect.Effect<unknown, unknown, any> | undefined : undefined
 /** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
 export const exportNames = new WeakMap<object, string>()
 /** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */
@@ -74,6 +98,8 @@ export class WorkflowPlanError extends Error {
     super(message)
   }
 }
+/** ci.ts limits or repeats a step from outside it, which counts for nothing where a host runs the step by itself. */
+export class LimitAroundStep extends WorkflowPlanError {}
 
 /**
  * Selects the requested nodes and everything that transitively consumes them.
@@ -201,24 +227,61 @@ export const undoVariable = "EFFECT_CI_UNDO"
 /** The `git push` progress line a host writes when the pushed run waits for
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
+/** The host's line that one of those was answered: its `url`, and what to say (`answeredLine`). */
+export const pushAnsweredMarker = "::effect-ci-push-answered::"
+/** A yes, and who gave it. A no needs no line: its step's own says `rejected by <who>`. */
+export const answeredLine = (title: string, actor: string): string => `Approved by ${actor}: ${title}`.replace(/[\r\n]+/g, " ")
 
-/** The Workflow event that answers a waiting run: what `cf`, with a person's own Cloudflare sign-in, sends for them.
- * It needs a `--body`: without one, Cloudflare answers 400. */
-export interface ApprovalEvent { readonly type: string; readonly workflow: string; readonly instance: string }
-/** What passes on a person's yes.
- * Nothing for a value that isn't a plain name: the command is there to be copied into a shell. */
-export const approvalYes = (event: ApprovalEvent | undefined): string | undefined =>
-  !event || ![event.type, event.workflow, event.instance].every(name => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) ? undefined
-    : `cf workflows instances events send ${event.type} --workflow-name ${event.workflow} --instance-id ${event.instance} --body '{"decision":"yes"}'`
-/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their yes. */
-export const approvalEventLines = (event: ApprovalEvent | undefined): ReadonlyArray<string> => {
-  const yes = approvalYes(event)
-  return yes === undefined ? [] : [
-    "🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:",
-    `   ${yes}`,
-    `   After their no, the same with "no".`,
-    "   Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.",
-  ]
+/** The one question a command answers: this request, of this run. Another run of the same commit may ask the same, or something else. */
+export const questionCode = (run: string, requestId: string): string => createHash("sha256").update(`${run}\n${requestId}`).digest("hex").slice(0, 6)
+
+/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their answer. */
+export const answerLines = (asked: Asked): ReadonlyArray<string> => [
+  "🤖 A person decides: ask them, and don't answer for them.",
+  `   Only after their yes: ${answerCommand("approve", asked)}   (their no: ${answerCommand("reject", asked)})`,
+  "   Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.",
+]
+
+/** A question a hosted run asked, read from the run's events. */
+export interface RunQuestion {
+  readonly requestId: string
+  readonly stepId: string
+  readonly title: string
+  /** When its answer came. Without one it still waits, unless the run ended. */
+  readonly answeredAt?: number
+  readonly answer?: { readonly decision: "approved" | "rejected"; readonly actor: string }
+}
+/** Every question in a run's events, in the order they were asked (github-cloudflare's approval handler asks them). */
+export const runQuestions = (events: Iterable<{ readonly type?: string; readonly stepName?: unknown; readonly timestamp?: number; readonly output?: unknown }>): ReadonlyArray<RunQuestion> => {
+  const questions = new Map<string, RunQuestion>()
+  for (const { type, stepName, timestamp, output } of events) {
+    if (typeof stepName !== "string") continue
+    // After `<image>:` in a project's own image.
+    const [, asked, name] = /^(?:(?!approval:)[^:["]+:)?approval:(request:|answered:)?(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) ?? []
+    if (name === undefined) continue
+    if (asked) {
+      if (type !== "step_completed") continue
+      let value = output
+      if (typeof value === "string") { try { value = JSON.parse(value) } catch { continue } }
+      if (asked === "answered:") {
+        const { requestId, decision, actor } = (value as { answered?: { readonly requestId?: unknown; readonly decision?: unknown; readonly actor?: unknown } } | null)?.answered ?? {}, question = questions.get(name)
+        if (question?.requestId === requestId && (decision === "approved" || decision === "rejected") && typeof actor === "string")
+          questions.set(name, { ...question!, answeredAt: question!.answeredAt ?? timestamp ?? 0, answer: { decision, actor } })
+        continue
+      }
+      const { requestId, stepId, title } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
+      if (typeof requestId !== "string" || typeof stepId !== "string" || typeof title !== "string") continue
+      questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " ") })
+      continue
+    }
+    const question = questions.get(name)
+    if (!question) continue
+    // Something unclear ends a wait too: then another one starts, and it is open again.
+    const { answeredAt: _, ...open } = question
+    if (type === "wait_started") questions.set(name, open)
+    if (type === "wait_completed") questions.set(name, { ...open, answeredAt: timestamp ?? 0 })
+  }
+  return [...questions.values()]
 }
 
 /** The names of the host images a run builds, each cut from a SHA-256: a project's `CI.image`, and its
@@ -278,6 +341,8 @@ export const packageCacheEnvironment: Readonly<Record<string, string>> = {
 /** The same for every step, install and plan on every host. A change here is a new image, and runs every check again. */
 export const constantEnvironment: Readonly<Record<string, string>> = {
   CI: "true", LANG: "C.UTF-8", TZ: "UTC", TERM: "dumb",
+  // Who every host runs a project's commands as (uid 1000), in the variables GitHub's machines set. HOME is the image's.
+  USER: "node", LOGNAME: "node", SHELL: "/bin/bash",
   // Some tools ask Git for the commit to send it: a check that reads the commit would run again on every one.
   DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1",
   ...packageCacheEnvironment,
@@ -312,6 +377,11 @@ export const WorkflowModule = Context.Reference<() => string | undefined>(
 
 /** What a run will do and ask, as far as it is known without running any of its code, for its notifiers. The CLI, which can parse the workflow's files, provides it. */
 export const ReadStepsAhead = Context.Reference<(event: Event) => ReadonlyArray<StepAhead> | undefined>("@effect-ci/ReadStepsAhead", { defaultValue: () => () => undefined })
+
+/** A step whose files a host keeps from an earlier run (kept-build.ts). `open` puts them in the checkout and returns what it and the steps it
+ * used returned. Without `open` it runs. `sameVariables`: no code but the loading of ci.ts set one. `said`: which of the two, and why. The CLI provides it. */
+export interface BroughtStep { readonly id: string; readonly said: string; readonly open?: () => ReadonlyMap<string, unknown>; readonly sameVariables?: () => boolean }
+export const Brought = Context.Reference<BroughtStep | undefined>("@effect-ci/Brought", { defaultValue: () => undefined })
 
 /**
  * Why a step can't be reused for a variable: its source uses one the workflow's code changes while it runs,
@@ -359,6 +429,10 @@ export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unkno
 
 /** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
 export const callsName = "EFFECT_CI_CALLS"
+/** The memory the Container of a host's check started with, in MiB. The host only says it to its CLI: it is no input of a check. */
+export const containerMemoryName = "EFFECT_CI_CONTAINER_MIB"
+/** What a host's CLI says when it has to look at the checkout under its own trace (folder-look.ts). Tests fail on it. */
+export const noHelper = "effect-ci: folder-look-main.js is missing beside the CLI, so this check counts every file as read and runs again after any change. Install effect-ci again"
 /** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */
 export type Why =
   /** The first is the one that decided. `fileCount`: how many changed, once the step's own record says so. */
@@ -379,16 +453,32 @@ export const recordCalls = (write: (line: string) => void) => { const before = c
 export interface ScriptPart { readonly name: string; readonly start?: number; readonly end?: number }
 /** What a call's command runs: the script's text, the file it is in (none: the command itself is the script), and its commands, if there are several. */
 export interface CallScript { readonly text: string; readonly file?: string; readonly parts?: ReadonlyArray<ScriptPart> }
+/** A task another tool ran, as Turborepo does, and how it ended. `of`: how many there are, as a long list is cut. */
+export interface CallTask { readonly id: string; readonly result: "passed" | "failed" | "reused" | "not run"; readonly of: number }
 /** Whether anyone reads the calls: following a command's processes is only for them. */
 export const callsRead = () => calls.write !== undefined
 /** One call's name, time and step, never its output. `name` and `script` hold no secret: the caller has redacted them. */
-export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string, script?: CallScript) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId]), ...(script && stepId !== undefined ? [script] : [])])}\n`) }
+export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string, script?: CallScript, task?: CallTask) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId]), ...(script && stepId !== undefined ? [script] : task ? [null] : []), ...(task ? [task] : [])])}\n`) }
 export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.why = why }
 export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
 /** A step passed and its pass can't be reused: why, for the next run that asks. */
 export const recordNotKepts = (notKept: (stepId: string, reason: string) => void) => { calls.notKept = notKept }
 /** Why a step's pass isn't kept for the next run; "" when that isn't certain. */
 export const recordNotKept = (stepId: string, reason: string) => { calls.notKept?.(stepId, reason) }
+/** On a host a step gets this instead of the secret's value (apps/effect-ci/src/secret-proxy.ts `secretPlaceholder`). */
+const placeholderOf = (value: string): string | undefined => /^effect-ci-secret-(\w+)-end$/.exec(value)?.[1]
+/** `files` hold the placeholder of a secret, where a reader may expect its value. A fact, not a failure: an `.npmrc` works like that. */
+export const placeholderNote = (value: string, files: ReadonlyArray<string>): string | undefined => {
+  const name = placeholderOf(value), more = files.length - 2
+  if (name === undefined || !files.length) return undefined
+  const shown = files.slice(0, 2).map(file => file.replace(/\s+/g, " ")).join(more > 0 ? ", " : " and ")
+  return `⚠ ${shown}${more > 0 ? ` and ${more} more` : ""} ${files.length > 1 ? "contain" : "contains"} the placeholder of ${name}, not its value. ` +
+    "If this ends up in the browser, it isn't a secret: put the value in a file of the project, such as .env.production, or write it in the command."
+}
+/** Those notes, in what a check printed: for people only, as any command can print one. */
+export const placeholderNotes = (printed: string): ReadonlyArray<string> =>
+  [...new Set([...printed.matchAll(/⚠ (.*?contains? the placeholder of \w+, not its value\..*)/g)].map(([, note]) => note!.slice(0, 500)))].slice(0, 10)
+
 /** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
 export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
 
@@ -414,6 +504,22 @@ export const planCheckMarker = "EFFECT_CI_PLAN_CHECK=1"
 /** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
 export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"
 
+/** In a host check's command, after `alwaysCheckMarker`: which step makes it run every time, for people. */
+export const alwaysCheckWhy = "EFFECT_CI_ALWAYS_WHY="
+
+/** In a host check's command: the file its host wrote what the run's questions answered to, by step id. Those steps
+ * don't run again there: they return it. */
+export const answersVariable = "EFFECT_CI_ANSWERS"
+/** In a question's own command: the file its host reads the step's answer from (`Answer`). */
+export const answerVariable = "EFFECT_CI_ANSWER"
+
+/** Lines of a host check's command for its Container's Object: a hash of all its commands, when a later run may use the files it writes,
+ * and the check it starts with, whose files may be brought (`brought`). */
+export const keptWorkMark = "# effect-ci keeps "
+export const broughtMark = "# effect-ci brings "
+/** What the CLI is told of that step, as JSON: `path`, the packed files, and `said`, where they come from; or `no`, why it runs. */
+export const broughtVariable = "EFFECT_CI_BROUGHT"
+
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */
 export const approvalCheckMarker = "EFFECT_CI_APPROVAL_CHECK=1"
@@ -424,6 +530,9 @@ export const workflowDefinitions = new WeakSet<object>()
 /** The notifier layers each workflow was given with `CI.provide`. */
 export const workflowNotifiers = new WeakMap<object, ReadonlyArray<NotifierLayer>>()
 
+/** The channel of a workflow's `Slack.layer`. A host posts its questions there itself: its steps have no token. */
+export const slackChannelOf = (workflow: Workflow<unknown>): string | undefined =>
+  notifiersOf(workflow).map(layer => (layer as NotifierLayer & { readonly [slackChannel]?: string })[slackChannel]).find(Boolean)
 export const notifiersOf = (workflow: Workflow<unknown>): ReadonlyArray<NotifierLayer> =>
   workflowNotifiers.get(workflow) ?? []
 
@@ -563,9 +672,13 @@ const statusSymbol = (status: PlanNode["status"]) => status === "complete" || st
   ? "–"
   : "○"
 
+/** It ran nothing but Vite+ tasks, and Vite+ took all of them from its cache. */
+export const toolReused = (status: PlanNode["status"], tasks: PlanNode["tasks"]): boolean =>
+  status === "complete" && !!tasks && tasks.reused === tasks.total && !tasks.otherCommands
+
 /** What a step's summary line says it reused: the whole step, or some of the Vite+ tasks it ran. */
 const reusedWork = ({ status, tasks }: PlanNode): string =>
-  status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
+  status === "reused" || toolReused(status, tasks) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
 
 /** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */
@@ -614,6 +727,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
         lines.push(`  if: ${formatCondition(node.condition)}`)
       }
       if (plan.mode === "plan" && segment === final) {
+        if (node.always) lines.push("  always runs")
         if (node.secrets.length > 0) {
           lines.push(`  secrets: ${node.secrets.join(", ")}`)
         }
@@ -627,21 +741,23 @@ export const formatPlan = (plan: WorkflowPlan): string => {
         for (const entry of segment.commands) {
           // A command in the directory you ran from needs no cwd line; any other shows its path from here.
           const cwd = relative(process.cwd(), entry.cwd)
-          lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
+          // `web#build` names its package.
+          lines.push(`  $ ${entry.command}`, ...(cwd && node.tool !== "turborepo" ? [`    cwd: ${cwd}`] : []))
         }
       }
     })
   }
+  if (plan.mode === "plan" && !onHost() && plan.nodes.some((node) => node.tool === "turborepo"))
+    lines.push("", "On a push, Turborepo's tasks are one check on one machine: each one's result shows when it ends")
 
   return lines.join("\n")
 }
 
-/** Smallest and largest `memory` a step may ask for, in MiB. */
+/** Smallest and largest memory a Container may be asked for with, in MiB. */
 export const memoryLimits = { min: 1024, max: 12288 } as const
 
-/** A step's `memory` in MiB, within `memoryLimits`; undefined when it asks for none. */
-export const memoryMib = (memory: `${number} GiB` | undefined): number | undefined => {
-  if (memory === undefined) return undefined
+/** `memory` in MiB, within `memoryLimits`. */
+export const memoryMib = (memory: `${number} GiB`): number => {
   const match = /^(\d+(?:\.\d+)?) GiB$/.exec(memory)
   if (!match) throw new Error(`memory must look like "4 GiB", not ${JSON.stringify(memory)}`)
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))

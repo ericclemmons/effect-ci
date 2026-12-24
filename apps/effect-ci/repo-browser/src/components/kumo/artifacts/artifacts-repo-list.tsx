@@ -47,6 +47,7 @@ import {
   statusOf,
   TITLE_CLASSES,
 } from "./artifacts-shared";
+import { useArtifactsSlots } from "./artifacts-slots";
 import type { ArtifactsRepo } from "./artifacts-types";
 import {
   DESCRIPTION_MAX_LENGTH,
@@ -345,12 +346,14 @@ function RepoRowSkeleton(index: number) {
 
 function RepoRow({ repo }: { repo: ArtifactsRepo }) {
   const { labels } = useArtifactsView();
-  return (
+  const { repoStatus: RepoStatus } = useArtifactsSlots();
+  // Effect CI: a repository opens on its commits, with their checks. The status links to its run, so it is beside the row's link.
+  const row = (
     <ArtifactsLink
-      to={{ namespace: repo.namespace, repo: repo.name }}
+      to={{ namespace: repo.namespace, repo: repo.name, tab: "commits" }}
       data-artifacts-row=""
       onKeyDown={onRowKeyDown}
-      className={cn(ROW_CLASSES, INTERACTIVE_ROW_CLASSES)}
+      className={cn(ROW_CLASSES, INTERACTIVE_ROW_CLASSES, RepoStatus && "min-w-0 flex-1 border-b-0")}
     >
       {/* Extra room before "Pushed …", so a long name or description never runs into it. */}
       <span className="mr-4 grid min-w-0 flex-1 gap-0.5 @min-[640px]/artifacts:mr-10">
@@ -364,16 +367,17 @@ function RepoRow({ repo }: { repo: ArtifactsRepo }) {
         )}
       </span>
       <span
-        className="shrink-0 text-xs whitespace-nowrap text-kumo-subtle @max-[640px]/artifacts:hidden"
+        className={cn("shrink-0 text-xs whitespace-nowrap text-kumo-subtle @max-[640px]/artifacts:hidden", RepoStatus && "w-36")}
         suppressHydrationWarning
       >
         {repo.last_push_at
           ? labels.pushed(labels.timeAgo(toMillis(repo.last_push_at)))
           : labels.noPushes}
       </span>
-      <CaretRightIcon className="size-3.5 shrink-0 text-kumo-subtle" />
+      {!RepoStatus && <CaretRightIcon className="size-3.5 shrink-0 text-kumo-subtle" />}
     </ArtifactsLink>
   );
+  return RepoStatus ? <div className="flex items-center border-b border-kumo-hairline">{row}<RepoStatus repo={repo.name} /></div> : row;
 }
 
 // =============================================================================

@@ -14,11 +14,13 @@ export interface HostStep {
   /** How long it waited for a free Container. */
   readonly waitMs?: number;
   /** Why it ran, or was reused, where the host knows (packages/cloudflare/src/branch-supersede.ts `Because`). */
-  readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly name?: string; readonly from?: string; readonly to?: string };
+  readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly is?: "new" | "gone"; readonly name?: string; readonly from?: string; readonly to?: string };
   /** Reused: the commit its pass ran on. */
   readonly commit?: string;
   /** Failed: the answer to its approval was no. */
   readonly rejected?: true;
+  /** Failed: the command that looks inside it (ssh.ts). */
+  readonly debug?: { readonly command: string };
   /** The checks it waited for. */
   readonly needs?: ReadonlyArray<string>;
   /** What it needs that failed. */
@@ -44,12 +46,13 @@ export const reusedStep = (id: string, { commit, why = "" }: { readonly commit?:
 };
 
 /** Why a check ran, in a few words. */
-export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
+export const whyRan = ({ reason, files = [], is, name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
   switch (reason) {
-    case "inputs-changed": return `${files.join(", ")} changed`;
+    case "inputs-changed": return `${files.join(", ")} ${is ? `is ${is}` : "changed"}`;
     case "setting-changed": return from ? `${name} ${from} → ${to}` : `${name} changed`;
     case "not-reusable": return `its earlier pass can't count: ${name}`;
     case "failed-before": return "it didn't pass before";
+    case "superseded": return `its run on ${name} was superseded`;
     case "first-run": return "its first run";
     case "forced": return "asked to run everything";
     case "always": return `it always runs${name ? `: ${name}` : ""}`;
@@ -59,7 +62,7 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
 };
 
 /** A check no run started for: the commit its pass ran on, and why it counts. */
-export interface AnsweredCheck { readonly check: string; readonly commit: string; readonly why: string }
+export interface AnsweredCheck { readonly check: string; readonly commit: string; readonly why: string; readonly notes?: ReadonlyArray<string> }
 
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 
@@ -77,18 +80,28 @@ export class RunSteps {
   readonly #containers = new Set<string>();
   readonly #runs: string[] = [];
   readonly #ended = new Set<string>();
+  /** Each question's step. */
+  readonly #questions = new Map<string, string>();
 
   follow(run: string): void { if (!this.#runs.includes(run)) this.#runs.push(run); }
 
   saw(run: string, { type, timestamp, stepName, output }: StepsEvent): void {
     this.follow(run);
+    // A question's wait, `approval:<question>-1`: answered, its step goes on, also before it says so itself.
+    const [, question] = typeof stepName === "string" && /^approval:(?!request:)(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) || [];
+    const asks = question === undefined ? undefined : this.#steps.get(this.#questions.get(`${run} ${question}`) ?? "");
+    if (asks && (type === "wait_started" || type === "wait_completed")) asks.approval = type === "wait_started";
     if (/^workflow_(completed|errored|terminated)$/.test(type ?? "")) this.#ended.add(run);
+    // It runs no more code, so no step of it says how it ended.
+    if (type === "workflow_terminated") for (const step of this.#steps.values()) if (step.run === run && !step.status && step.start !== undefined && !hostSteps.has(step.id!))
+      Object.assign(step, { status: "cancelled", why: "its run was stopped", ...(timestamp === undefined ? {} : { end: timestamp }) });
     if (type === "step_completed" && typeof stepName === "string" && stepName.includes("approval:request:")) {
       const { stepId } = (outputOf(output) as { readonly approval?: { readonly stepId?: string } } | undefined)?.approval ?? {};
       if (!stepId || typeof timestamp !== "number") return;
       const key = `${run} ${stepId}`, step = this.#steps.get(key) ?? { id: stepId, run, start: timestamp };
       this.#steps.set(key, step);
       step.approval = true;
+      this.#questions.set(`${run} ${stepName.replace(/^.*approval:request:|-\d+$/g, "")}`, key);
       return;
     }
     const [, kind, quoted] = typeof stepName === "string" && named.exec(stepName) || [];
@@ -99,7 +112,7 @@ export class RunSteps {
     this.#steps.set(key, step);
     if (kind === "check") {
       const value = outputOf(output);
-      const { result, why, because, after, commit, rejected } = (value ?? {}) as { readonly result?: string; readonly rejected?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
+      const { result, why, because, after, commit, rejected, debug } = (value ?? {}) as { readonly result?: string; readonly debug?: HostStep["debug"]; readonly rejected?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
       const installed = installEnd(value);
@@ -109,6 +122,7 @@ export class RunSteps {
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
       if (step.status === "reused") Object.assign(step, reusedStep(id, { commit, why }));
       if (rejected) step.rejected = true;
+      if (debug) step.debug = debug;
       if (after?.length) step.needs = after;
       if (needed) step.waitsFor = needed; else if (result === "cancelled" && why) step.why = why.slice(0, 200);
       return;

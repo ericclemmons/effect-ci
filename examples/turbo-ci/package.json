@@ -1,17 +1,20 @@
 {
-  "name": "effect-ci-turbo-ci",
+  "name": "turbo-ci",
   "private": true,
   "type": "module",
+  "packageManager": "npm@11.19.0",
+  "workspaces": ["packages/*"],
   "scripts": {
-    "check": "tsc --noEmit",
-    "plan": "npm --prefix app run ci -- --plan",
-    "ci": "npm --prefix app run ci"
-  },
-  "dependencies": {
-    "effect-ci": "latest"
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "build": "turbo run build",
+    "deploy": "turbo run deploy"
   },
   "devDependencies": {
-    "@types/node": "^26.6.3",
+    "cf": "1.0.0-rc.7",
+    "esbuild": "0.28.1",
+    "oxlint": "1.99.0",
+    "turbo": "2.11.10",
     "typescript": "7.1.1-rc"
   }
 }

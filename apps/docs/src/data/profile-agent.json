@@ -1,0 +1,93 @@
+{
+ "about": "`ci profile` as an agent gets it, of the two runs in profile-story.json (effect-ci 0.1.309): JSON, most fields left out.",
+ "before": {
+  "ciMs": 63606,
+  "longest": "check",
+  "step": {
+   "id": "check",
+   "status": "ran",
+   "why": {
+    "reason": "first-run"
+   }
+  },
+  "call": "$ pnpm check",
+  "parts": [
+   {
+    "name": "pnpm check:effect",
+    "startMs": 1392,
+    "endMs": 16549
+   },
+   {
+    "name": "pnpm --filter './packages/*' --filter './apps/*' --filter './test/apps/*' check",
+    "startMs": 16549,
+    "endMs": 32493
+   },
+   {
+    "name": "node node_modules/typescript/bin/tsc -p .agents/tsconfig.json --noEmit",
+    "startMs": 32493,
+    "endMs": 32621
+   },
+   {
+    "name": "node scripts/check-examples.ts",
+    "startMs": 32621,
+    "endMs": 42061
+   },
+   {
+    "name": "pnpm --filter effect-ci-demo check",
+    "startMs": 42061,
+    "endMs": 44549
+   },
+   {
+    "name": "node scripts/check-example-plans.ts",
+    "startMs": 44549,
+    "endMs": 61455
+   },
+   {
+    "name": "node --test scripts/example-ergonomics.test.ts scripts/cf-only.test.ts scripts/temp-cleanup.test.ts",
+    "startMs": 61455,
+    "endMs": 62613
+   }
+  ]
+ },
+ "after": {
+  "ciMs": 31137,
+  "longest": "check:packages",
+  "steps": [
+   {
+    "id": "check:agents",
+    "startMs": 737,
+    "durationMs": 4098
+   },
+   {
+    "id": "check:demo",
+    "startMs": 825,
+    "durationMs": 4761
+   },
+   {
+    "id": "check:effect",
+    "startMs": 645,
+    "durationMs": 19495
+   },
+   {
+    "id": "check:examples",
+    "startMs": 782,
+    "durationMs": 13443
+   },
+   {
+    "id": "check:packages",
+    "startMs": 693,
+    "durationMs": 30386
+   },
+   {
+    "id": "check:plans",
+    "startMs": 868,
+    "durationMs": 18354
+   },
+   {
+    "id": "check:scripts",
+    "startMs": 911,
+    "durationMs": 14763
+   }
+  ]
+ }
+}

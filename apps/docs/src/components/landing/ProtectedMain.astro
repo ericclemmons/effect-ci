@@ -1,0 +1,34 @@
+---
+// A feature that `main` refuses goes to a branch, and lands from there: the Git graph and the terminal say it all, so no steps
+// on top (Eric, 2026-12-23). `main` never has a failed commit: the refused try is dotted and bounces off.
+import Demo from "./Demo.astro"
+import GitGraph from "./GitGraph.astro"
+import Term from "./Term.astro"
+import { fixAt as at, fixLines } from "./protected"
+---
+<div class="scene">
+<Demo label="a feature that main refuses, and how it lands" end={at.end} height="27rem" tabs={{ left: "Terminal", right: "Git" }} source="Local recording, effect-ci after 0.1.328, 2026-12-24; lines left out (src/data/protected-main.json)">
+  <Term slot="left" lines={fixLines} class="full" />
+  <div slot="right" class="drawing">
+    <GitGraph wide={560} gap={[130, 86]} top={[122, 102]} left={[130, 122]} bottom={62}
+      label="feat: Greet by name is pushed to main and refused, because a test fails: main stays as it was. The same commit on the branch greet-by-name is saved, with a warning. A fix passes there, and squashed into main it lands"
+      lanes={[{ name: "main" }, { name: "greet-by-name" }]} gate={{ x: 46, row: 0, at: at.push + 500 }}
+      lines={[
+        { from: [0, 0], to: [46, 0], start: at.push, end: at.refused, look: "dotted", bounce: true },
+        { from: [0, 0], to: [32, 1], start: at.branch, end: at.pushed },
+        { from: [32, 1], to: [74, 1], start: at.fix, end: at.fixed },
+        { from: [74, 1], to: [98, 0], start: at.squash, end: at.squashed }, { from: [0, 0], to: [98, 0], start: at.squashed - 300, end: at.lands, look: "main" },
+      ]}
+      commits={[
+        { x: 0, row: 0, state: "done", label: "`feat: Create the worker`", narrow: "", anchor: "start" },
+        { x: 46, row: 0, ghost: true, at: at.refused, label: "`feat: Greet|by name`", note: "refused: a test fails", narrowNote: "refused", place: "right" },
+        { x: 32, row: 1, at: at.pushed, checks: [at.pushed, at.saved], state: "warn", label: "`feat: Greet|by name`", note: "saved", place: "below" },
+        { x: 74, row: 1, at: at.fixed, checks: [at.fixed, at.green], state: "done", label: "`fix: Say|hello again`", place: "below" },
+        { x: 98, row: 0, at: at.squashed, checks: [at.squashed, at.lands], state: "done", label: "`feat: Greet|by name`", note: "outputs reused", anchor: "end" },
+      ]} />
+  </div>
+</Demo>
+</div>
+<style>
+  .scene { position: relative; } .scene :global(.top.bare) { position: absolute; z-index: 3; top: 0; right: 0; min-height: 0; padding: 0; border: 0; } .scene :global(.top.bare > .again) { top: .15rem; right: .5rem; }
+  .drawing { display: grid; align-content: center; padding: 1.1rem 1.2rem; min-width: 0; } @media (max-width: 960px) { .drawing { padding: .6rem; } .drawing :global(.gitgraph.broad) { display: none !important; } .drawing :global(.gitgraph.narrow) { display: block !important; } }</style>

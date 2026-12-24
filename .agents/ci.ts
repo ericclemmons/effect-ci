@@ -1,6 +1,5 @@
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 
 // App runtime deployments of the GitHub App enrollment. Test hosts in test/apps
 // and the copy-out tutorial in examples/walkthrough are not CD targets.
@@ -128,16 +127,9 @@ export const deployHost = CI.step("deploy host", function* () {
   ].join(" "));
   // The deploy builds the repository browser and bundles the Worker: in the default 4 GiB it peaked
   // at 3.99 GiB and the Container killed it (effect-ci-checks, 2026-12-21).
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, memory: "8 GiB" });
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }).pipe(Effect.provide(CI.container({ memory: "8 GiB" })));
 
 const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
-
-// A flag going live is announced, with no checkout: its step never needs the tree.
-// The topic is the host secret NTFY_TOPIC, granted to this step only.
-const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
-  const topic = Redacted.value(yield* CI.secret("NTFY_TOPIC"));
-  yield* Effect.promise(() => fetch(`https://ntfy.sh/${topic}`, { method: "POST", body: `🚩 ${flag} is live` }));
-});
 
 // Each event runs its own handler; any other event runs nothing. Pushes, PRs and
 // merge-queue candidates run the checks; a push to main (a commit the host landed)
@@ -150,5 +142,4 @@ export default CI.on({
   PullRequest: validate,
   MergeQueue: validate,
   Dispatch: afterRelease,
-  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
 });

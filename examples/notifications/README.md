@@ -5,16 +5,22 @@ message up to date while it runs.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-Set the tokens in your shell, then run on `main`:
+Your Discord webhook's address ends in its token. Write the address without it in
+`.agents/ci.ts`. Set the tokens in your shell:
 
 ```sh
 export SLACK_BOT_TOKEN=xoxb-…
-export DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/…
+export DISCORD_TOKEN=…
 ```
+
+Then run it on `main`:
 
 ```sh
 ci run
 ```
+
+It posts from `ci run`, in your shell or in GitHub Actions. A push to your own host posts only
+the question to Slack ([Set up Slack](../../apps/effect-ci/SELF-HOST.md#set-up-slack)).
 
 Discord gets one message, then edits it after each event:
 
@@ -36,29 +42,38 @@ notifications: ✓ passed
 ✓ deploy
 ```
 
-Slack gets the run card the hosted GitHub app posts: a summary with progress,
-repository@commit and Dashboard, and one thread reply with the step list. Both
-update in place (`chat.postMessage`, then `chat.update`):
+Slack gets one message as well: progress, repository@commit and Dashboard. It updates in
+place (`chat.postMessage`, then `chat.update`). The question and its buttons are in it only
+while it waits:
 
 ```text
-∗ notifications · Ship it? · Awaiting review · 2 steps done
+∗ shop · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
-└ thread
-  1. ✅ lint
-  2. ✅ build
-  3. ⏳ *Ship it?* — waiting
-  4. ○ deploy
+
+Ship it?
+Lint and build passed.
+[Approve] [Reject]
 ```
 
-The thread lists every step from the start, with the current one in bold. While an
-approval waits, it also shows the question with Approve and Reject buttons.
+Its thread gets a reply as each step finishes, with its time:
+
+```text
+✓ lint · 4s
+✓ build · 9s
+✓ Ship it? · approved by eric
+✓ deploy · 12s
+```
+
+Slack may not notify anyone when a question comes up.
 
 ## Write your own notifier
 
-[`.agents/ntfy.ts`](./.agents/ntfy.ts "source")
+This one only prints to your terminal:
+
+[`.agents/terminal.ts`](./.agents/terminal.ts "source")
 
 ```sh
-NTFY_TOPIC=<your-topic> ci --workflow .agents/ntfy.ts run
+ci --workflow .agents/terminal.ts run
 ```
 
 [CI.Notifier](../../packages/ci/NOTIFIER.md)

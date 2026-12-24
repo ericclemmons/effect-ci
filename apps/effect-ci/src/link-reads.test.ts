@@ -270,10 +270,10 @@ test("a check that moves, deletes, links and changes the rights of files is reus
 })
 
 // A project's own image, or its setup, may put files into the checkout that no commit has.
-for (const [name, script, install] of [
-  ["moves", `fs.renameSync("made.json", "used.json")`, "true"],
-  ["moves away and back", `fs.renameSync("made.json", "used.json"); fs.copyFileSync("used.json", "read.json"); fs.renameSync("used.json", "made.json"); fs.renameSync("read.json", "used.json")`, "true"],
-  ["hard-links", `fs.linkSync("made.json", "used.json")`, "true"],
+for (const [name, script] of [
+  ["moves", `fs.renameSync("made.json", "used.json")`],
+  ["moves away and back", `fs.renameSync("made.json", "used.json"); fs.copyFileSync("used.json", "read.json"); fs.renameSync("used.json", "made.json"); fs.renameSync("read.json", "used.json")`],
+  ["hard-links", `fs.linkSync("made.json", "used.json")`],
 ] as const) test(`a file from the install that a check ${name} is what the install read`, skip, async t => {
   const { first, commit, queue } = project(t, { ...base, ".gitignore": "node_modules\n.effect-ci\n*.json\n!config/*.json\n!package.json\n", "build.mjs": `import fs from "node:fs"; fs.writeFileSync("made.json", fs.readFileSync("config/limits.json"))`,
     "a.test.mjs": `import fs from "node:fs"; ${script}; if (fs.readFileSync("used.json", "utf8").includes("bad")) process.exit(1)` }, "node build.mjs")
@@ -321,4 +321,39 @@ test("a folder an install script empties and removes is an input of every check"
   assert.equal(await queue(first), "passed")
   assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
   assert.equal(await queue(commit({ "q/new.txt": "" })), "failed")
+})
+
+// The tracer once wrote a name as Rust shows it (`it\'s`), which is no file of any commit: such a file could change unseen.
+// On macOS, Git writes the accent another way than the check: hosts run Linux.
+const oddNames = ["it's.txt", "it's here/plain.txt", ...process.platform === "darwin" ? [] : ["cafe\u0301.txt"], "a\nb.txt", "a\u0001b.txt", "a\u200bb.txt", 'say "hi".txt', "a\\'b.txt"]
+for (const [index, name] of oddNames.entries()) {
+  test(`a check reads a file named ${JSON.stringify(name)}: it runs again only when that changed`, skip, async t => {
+    const { first, commit, queue } = project(t, { ...base, [name]: "ok", "a.test.mjs": reads(name) })
+    assert.equal(await queue(first), "passed")
+    assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+    assert.equal(await queue(commit({ [name]: "bad" })), "failed")
+  })
+  if (index < 4) test(`an install reads a file named ${JSON.stringify(name)}: every check runs again when that changed`, skip, async t => {
+    const { first, commit, queue } = project(t, { ...base, [name]: "ok", "build.mjs": `import fs from "node:fs"; fs.copyFileSync(${JSON.stringify(name)}, "used.json")`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+    assert.equal(await queue(first), "passed")
+    assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+    assert.equal(await queue(commit({ [name]: "bad" })), "failed")
+  })
+}
+
+test("a check that lists a folder with an apostrophe in its name runs again when a file is added to it", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "it's/a.txt": "", "link": { link: "it's" }, "a.test.mjs": `import fs from "node:fs"; if (fs.readdirSync("link").length > 1) process.exit(1)` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "it's/b.txt": "" })), "failed")
+})
+
+// "caf\xe9": no text says such a name, so nobody can tell whether it changed.
+for (const [how, script] of Object.entries({
+  "reads a file": `import fs from "node:fs"; const name = Buffer.from("636166e9", "hex"); fs.writeFileSync(name, ""); fs.readFileSync(name)`,
+  "reads through a link to a file": `import fs from "node:fs"; const name = Buffer.from("636166e9", "hex"); fs.writeFileSync(name, "ok"); fs.symlinkSync(name, "link"); fs.readFileSync("link")`,
+})) test(`a check that ${how} whose name isn't UTF-8 is never reused`, { skip: skip.skip || (process.platform !== "linux" && "macOS has no such names") }, async t => {
+  const { first, commit, queue } = project(t, { ...base, "a.test.mjs": script })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "passed")
 })

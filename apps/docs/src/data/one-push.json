@@ -1,17 +1,17 @@
 {
-  "about": "One push of a project with three checks, for the price's picture: GitHub's jobs and our Container seconds. The API on Workers, one source line changed. effect-ci 0.1.320, 2026-12-23.",
+  "about": "One push of a project with three checks, for the price's picture: GitHub's jobs and our Container seconds. The API on Workers, one source line changed. effect-ci 0.1.320, 2026-12-23. The Containers' seconds are Cloudflare's own list of them. Neither project has a ci.ts: Effect CI ran the package.json scripts.",
   "github": {
     "jobs": [
-      {
-        "name": "test",
-        "seconds": 15,
-        "waited": 6,
-        "result": "success"
-      },
       {
         "name": "lint",
         "seconds": 12,
         "waited": 5,
+        "result": "success"
+      },
+      {
+        "name": "test",
+        "seconds": 15,
+        "waited": 6,
         "result": "success"
       },
       {
@@ -26,6 +26,26 @@
     "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51291267888"
   },
   "effectCi": {
-    "containerSeconds": 40.4
+    "containerSeconds": 40.4,
+    "containers": [
+      {
+        "name": "lint",
+        "seconds": 10.3
+      },
+      {
+        "name": "test",
+        "seconds": 16.7
+      },
+      {
+        "name": "build",
+        "seconds": 13.4
+      }
+    ]
+  },
+  "oneJob": {
+    "about": "GitHub's one job when its workflow only starts Effect CI, from another project: pull request 65, the push that fixed the change (363ca68), 2026-12-23T07:37:14Z to 07:37:45Z. Its other two pushes took 58 s and 14 s.",
+    "name": "effect-ci",
+    "seconds": 31,
+    "link": "https://github.com/ericclemmons/effect-ci-github-baseline/pull/65"
   }
 }

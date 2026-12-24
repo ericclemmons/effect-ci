@@ -1,31 +1,21 @@
-// The merge queue section's one recording: three pushes to `main` at the same moment, the second
-// with a type error (effect-ci 0.1.303, 2026-12-22). Real seconds: the checks from the runs' own
-// events, landings from the push that reported them, the lines as each pusher read them.
+// The merge queue section's one recording: three pushes to `main`, one second apart, the second with a type error
+// (src/data/merge-queue.json: effect-ci after 0.1.328 on a local host, 2026-12-23). The lines are the pushers' own, in their order;
+// some are left out, and the pauses between them are shortened: it isn't in real time.
+import data from "../../data/merge-queue.json"
 import type { Line } from "./lines"
-/** The replay runs at the run's own speed: slow enough to read. */
-export const speed = 1
-/** Real seconds after the first push. */
-export const times = {
-  first: { checked: 7.25, landed: 9.3 }, second: { queued: 1.45, failed: 6.83 },
-  dropped: 9.1, third: { queued: 2.77, checked: 16.69, landed: 16.85 },
+/** `a`, `b`, `c`: when each is pushed. */
+export const at = { a: 500, b: 1300, c: 2100, ok: 5400, landed: 7600, failed: 6800, refused: 8700, again: 9400, passed: 13200, last: 14000, end: 15200 }
+const push = (branch: string, from: number, lines: [starts: string, at: number, mark?: boolean][]): Line[] => {
+  const { run, lines: said } = data.pushes.find(push => push.branch === branch)!
+  return [{ text: `$ ${run}`, at: from, kind: "cmd" }, ...lines.map(([starts, at, mark = false]): Line => {
+    const line = said.find(({ text }) => text.replace("remote: effect-ci: ", "").startsWith(starts))
+    if (!line) throw new Error(`src/data/merge-queue.json has no line "${starts}" in ${branch}`)
+    // How long it took, and the run's address, say nothing here.
+    return { text: line.text.replace(/ \([\d.]+ s\)$/, "").replace(/ \(https:.*\)\)$/, ")"), at, mark, t: starts.startsWith("✓") || starts.startsWith("×") ? line.at / 1000 : undefined }
+  })]
 }
-const says = (text: string, seconds: number, mark = false) => ({ text: text.startsWith("$") || text.startsWith(" !") ? text : `remote: effect-ci: ${text}`, at: seconds * 1000 / speed, mark })
-export const bad: Line[] = [
-  says("$ git push origin main", 0),
-  says("queued for main: 1 ahead of 191728c", 1.1),
-  says("rebased 191728c onto 715bb19 (the queue ahead) as b47af9d; checking it", 1.45),
-  says("× build: failed (exit 2), src/ changed", 5.86),
-  says("  src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.", 5.86),
-  says("✗ main was not updated: b47af9d did not pass", 10.54),
-  says(" ! [remote rejected] main -> main (checks failed)", 10.54, true),
-]
-export const behind: Line[] = [
-  says("$ git push origin main", 0),
-  says("queued for main: 2 ahead of 396c44a", 1.1),
-  says("rebased 396c44a onto b47af9d (the queue ahead) as 0ef2dfd; checking it", 2.77),
-  says("b47af9d ahead did not land; checking 396c44a again without it", 9.1, true),
-  says("rebased 396c44a onto 715bb19 (main) as 920fa84; checking it", 9.11),
-  says("✓ lint: ran, src/ changed, dependencies ready", 13.93),
-  says("✓ build: ran, src/ changed, dependencies ready", 16.29),
-  says("✓ main → 920fa84 (0.3 s)", 16.85, true),
+export const agents = [
+  { name: "Agent A", branch: "feature-a", lines: push("feature-a", at.a, [["queued", at.a + 700], ["checking", at.a + 700], ["✓ lint", 4600], ["✓ typecheck", at.ok], ["✓ main → ", at.landed, true], ["   9f14d72", at.landed + 300]]) },
+  { name: "Agent B", branch: "feature-b", lines: push("feature-b", at.b, [["queued", at.b + 700], ["rebased", at.b + 700], ["× typecheck", at.failed], ["  src/version.ts", at.failed], ["✗ main was not", at.refused], [" ! [remote", at.refused, true]]) },
+  { name: "Agent C", branch: "feature-c", lines: push("feature-c", at.c, [["queued", at.c + 700], ["rebased 772db83 onto 1abd133", at.c + 700], ["1abd133 ahead", at.again, true], ["rebased 772db83 onto 2834bbe", at.again], ["✓ typecheck", 12100], ["✓ lint", at.passed], ["✓ main → ", at.last, true], ["   9f14d72", at.last + 300]]) },
 ]

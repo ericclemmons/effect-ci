@@ -1,442 +1,151 @@
 ---
-// Below the race: the price, a row of what's different, then a chapter each, in that row's order, and
-// the examples table. A picture is chosen by its question (homepage-review-3.md): the steps of a
+// Below the agent story: a chapter for each theme, then what it costs, and last the examples table. A picture is chosen by its question (homepage-review-3.md): the steps of a
 // process are a Git graph with a step bar, who is faster is a timeline, what runs when is the plan graph.
 // Every picture is on white; only terminals are black. Effect CI output is copied from recorded runs,
-// the walkthrough or the CLI reference. A part that waits for a real result shows its final form in a
-// preview only, under a <Draft>; `preview ?` picks the smaller, true version for every other build.
-import { Code } from "../ui/code"
+// the walkthrough or the CLI reference.
 import Section from "./Section.astro"
-import Terminal from "./Terminal.astro"
+import Chapter from "./Chapter.astro"
+import PrFlow from "./PrFlow.astro"
+import LandingPrice from "./LandingPrice.astro"
 import Term from "./Term.astro"
 import Graph from "./Graph.astro"
 import Ide from "./Ide.astro"
 import Approvals from "./Approvals.astro"
-import AgentLoop from "./AgentLoop.astro"
-import Compare from "./Compare.astro"
-import Draft from "./Draft.astro"
-import Steps from "./Steps.astro"
-import QueueGraph from "./QueueGraph.astro"
-import TrustGraph from "./TrustGraph.astro"
-import SecretGraph from "./SecretGraph.astro"
+import TypedCode from "./TypedCode.astro"
+import * as samples from "./samples"
+import ProtectedMain from "./ProtectedMain.astro"
+import SecretRequest from "./SecretRequest.astro"
+import MergeQueue from "./MergeQueue.astro"
 import ExamplesTable from "./ExamplesTable.astro"
-import LandingPrice from "./LandingPrice.astro"
 import OnGitHub from "./OnGitHub.astro"
-import { preview, unconfirmed } from "./race"
-import { green, red } from "./keep-github"
-import { agentChat, agentTerminal } from "./agent-demo"
-import * as queue from "./merge-queue"
-import * as supersede from "./supersede"
-import { ci, steps } from "./ship"
-import type { Lane } from "./Timeline.astro"
-import split from "../../data/split-pair.json"
-import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
+import * as zero from "./zero-config"
+import SelfHealing from "./SelfHealing.astro"
+import KnowBefore from "./KnowBefore.astro"
+import ReplayButton from "./ReplayButton.astro"
+import Sizes from "./Sizes.astro"
+import SplitSuite from "./SplitSuite.astro"
+import ProfileStory from "./ProfileStory.astro"
 
-// The host puts the real value in a real request: tried on a real host first (GATE-1).
-unconfirmed("the secrets section waits for a real request through a real host")
-
-const differences = [
-  ["Made for agents", "agents"], ["Intelligent caching", "caching"], ["Zero config", "zero-config"], ["TypeScript, not YAML", "typescript"],
-  ["More than code changes", "events"], ["Built-in branch protection", "branch-protection"], ["Built-in merge queue", "merge-queue"], ["Human in the loop", "approvals"], ["Secrets stay secret", "secrets"],
-]
-// Two pushes to main on a trial host (effect-ci 0.1.303, 2026-12-22): ec82506 failed, eb2fc4c fixed it.
-// The first side's messages are the push's, the second's are `ci profile`'s; the segments are the runs' events.
-const push = (text: string, seconds: number, mark = false) => ({ text: text.startsWith("$") ? text : `remote: effect-ci: ${text}`, at: seconds * 1000, mark })
-const failedPush = [
-  push("$ git push", 0),
-  push("× build: failed (exit 2), src/ changed", 3.48), push("  $ tsc -b && vp build", 3.48),
-  push("  src/port.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.", 3.48, true),
-  push("  Everything it prints: ci run build", 3.48),
-  push("× lint: failed (exit 1), src/ changed", 4.29), push("✗ main was not updated: ec82506 did not pass", 4.6, true),
-]
-const slowPush = [
-  { text: "$ ci profile eb2fc4c", at: 0 },
-  { text: "lint ran: src/ changed", at: 300 }, { text: "build ran: src/ changed", at: 300 },
-  ...([[0, "  start    time"], [0, "   0.00    1.61  run    workflow  workflow.create → started"], [.22, "   0.22    0.83  lint   worker    checkout, begun by the push"],
-    [.39, "   0.39    0.75  build  worker    checkout, begun by the push"], [3.32, "   3.32    0.92  lint   exec        $ pnpm lint"]] as const).map(([seconds, text]) => ({ text, at: Math.max(400, seconds * 1000) })),
-  { text: "   3.44    3.54  build  exec        $ pnpm build", at: 3440, mark: true },
-  { text: "CI total: 8.07 s, not covered: 0.93 s", at: 7590 },
-]
-const profiled: Record<"failed" | "slow", Lane[]> = {
-  failed: [
-    { name: "run", steps: [{ label: "starts", start: 0, end: 1.17, phase: "wait" }] },
-    { name: "lint", steps: [{ label: "lint failed", start: 1.95, end: 4.29, phase: "checks", cancelled: true }] },
-    { name: "build", steps: [{ label: "build failed", start: 1.94, end: 3.48, phase: "checks", cancelled: true }] },
-  ],
-  slow: [
-    { name: "run", steps: [{ label: "starts, checks out", start: 0, end: 1.61, phase: "wait" }] },
-    { name: "lint", steps: [{ label: "gets ready", start: 2.63, end: 3.32, phase: "setup" }, { label: "$ pnpm lint", start: 3.32, end: 4.24, phase: "checks" }, { label: "saves what it read", start: 4.24, end: 4.8, phase: "wrapup" }] },
-    { name: "build", steps: [{ label: "gets ready", start: 2.64, end: 3.44, phase: "setup" }, { label: "$ pnpm build", start: 3.44, end: 6.98, phase: "checks" }, { label: "saves what it read", start: 6.98, end: 7.59, phase: "wrapup" }] },
-  ],
-}
-// One app, one line changed, then `ci run lint build`: real local output of effect-ci 0.1.317, lines left out,
-// bars narrower, as the CLI draws them in a narrow terminal.
-const at = (ms: number, ...lines: (string | { text: string; mark: boolean })[]) => lines.map(line => ({ ...(typeof line === "string" ? { text: line } : line), at: ms }))
-const why = (text: string) => ({ text, mark: true })
-const readmeRun = [
-  ...at(0, '$ echo "one more line" >> README.md'), ...at(700, "$ ci run lint build"), ...at(1500, "⚡ lint  reused"), ...at(1600, "⚡ build  reused"),
-  ...at(1800, "", "✓ passed in 1.0 s                          ran 1 · reused 2", "", why("  ⚡ build  reused: inputs unchanged"), why("  ⚡ lint   reused: inputs unchanged"),
-    "  install  0.1 s   █  always runs: checks installed packages"),
-]
-const sourceRun = [
-  ...at(2600, '$ echo "// more" >> src/main.tsx'), ...at(3300, "$ ci run lint build"), ...at(5400, "✓ lint  1.1s"), ...at(6000, "✓ build  1.7s"),
-  ...at(6200, "", "✓ passed in 3.1 s                                     ran 3", "", "  install  0.1 s   █  always runs: checks installed packages", why("  lint     1.1 s     ██████  src/main.tsx changed"),
-    why("  build    1.7 s       █████████  ← longest  src/main.tsx changed")),
-]
-// `ci run build` and its `ci profile`, as an agent reads them (effect-ci 0.1.307, 2026-12-22, fields left out).
-const marked = (word: string, lines: string[]) => lines.map(text => ({ text, mark: text.includes(word) }))
-const structured = {
-  run: marked("files", ["$ ci run build", "{", '  "ok": true,', '  "steps": [{', '    "id": "build",', '    "status": "ran",', '    "why": {', '      "reason": "inputs-changed",', '      "files": ["src/greet.ts"]', "    }", "  }],", '  "more": "ci profile r-f710b3db --format=json"', "}"]),
-  profile: marked("pnpm build", ["$ ci profile r-f710b3db --format=json", "{", '  "longest": "build",', '  "steps": [{', '    "id": "build",', '    "needs": ["install"],', '    "calls": [', '     { "name": "compare what it read", "startMs": 375, "endMs": 501 },', '     { "name": "ask Vite+ what changed", "startMs": 538, "endMs": 674 },', '     { "name": "$ pnpm build", "startMs": 758, "endMs": 1030 }', "    ]", "  }]", "}"]),
-}
-// No ci.ts: the scripts are the workflow. The Vite+ workspace (vite-plus 1.11.1) and the
-// Turborepo (turbo 2.11.10, --force) were run locally; their times only pace the replay.
+// No ci.ts: one small project, set up three ways, and the same commands in each (zero-config.ts).
 const json = (value: unknown) => JSON.stringify(value, null, 2)
 const zeroViews = [{ id: "package", label: "package.json" }, { id: "vite-plus", label: "Vite+" }, { id: "turbo", label: "Turborepo" }]
 const zeroFiles = [
-  { view: "package", name: "package.json", lang: "json", code: json({ name: "my-app", scripts: { lint: "vp lint src", test: "vp test", build: "vp build" } }) },
-  { view: "vite-plus", name: "package.json", lang: "json", code: json({ name: "my-monorepo", scripts: { lint: "vp run -r lint", test: "vp run -r test", build: "vp run -r build" } }) },
-  { view: "vite-plus", name: "packages/web/package.json", lang: "json", code: json({ name: "@my/web", scripts: { lint: "vp lint src", test: "vp test", build: "vp build" }, dependencies: { "@my/core": "workspace:*" } }) },
-  { view: "turbo", name: "package.json", lang: "json", code: json({ name: "my-monorepo", scripts: { build: "turbo run build", check: "turbo run check" } }) },
-  { view: "turbo", name: "turbo.json", lang: "json", code: json({ tasks: { build: { dependsOn: ["^build"], outputs: ["dist/**"] }, check: { dependsOn: ["^build"] } } }) },
+  { view: "package", name: "package.json", lang: "json", code: json({ name: "my-app", scripts: { lint: "oxlint src", test: "node --test", build: "tsc", deploy: "npm run build && cf deploy" } }) },
+  { view: "vite-plus", name: "vite.config.ts", lang: "ts", code: `import { defineConfig } from "vite-plus"
+
+export default defineConfig({
+  run: {
+    tasks: {
+      lint: { command: "oxlint src" },
+      test: { command: "node --test" },
+      build: { command: "tsc" },
+      deploy: { command: "cf deploy", dependsOn: ["build"] },
+    },
+  },
+})` },
+  { view: "turbo", name: "package.json", lang: "json", code: json({ name: "turbo-ci", workspaces: ["packages/*"], scripts: { lint: "turbo run lint", test: "turbo run test", build: "turbo run build", deploy: "turbo run deploy" } }) },
+  { view: "turbo", name: "turbo.json", lang: "json", code: json({ tasks: { lint: {}, test: { dependsOn: ["build"] }, build: { dependsOn: ["^build"], outputs: ["dist/**"] }, deploy: { dependsOn: ["build"], cache: false } } }) },
 ]
-const run = (command: string, lines: ReadonlyArray<readonly [number, string]>) => [{ text: `$ ${command}`, at: 0 }, ...lines.map(([at, text]) => ({ text, at: at * 2 }))]
-const zeroTerminals = [
-  { view: "package", lines: run("ci run lint test build", [
-    [379, "▸ install  $ pnpm install --frozen-lockfile"], [430, "✓ install"],
-    [1063, "▸ test  $ pnpm run test"], [1135, "▸ build  $ pnpm run build"], [1244, "▸ lint  $ pnpm run lint"],
-    [1245, "  test    │ $ vp test"], [1245, "  build   │ $ vp build"], [1351, "  lint    │ $ vp lint src"],
-    [1467, "  build   │ ✓ 5 modules transformed."], [1540, "  test    │  ✓ src/port.test.ts (2 tests)"], [1543, "  test    │       Tests  2 passed (2)"],
-    [1952, "✓ build"], [1968, "  lint    │ Found 0 warnings and 0 errors."], [2021, "✓ test"], [2134, "✓ lint"],
-  ]) },
-  { view: "vite-plus", lines: run("ci run lint test build", [
-    [343, "▸ install  $ pnpm install --frozen-lockfile"], [391, "✓ install"],
-    [550, "▸ test  $ pnpm run test"], [602, "▸ lint  $ pnpm run lint"], [657, "▸ build  $ pnpm run build"],
-    [657, "  test    │ ~/packages/core$ vp test"], [680, "  lint    │ ~/packages/core$ vp lint src"], [737, "  build   │ ~/packages/core$ vp build"],
-    [896, "  build   │ ~/packages/web$ vp build"], [901, "  build   │ ~/packages/admin$ vp build"],
-    [915, "  test    │ ~/packages/web$ vp test"], [921, "  test    │ ~/packages/admin$ vp test"], [1048, "✓ build"],
-    [1144, "  lint    │ ~/packages/web$ vp lint src"], [1149, "  lint    │ ~/packages/admin$ vp lint src"],
-    [1214, "✓ test"], [1228, "✓ lint"],
-  ]) },
-  { view: "turbo", lines: run("ci run build check --force", [
-    [364, "▸ install  $ npm ci"], [1441, "✓ install"],
-    [1613, "▸ build  $ npm run build"], [1613, "▸ check  $ npm run check"],
-    [2238, "  build   │ @turbo-ci/core:build: cache miss, executing 77863f0827535e51"],
-    [2238, "  check   │ @turbo-ci/core:check: cache miss, executing a389e618098ee3c7"],
-    [2827, "  build   │ @turbo-ci/web:build: cache miss, executing 1130a8e9789af35f"],
-    [2827, "  build   │ @turbo-ci/admin:build: cache miss, executing ddc8805138086805"],
-    [2828, "  check   │ @turbo-ci/web:check: cache miss, executing 0edc2abd6572101b"],
-    [2828, "  check   │ @turbo-ci/admin:check: cache miss, executing 1519dccec52a6161"],
-    [2982, "  build   │  Tasks:    3 successful, 3 total"], [3001, "✓ build"],
-    [3033, "  check   │  Tasks:    4 successful, 4 total"], [3049, "✓ check"],
-  ]) },
-]
-// A simplified version of the file both runs had, without its options and its own install step (on the host each check has its
-// own: never draw a shared one). Only the list of parts differs; scripts/test.ts makes the parts.
-const splitCode = (parts: string) => `import * as CI from "effect-ci"
-
-const parts = [${parts}]
-
-const tests = parts.map(n =>
-  CI.step(\`test \${n} of \${parts.length}\`, function* () {
-    const workspace = yield* CI.workspace
-    yield* workspace.exec(
-      \`node scripts/test.ts rest \${n}/\${parts.length}\`
-    )
-  })
-)
-
-export default CI.on({
-  Push: CI.all(tests),
-  MergeQueue: CI.all(tests)
-})`
-// Each machine's own time; the last one's end is the run's. All start within half a second.
-const splitLanes = ({ seconds, machines }: { seconds: number; machines: number[] }): Lane[] => {
-  const start = seconds - Math.max(...machines)
-  return machines.map((time, i) => ({ name: `test ${i + 1} of ${machines.length}`, steps: [
-    { label: `starts, ${start}s`, start: 0, end: start, phase: "wait" }, { label: `tests, ${minutes(time)}`, start, end: start + time, phase: "checks" }] }))
-}
-const minutes = (seconds: number) => `${Math.floor(seconds / 60)} min ${seconds % 60} s`
-// Type-checked against effect-ci 0.1.316; the error is tsc's own.
-const typo = `import * as CI from "effect-ci"
-import { checks, deploy } from "./ci.steps.ts"
-
-export default CI.on({
-  MergeQueue: checks,
-  Push: CI.all([
-    checks,
-    deploy.pipe(CI.when("main")),
-  ]),
-})`
-// An event decides the path. In a preview an agent answers it; the calls exist and it type-checks
-// (0.1.316), but no agent has done it on a host yet. Published: examples/event-routing, whose steps are plain.
-const agentEvents = `import * as CI from "effect-ci"
-import { checks, deploy } from "./ci.steps.ts"
-
-const agent = (task: string) => CI.step("agent", function* () {
-  const workspace = yield* CI.workspace
-
-  yield* CI.env("ANTHROPIC_API_KEY")
-  yield* workspace.exec(\`claude -p "\${task}, then push it"\`)
-})
-
-export default CI.on({
-  Push: CI.all([
-    checks,
-    deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main"))),
-  ]),
-  MergeQueue: checks,
-  WorkersAlert: agent("Fix the errors in our Worker logs"),
-  FlagChanged: agent("Remove the flags that are on for everyone"),
-})`
-const routed = eventRouting.slice(eventRouting.indexOf("export default")).replaceAll(/ ([?:]) (?=announce|rollback|Effect)/g, "\n    $1 ")
-const eventNodes = [
-  { id: "you", label: "a commit", col: 0, row: 0, at: 0 },
-  { id: "push", label: "push", col: 2, row: 0, at: 600 },
-  { id: "checks", label: "checks", col: 3, row: 0, at: 1400, mark: "▸" },
-  { id: "queue", label: "merge queue", col: 4, row: 0, at: 3200, note: "the checks" },
-  { id: "main", label: "deploy", col: 5, row: 0, at: 6200, mark: "▸", note: "main only" },
-  { id: "alert", label: "alert", col: 0, row: 1, at: 9200, mark: "!", note: "from your Worker" },
-  { id: "flag", label: preview ? "flag is on" : "flag", col: 0, row: 2, at: 13200, mark: "⚑", note: preview ? "for everyone" : "changed" },
-  ...(preview ? [{ id: "agent", label: "agent", col: 1, row: 1.5, at: 10200, mark: "▸", note: "changes the code" }]
-    : [{ id: "page", label: "page", col: 1, row: 1, at: 10200, mark: "▸" }, { id: "announce", label: "announce", col: 1, row: 2, at: 14200, mark: "▸" }]),
-]
-const eventEdges: [string, string][] = [["you", "push"], ["push", "checks"], ["checks", "queue"], ["queue", "main"],
-  ...(preview ? [["alert", "agent"], ["flag", "agent"], ["agent", "push"]] as [string, string][] : [["alert", "page"], ["flag", "announce"]] as [string, string][])]
-const lit = (from: number, until: number, ...ids: string[]) => ids.map(id => ({ id, at: from, until }))
-const eventLights = [
-  ...lit(0, 3000, "you"), ...lit(600, 3000, "push"), ...lit(1400, 3000, "checks"), ...lit(3200, 6000, "queue"), ...lit(6200, 9000, "main"),
-  ...lit(9200, 13000, "alert"), ...(preview ? [...lit(10200, 13000, "agent"), ...lit(11400, 13000, "push"), ...lit(12200, 13000, "checks")] : lit(10200, 13000, "page")),
-  ...lit(13200, 17000, "flag"), ...(preview ? [...lit(14200, 17000, "agent"), ...lit(15400, 17000, "push"), ...lit(16200, 17000, "checks")] : lit(14200, 17000, "announce")),
-]
+/** Lights the lines a pattern finds while something happens (ms). */
+const during = (lines: RegExp, span: string) => ({ line(node: { properties: Record<string, unknown> }, n: number) { if (lines.test(samples.secret.split("\n")[n - 1] ?? "")) node.properties["data-during"] = span } })
 ---
 <div class="chapters">
 
-<LandingPrice />
+<Chapter id="profiling" docs={{ label: "How we ran it", href: "/packages/cli/#make-ci-faster-from-its-profile" }}>See where the time went, and why.</Chapter>
 
-<nav class="different" id="different" aria-label="What makes Effect CI different">
-  {differences.map(([name, id]) => <a href={`#${id}`}><span aria-hidden="true">✓</span>{name}</a>)}
-</nav>
-
-<h2 class="chapter" id="agents">Made for agents <em>Optimized for humans and agents to get <code>main</code> green.</em></h2>
-
-<Section id="push-errors" wide title="`git push` has CI built in."
-  docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
-  <p slot="pitch">The push says what failed and why, so your agent fixes it and pushes again.</p>
-  <AgentLoop title="your agent, from the first check to main" short="your agent, to main" chat={agentChat} lines={agentTerminal}
-    source={{ kind: "illustration", note: "Real output and a real agent's words (effect-ci 0.1.303, 2026-12-22, and 0.1.320, 2026-12-23), put together into one story and shortened" }} />
+<Section id="profile-story" wide label="Built-In Profiling">
+  <ProfileStory />
 </Section>
 
-<Section id="profile" wide title="Profiling for every run, on your laptop or your host."
-  docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
-  <Compare label="why it failed, and where the time went" hatched="Failed" max={8} source="Trial host, effect-ci 0.1.303, commits ec82506 and eb2fc4c, 2026-12-22; one run each, lines left out"
-    sides={[
-      { name: "Red? The push names the file and the line", lines: failedPush, lanes: profiled.failed },
-      { name: "Slow? The profile names the call", lines: slowPush, lanes: profiled.slow },
-    ]} />
-  <p class="under">Two pushes, dependencies unchanged. <code>ci profile eb2fc4c --format=otlp</code> prints the same run as an OpenTelemetry trace.</p>
-</Section>
+<Chapter id="events" docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>Not just pushes: an alert, a flag, a schedule or a webhook can start CI.</Chapter>
 
-<Section id="structured" wide title="Every answer is data: what ran, why, and where the time went."
-  docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
-  <Terminal title="what an agent reads" source={{ kind: "recorded", note: "Real local output, effect-ci 0.1.307, 2026-12-22; fields left out" }} panes={[
-    { label: "What ran, and why", tone: "effect", lines: structured.run },
-    { label: "Every call, with its times", tone: "effect", lines: structured.profile },
-  ]} />
-</Section>
-
-<Section id="planning" wide title="See the plan before anything runs."
-  docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
-  <Ide title="before you push" files={[{ name: "ci.ts", lang: "ts", code: ci() }, { name: "ci.steps.ts", lang: "ts", code: steps }]}
-    views={[{ id: "plan", label: "Plan" }]} source={{ kind: "recorded", note: "Real ci plan output for this ci.ts, on main" }}
-    terminals={[{ lines: [
-      "$ ci plan",
-      "○ install", "  $ pnpm install --frozen-lockfile",
-      "○ build depends on install", "  $ pnpm build",
-      "○ lint depends on install", "  $ pnpm lint",
-      "⏸ Ship it? depends on build, lint",
-      "○ deploy if approved", "  if: ref in [refs/heads/main]", "  secrets: CLOUDFLARE_API_TOKEN", "  $ pnpm exec cf deploy --prebuilt",
-    ].map((text, i) => ({ text, at: i ? 500 + i * 160 : 0 })) }]}>
-    <div slot="plan" class="drawing"><Graph bare title="ci plan" rows={2}
-      nodes={[
-        { id: "install", label: "install", col: 0, row: 0, at: 660, mark: "○" },
-        { id: "build", label: "build", col: 1, row: 1, at: 980, mark: "○" },
-        { id: "lint", label: "lint", col: 1, row: 0, at: 1300, mark: "○" },
-        { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1620, state: "wait", note: "asks you" },
-        { id: "deploy", label: "deploy", col: 3, row: 0, at: 1780, mark: "○", note: "only on main" },
-      ]}
-      edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]} /></div>
-  </Ide>
-</Section>
-
-<h2 class="chapter" id="caching">Intelligent caching <em>Every step knows what it read, and runs again only when that changed.</em></h2>
-
-<Section id="automatic-caching" wide title="Change what a check reads, and only that check runs."
-  docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Terminal title="one line each" labels="always" source={{ kind: "recorded", note: "Real local output, effect-ci 0.1.317, commit 95d2873, 2026-12-23, dependencies unchanged; lines left out" }} panes={[
-    { label: "A file no check reads", tone: "effect", lines: readmeRun },
-    { label: "A file both read", tone: "effect", lines: sourceRun },
-  ]} />
-</Section>
-
-<Section id="supersede" wide title="A new commit restarts only the checks it affects."
-  docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Compare label="three commits on a branch" hatched="Cancelled" max={supersede.max} marks={supersede.commits} source="effect-ci 0.1.307, commits 5821248, 4ecc4e2 and 980d185, 2026-12-22, one local ci run -v, lines left out. The other side is drawn with the same step times"
-    sides={[
-      { name: "Effect CI", total: "lint ×1", lines: supersede.ours, lanes: supersede.lanes.ours },
-      { name: "GitHub Actions", total: "lint ×3", lines: supersede.usual, lanes: supersede.lanes.usual },
-    ]} />
-  <p class="under">Commits 2 and 3 change only <code>test/</code>. Dependencies unchanged. GitHub Actions is drawn with the same step times, cancelling the older run.</p>
-</Section>
-
-<Section id="parallel-tests" wide title="Split a slow suite over machines."
-  docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
-  <Compare label="one suite, whole and split" max={split.oneMachine.seconds} ms={12} source="Trial host, effect-ci 0.1.320, commits 16ada9b and a58db8c, 2026-12-23, one run each. The code is a simplified version of the file that ran"
-    sides={[
-      { name: "One machine", total: minutes(split.oneMachine.seconds), code: splitCode("1"), lanes: splitLanes(split.oneMachine) },
-      { name: "Four machines", total: `${minutes(split.fourMachines.seconds)} · ${split.timesFaster}× faster`, code: splitCode("1, 2, 3, 4"), lanes: splitLanes(split.fourMachines) },
-    ]} />
-  <p class="under">{split.sameTests.files} test files of effect-ci's own, the same on both sides. <code>scripts/test.ts</code> makes the parts, Effect CI starts the machines: {split.timesFaster}× faster, for {split.moreMachineTimePercent}% more machine time. Dependencies unchanged.</p>
-  <p class="under">One run each. Two of four runs on four machines failed on a flaky test of ours; this is one that passed.</p>
-</Section>
-
-<h2 class="chapter" id="zero-config">Zero config <em>Your <code>package.json</code> is the CI config.</em></h2>
-
-<Section id="scripts" wide label="Zero config"
-  docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="no ci.ts, no YAML" across="Plan" views={zeroViews} viewsLabel="Project" files={zeroFiles} terminals={zeroTerminals}
-    source={{ kind: "recorded", note: "Real local ci run output (vite-plus 1.11.1, turbo 2.11.10); lines left out" }}>
-    <div slot="package" class="drawing"><Graph bare title="ci plan" rows={3}
-      nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 860 }, ...([["build", 3904], ["lint", 4268], ["test", 4042]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at }))]}
-      edges={[["install", "build"], ["install", "lint"], ["install", "test"]]} /></div>
-    <div slot="vite-plus" class="drawing"><Graph bare title="ci plan" rows={3}
-      nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 782 }, ...([["build", 2096], ["lint", 2456], ["test", 2428]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at, note: "core → web, admin" }))]}
-      edges={[["install", "build"], ["install", "lint"], ["install", "test"]]} /></div>
-    <div slot="turbo" class="drawing"><Graph bare title="ci plan" rows={2}
-      nodes={[{ id: "install", label: "install", col: 0, row: .5, at: 2882 }, ...([["build", 6002], ["check", 6098]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at, note: "core → web, admin" }))]}
-      edges={[["install", "build"], ["install", "check"]]} /></div>
-  </Ide>
-</Section>
-
-<h2 class="chapter" id="typescript">TypeScript, not YAML <em>A mistake shows in your editor, not after a push.</em></h2>
-
-<Section id="types" wide label="TypeScript, not YAML"
-  docs={{ label: "Write a workflow", href: "/packages/cli/" }}>
-  <Ide title="a wrong condition" files={[{ name: "ci.ts", lang: "ts", code: typo, marked: 'CI.when("main")' }]}
-    terminals={[{ lines: ["$ tsc --noEmit", { text: "ci.ts(8,25): error TS2345: Argument of type 'string' is not assignable to parameter of type 'Condition'.", at: 1400, mark: true }] }]} />
-</Section>
-
-<h2 class="chapter" id="events">More than code changes <em>The event decides what runs.</em></h2>
-
-<Section id="any-event" wide label="More than code changes"
-  docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
-  {preview && <Draft waits="an agent that answers a real alert on a host" />}
-  <Steps label="what each event runs" end={17000} steps={[
-    { at: 0, title: "A push", text: "runs the checks." },
-    { at: 3200, title: "The merge queue", text: "runs the checks on top of what's ahead." },
-    { at: 6200, title: "main", text: "only deploys: its checks are done." },
-    { at: 9200, title: "An alert", text: preview ? "goes to an agent. Its fix is a push." : "pages someone." },
-    { at: 13200, title: "A flag that's on", text: preview ? "goes to an agent, which removes it." : "is announced." },
-  ]}>
-    <Graph bare title="which event runs what" rows={3} nodes={eventNodes} edges={eventEdges} lights={eventLights} />
-    <div slot="below" class="source"><Code code={preview ? agentEvents : routed} lang="ts" /></div>
-  </Steps>
+<Section id="any-event" wide label="Event-Driven">
+  <SelfHealing />
   <ul class="explain">
+    <li><b>✓</b> <code>pnpm agent</code> is your own script: any agent you like.</li>
     <li><b>✓</b> A flag or alert runs only code that landed on <code>main</code>.</li>
-    <li><b>✓</b> Each delivery runs once. A retried delivery doesn't run twice.</li>
+    <li><b>✓</b> The same event sent twice runs once.</li>
   </ul>
 </Section>
 
-<h2 class="chapter" id="branch-protection">Branch protection, built in <em>A failed check keeps the push off <code>main</code>, with nothing to set up.</em></h2>
+{/* "A Plan for Each Event" was a section; its links lead to this one. */}
+<div id="plan"></div><div id="planning"></div>
+<Chapter id="caching" docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>A step's outputs are reused until one of its inputs changes.</Chapter>
 
-<Section id="protected-main" wide label="Branch protection, built in"
+<div id="automatic-caching"></div>
+<h3 class="sub" id="race">Typical PR Flow</h3>
+
+<section class="wow" aria-label="How long one pull request takes, on Effect CI and on GitHub Actions"><PrFlow /></section>
+
+<Chapter id="zero-config" docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>Your <code>package.json</code> scripts, Vite+ tasks and Turborepo tasks are automatically inferred.</Chapter>
+
+<Section id="scripts" wide label="Zero Config">
+  <Ide title="my-app" across="ci plan" views={zeroViews} viewsLabel="Project" files={zeroFiles} terminals={zero.terminals}
+    source={{ kind: "recorded", note: "Real local ci run output, effect-ci 0.1.354, Vite+ 1.12.0, Turborepo 2.11.10, 2026-12-23; lines left out" }}>
+    {(["package", "vite-plus"] as const).map(id => <Fragment slot={id}><div class="drawing"><Graph bare title="ci plan" rows={3} {...zero.small(id)} /></div></Fragment>)}
+    <div slot="turbo" class="drawing"><Graph bare title="ci plan of a Turborepo" {...zero.turbo} /><p class="under">{zero.onPush}.</p></div>
+  </Ide>
+</Section>
+
+<Chapter id="typescript" docs={{ label: "Write a workflow", href: "/packages/cli/" }}>Know CI works before you push.</Chapter>
+
+<Section id="types" wide label="TypeScript, Not YAML">
+  <KnowBefore />
+</Section>
+
+<Chapter id="branch-protection">With nothing to set up.</Chapter>
+
+<Section id="protected-main" wide title="Protected `main`"
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
-  <Terminal title="the same failing test, two branches" labels="always" source={{ kind: "illustration", note: "The host's real push messages (git-endpoint.ts, merge-queue.ts), not one recorded run" }} panes={[
-    { label: "my-branch", tone: "github", lines: [
-      "$ git push origin my-branch",
-      "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
-      "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality",
-      "remote: effect-ci: ✗ my-branch 4f4e1e6: checks failed",
-      { text: " * [new branch]      my-branch -> my-branch", mark: true },
-    ] },
-    { label: "main", tone: "effect", lines: [
-      "$ git push origin main",
-      "remote: effect-ci: queued for main: 1 ahead of 4f4e1e6",
-      "remote: effect-ci: rebased 4f4e1e6 onto 4a40242 (the queue ahead) as 7b3e0a1; checking it",
-      "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
-      "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality",
-      "remote: effect-ci: ✗ main was not updated: 7b3e0a1 did not pass",
-      { text: " ! [remote rejected] main -> main (checks failed)", mark: true },
-    ] },
-  ]} />
+  <ProtectedMain />
 </Section>
 
-<Section id="trusted-checks" wide title="The work is done once."
-  docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
-  <p slot="pitch">A check that passed on your branch counts on <code>main</code>, as long as nothing it read has changed there.</p>
-  <Steps label="the work is done once" end={10500} steps={[
-    { at: 0, title: "Your agent iterates locally", text: "as often as it likes. Nothing is signed." },
-    { at: 4000, title: "The push runs on your host", text: "which signs the pass." },
-    { at: 8000, title: "main reuses that pass", text: "as long as nothing it read has changed there." },
-  ]}><TrustGraph /></Steps>
+<Chapter id="merge-queue" docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>Each push is checked on top of the ones ahead.</Chapter>
+
+<Section id="queue" wide label="Built-In Merge Queue">
+  <MergeQueue />
 </Section>
 
-<h2 class="chapter" id="merge-queue">Merge queue, built in <em>Each push is checked on top of the ones ahead.</em></h2>
+<Chapter id="approvals" docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#10-ship-with-a-human-in-the-loop" }}>A deploy waits until someone says yes.</Chapter>
 
-<Section id="queue" wide label="Merge queue, built in"
-  docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
-  <Steps label="three pushes at the same moment" end={18500} steps={[
-    { at: 0, title: "Three pushes", text: "arrive at the same moment." },
-    { at: 2770, title: "All are checked at once", text: "each on top of the ones ahead." },
-    { at: 6830, title: "The 2nd fails", text: "and drops out." },
-    { at: 9110, title: "The 3rd is rebased", text: "and checked without it." },
-    { at: 16850, title: "Both good ones", text: "are on main." },
-  ]}>
-    <QueueGraph />
-    <div slot="below" class="pair" data-source="Trial host, effect-ci 0.1.303, commits 715bb19 and 920fa84, 2026-12-22; one run, dependencies unchanged, lines left out">
-      <Term label="The 2nd push has a type error" lines={queue.bad} stamps height="15rem" /><Term label="The 3rd came right behind it" lines={queue.behind} stamps height="15rem" />
-    </div>
-  </Steps>
-  <p class="under">Dependencies unchanged.</p>
-</Section>
-
-<h2 class="chapter" id="approvals">Human in the loop <em>Nothing ships until someone says yes.</em></h2>
-
-<Section id="ask" wide label="Human in the loop"
-  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#10-ship-with-a-human-in-the-loop" }}>
-  <p slot="pitch">A push to your host waits for the terminal or Cloudflare's dashboard. A <code>ci run</code> can also ask <a href="/examples/notifications/">in Slack</a> or on your phone.</p>
+<Section id="ask" wide label="Human in the Loop">
   <Approvals />
 </Section>
 
-<h2 class="chapter" id="secrets">Secrets stay secret <em>The container sees a placeholder.</em></h2>
+<Chapter id="secrets" docs={{ label: "Set a secret on your host", href: "/apps/effect-ci/self-host/#secrets" }}>The container sees a placeholder.</Chapter>
 
-<Section id="placeholders" wide label="Secrets stay secret"
-  docs={{ label: "Set a secret on your host", href: "/apps/effect-ci/self-host/#secrets" }}>
-  <Steps label="where a secret goes" end={6500} steps={[
-    { at: 0, title: "A step sends a request", text: "with the placeholder, in a header or the address." },
-    { at: 1700, title: "To the secret's own host", text: "your host puts the real value in its place." },
-    { at: 3800, title: "To anywhere else", text: "the placeholder goes out as it is." },
-  ]}>
-    <SecretGraph />
-    <div slot="below"><Term lines={[
-      // effect-ci 0.1.319's own output (2026-12-23), with Cloudflare's API stood in for.
-      "$ ci secrets set API_TOKEN --host api.example.com",
-      "Set API_TOKEN on my-host. It goes only to api.example.com.",
-      "In a step: yield* CI.env(\"API_TOKEN\")",
-    ]} /></div>
-  </Steps>
+<Section id="placeholders" wide label="Secrets Stay Secret">
+  <div class="window-of" data-play role="group" aria-label="where a secret goes"><ReplayButton name="Replay where a secret goes" />
+    <div class="two">
+      <div><div class="file"><span>ci.ts</span></div><div class="source"><TypedCode code={samples.secret} transformers={[during(/curl|https:|-H/, "5500-7400")]} /></div></div>
+      {/* effect-ci 0.1.319's own output (2026-12-23), with Cloudflare's API stood in for. */}
+      <div><div class="file dark"><span>Terminal</span></div><Term class="full" lines={[{ text: "$ ci secrets set API_TOKEN --host api.example.com", at: 0 }, { text: "Set API_TOKEN on my-host. It goes only to api.example.com.", at: 1500 }, { text: "$ git push origin main", at: 2700 }]} /></div>
+    </div>
+    <SecretRequest />
+  </div>
 </Section>
 
-<h2 class="chapter" id="github">Keep GitHub <em>GitHub keeps the merge button. Effect CI decides whether the check passes.</em></h2>
+{/* "Test Splitting" was a section of its own; its links lead here. */}
+<div id="parallel-tests"></div>
+<Chapter id="scalable" docs={{ label: "The size of a step's machine", href: "/apps/effect-ci/self-host/#instance-size" }}>Pick the machine for each step, or split a step over several.</Chapter>
 
-<Section id="on-github" wide label="Keep GitHub"
-  docs={{ label: "Add it to GitHub", href: "/examples/github/" }}>
+<Section id="step-size" wide label="A machine for each step">
+  <Sizes />
+</Section>
+
+<Section id="split-suite" wide title="One Suite, Four Machines" docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
+  <p slot="pitch">Effect's open-source test suite: 982 files, 23,003 tests.</p>
+  <SplitSuite />
+</Section>
+
+<Chapter id="github" docs={{ label: "Add it to GitHub", href: "/examples/github/" }}>GitHub keeps the merge button. Effect CI decides whether the check passes.</Chapter>
+
+<Section id="on-github" wide label="Keep GitHub">
+  <div id="github-check"></div>
   <OnGitHub />
-  <Terminal title="the job on one pull request" labels="always" source={{ kind: "recorded", note: "Real lines, some left out: effect-ci-github-baseline pull request 65, effect-ci 0.1.317, commits 14a2b31 and 9682f66, 2026-12-23. Not replayed in real time" }} panes={[
-    { label: "A commit that breaks the build: the check fails", tone: "effect", lines: red },
-    { label: "The fix: the check passes", tone: "effect", lines: green },
-  ]} />
 </Section>
+
+<LandingPrice />
 
 <ExamplesTable />
 
@@ -444,32 +153,38 @@ const eventLights = [
 
 <style>
   .chapters { margin-top: 1rem; }
-  /* The theme leads, its features follow: one big heading per theme, smaller ones inside it. */
-  .chapter { display: grid; gap: .5rem; margin: 6rem 0 0; padding-top: 2.2rem; border-top: 2px solid var(--nb-foreground); font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
-  .chapter em { font-style: normal; font-weight: 450; color: var(--nb-muted-foreground); font-size: clamp(1.1rem, 1.8vw, 1.3rem); line-height: 1.35; letter-spacing: -.01em; }
-  /* The docs link of a section without a title sits at the end of this line: keep its room free. */
-  .chapter:has(+ :global(.bare)) em { padding-right: 4.5rem; }
   .chapters :global(.nb-code-figure) { margin: 0; }
   .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; overflow: visible !important; white-space: pre-wrap !important; overflow-wrap: anywhere; }
   .chapters :global(pre.astro-code :is(code, code *)) { white-space: inherit !important; }
   .chapters :global(pre.astro-code code) { width: auto !important; }
   .chapters :global(.nb-code-copy) { display: none; }
   /* Skim rule: no red or green. github-light/dark color keywords red and YAML keys green;
-     on this page keywords are orange and keys gray. */
-  .chapters :global(.astro-code span[style*="--shiki-light:#D73A49"]) { --shiki-light: #c2620c !important; --shiki-dark: #ffa552 !important; }
+     on this page keywords are bold, in dark mode orange, and keys gray. */
+  .chapters :global(.astro-code span[style*="--shiki-light:#D73A49"]) { --shiki-light: var(--nb-foreground) !important; --shiki-dark: var(--orange) !important; font-weight: 650; }
   .chapters :global(.astro-code span[style*="--shiki-light:#22863A"]) { --shiki-light: #57606a !important; --shiki-dark: #9da7b3 !important; }
-  .different { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; margin: 4.5rem 0 0; padding: 1.2rem 1.4rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card); }
-  .different a { display: flex; gap: .45rem; color: var(--nb-foreground); font-weight: 550; text-decoration: none; }
-  .different a:hover { text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 3px; }
-  .different span { color: #f38020; font-weight: 800; }
+  .chapters :global(.small pre.astro-code) { font-size: .72rem; line-height: 1.6; }
   .under { margin: 0; font-size: .88rem; color: var(--nb-muted-foreground); }
-  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: #0d1015; }
-  .source { border-top: 1px solid var(--nb-border); } .source :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; } .source :global(.nb-code-figure) { border: 0; border-radius: 0; box-shadow: none; background: none; }
-  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+  .chapters :global(.only-terminal .picture) { padding: 0; }
+  .chapters :global(.only-terminal) { position: relative; } .chapters :global(.only-terminal .top) { position: absolute; z-index: 1; top: 0; right: 0; border: 0; } .chapters :global(.only-terminal .again) { top: .15rem; color: #8a94a3; }
+  .sub { margin: 2.4rem 0 0; font-size: 1.4rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; color: var(--nb-foreground); }
+  /* A window that plays is never what the browser holds the page's place by: its chat moves up with every message, and
+     the whole page moved with it (scroll anchoring; Eric, 2026-12-23). scripts/still.test.mjs plays them all. */
+  :global(:is([data-play], [data-replay])) { overflow-anchor: none; }
+  .wow { margin: 1.1rem 0 0; }
+  .file { display: flex; border-block: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); }
+  .file span { padding: .55rem 1rem; background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .file.dark { border-color: #1f2630; background: #161b22; } .file.dark span { background: #0d1015; color: #d7dce4; }
+  .window-of { position: relative; min-width: 0; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45); } .window-of > :global(.again) { position: absolute; z-index: 1; top: .1rem; right: .4rem; color: #8a94a3; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .two > * { display: flex; flex-direction: column; min-width: 0; } .two .file { border-top: 0; } .two :global(.full) { flex: 1; }
+  .trio .file code { align-self: center; margin-left: auto; padding: 0 1rem; background: none; font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
+  .under a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #0d1015; } .trio > * + * { border-left: 1px solid #1f2630; }
+  .source :global(.line[data-now]) { display: inline-block; width: 100%; border-radius: 3px; background: color-mix(in oklab, var(--orange) 24%, transparent); }
+  .source :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; } .source :global(.nb-code-figure) { border: 0; border-radius: 0; box-shadow: none; background: none; }
+  @media (max-width: 760px) { .two { grid-template-columns: minmax(0, 1fr); } .trio { grid-template-columns: minmax(0, 1fr); } .trio > * + * { border-left: 0; } }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
-  .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: #f38020; font-weight: 700; }
+  .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: var(--orange); font-weight: 700; }
   .explain code { font-size: .85em; padding: .05rem .3rem; border-radius: 4px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
-  .chapter code { font-size: .9em; padding: 0 .2em; border-radius: 6px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
-  .drawing { display: grid; align-items: center; padding: 1.1rem 1.2rem; min-width: 0; }
+  .drawing { display: grid; align-content: center; gap: .8rem; padding: 1.1rem 1.2rem; min-width: 0; }
 </style>

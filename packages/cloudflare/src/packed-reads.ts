@@ -5,6 +5,7 @@
  * it, or there is no record at all.
  */
 import * as Supersede from "@effect-ci/ci/supersede"
+import { unreadableName } from "@effect-ci/ci/trace"
 import { gunzipSync, gzipSync } from "node:zlib"
 import type { CheckReads } from "./check-reads.ts"
 
@@ -23,18 +24,28 @@ export const packReads = ({ files, dirs, answers }: CheckReads): PackedReads | u
   return packed.length > packedLimit ? undefined : packed
 }
 
-/** Undefined, as if nothing were known of what the check read, for anything `packReads` didn't write whole. */
+/** Undefined, as if nothing were known of what the check read, for anything `packReads` didn't write whole, and a name an older tracer spoiled. */
 export const unpackReads = (packed: unknown): CheckReads | undefined => {
   if (!(packed instanceof Uint8Array) || packed.length > packedLimit) return undefined
   try {
     const value: unknown = JSON.parse(new TextDecoder().decode(gunzipSync(packed, { maxOutputLength: readsLimit })))
-    const paths = (list: unknown): list is ReadonlyArray<string> => Array.isArray(list) && list.every(path => typeof path === "string")
+    const paths = (list: unknown): list is ReadonlyArray<string> => Array.isArray(list) && list.every(path => typeof path === "string" && !unreadableName(path))
     if (!Array.isArray(value) || value.length < 2 || value.length > 3 || !paths(value[0]) || !paths(value[1])) return undefined
     const answers: unknown = value[2] ?? {}
     if (typeof answers !== "object" || !Object.values(answers!).every(answer => typeof answer === "string")) return undefined
     const [files, dirs] = value.slice(0, 2).map(list => Object.fromEntries((list as ReadonlyArray<string>).map(path => [path, true] as const)))
     return { files: files!, dirs: dirs!, ...(Object.keys(answers!).length ? { answers: answers! } : {}) }
   } catch { return undefined }
+}
+
+/** All that two records hold. Undefined when one is missing, or together they are too big. */
+export const withReads = (one: PackedReads | undefined, other: PackedReads | undefined): PackedReads | undefined => {
+  const [some, more] = [one, other].map(each => each && unpackReads(each))
+  if (!some || !more) return undefined
+  const { [Supersede.nothingMore]: nothing, ...answers } = { ...more.answers, ...some.answers }
+  // That nothing else was asked has to be true of both.
+  const neither = nothing !== undefined && [some, more].every(({ answers }) => answers?.[Supersede.nothingMore] !== undefined)
+  return packReads({ files: { ...some.files, ...more.files }, dirs: { ...some.dirs, ...more.dirs }, answers: { ...answers, ...(neither ? { [Supersede.nothingMore]: nothing } : {}) } })
 }
 
 /** The first thing the check read that `changes` changed. Only here is a record expanded, and dropped before

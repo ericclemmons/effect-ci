@@ -89,3 +89,28 @@ test("CI.always on an install means always, and an own step that runs `npm ci` i
   const always = project(t, `const install = CI.step("install", ${body}).pipe(CI.always)`)
   for (let i = 0; i < 2; i++) assert.doesNotMatch(always.run(), /cached|reused/)
 })
+
+// Without a ci.ts, a package's scripts are its steps, and the monorepo keeps one record of them all.
+test("a script of one package is never another's result, though both have the same name and text", t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-same-script-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const env = { PATH: process.env.PATH!, HOME: join(root, "home"), CI: "1" } as unknown as NodeJS.ProcessEnv
+  for (const name of ["a", "b"]) {
+    mkdirSync(join(root, "packages", name), { recursive: true })
+    writeFileSync(join(root, "packages", name, "package.json"), JSON.stringify({ name, scripts: { build: "cat in.txt > out.txt && cat out.txt" } }))
+    writeFileSync(join(root, "packages", name, "in.txt"), `made in ${name}\n`)
+  }
+  writeFileSync(join(root, "package.json"), '{"private":true,"workspaces":["packages/*"]}'); writeFileSync(join(root, ".gitignore"), ".effect-ci\nout.txt\n")
+  execFileSync("sh", ["-c", "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm x"], { cwd: root })
+  const build = (name: string) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "build", "--format=text"], { cwd: join(root, "packages", name), encoding: "utf8", env })
+    assert.equal(status, 0, stdout + stderr)
+    return stdout + stderr
+  }
+  for (const reused of [false, true]) for (const name of ["a", "b"]) {
+    const output = build(name)
+    assert.equal(/⚡ build\s+reused/.test(output), reused, output)
+    assert.match(output, new RegExp(`made in ${name}`)); assert.doesNotMatch(output, new RegExp(`made in ${name === "a" ? "b" : "a"}`))
+    assert.equal(readFileSync(join(root, "packages", name, "out.txt"), "utf8"), `made in ${name}\n`)
+  }
+})

@@ -3,7 +3,10 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex, type Answered } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, offerQuiet, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
+import { firstError } from "./failure-lines.ts";
+import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, offerQuiet, type GitHost } from "./git-endpoint.ts";
+import { pushApprovalOf } from "./run-events.ts";
+import { callsHeader, callsLine } from "./timed-calls.ts";
 import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
@@ -163,12 +166,15 @@ const host = () => {
   let deletes: Promise<void> = Promise.resolve(), leaves = false;
   const left: Promise<unknown>[] = [];
   let answered: Answered | undefined, pollMs = 5, prepare: GitHost["prepare"];
+  /** Like `ci push`: ask for the host's own line about the push, with what each check did. */
+  let tell = false;
   let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
   const push = (ref: string, before: string, after: string, onLine?: (line: string) => void) => pushAll([[ref, before, after]], "quiet", onLine);
   const pushAll = async (updates: ReadonlyArray<readonly [ref: string, before: string, after: string]>, capability: "quiet" | "atomic", onLine?: (line: string) => void) => {
     const request = concat(...updates.map(([ref, before, after], n) =>
       pkt(`${before} ${after} ${ref}${n ? "" : `\0 report-status side-band-64k ${capability} object-format=sha1 agent=git/2.50`}\n`)), new TextEncoder().encode("0000PACK-bytes"));
-    const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
+    const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request, ...(tell ? { headers: { [callsHeader]: "1" } } : {}) }), {
+      ...(tell ? { calls: { time: (_where: string, _name: string, call: () => unknown) => call(), log: () => ({ received: 0, answered: 0, calls: [] }) } as unknown as NonNullable<GitHost["calls"]> } : {}),
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
       events: (id, cursor) => events(id, cursor), queue, pollMs, containerWaitMs: 100, ...(answered ? { answered } : {}), ...(prepare ? { prepare } : {}),
     });
@@ -202,7 +208,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, prepareWith: (next: GitHost["prepare"]) => { prepare = next; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, tellCalls: () => { tell = true; }, pollEvery: (ms: number) => { pollMs = ms; }, prepareWith: (next: GitHost["prepare"]) => { prepare = next; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -615,6 +621,45 @@ test("a queue that wakes for a push loads its entries once, in turn, and saves n
   assert.equal((await queue.poll(id, 0)).lines[0], "queued for main: first in line");
 });
 
+test("a queue that woke for a push reads once where the branch is, and a commit that got there since stays", async t => {
+  const { refs, created, queue, environment, commit, filesAt, holdRuns, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const main = queue("walkthrough", "main") as BranchQueue, get = environment.ARTIFACTS.get.bind(environment.ARTIFACTS);
+  const checked = () => created.filter(id => id.includes("-queue-"));
+  let looks = 0;
+  environment.ARTIFACTS.get = (async (name: string) => {
+    const artifacts = await get(name);
+    return { ...artifacts, log: async (options: never) => { looks++; return artifacts.log(options); } };
+  }) as unknown as typeof environment.ARTIFACTS.get;
+  await main.wake();
+  looks = 0;
+  await main.enqueue({ before: base, after: fresh });
+  assert.equal(looks, 0);
+
+  // While the next push is on its way, two commits get there: one through the queue, one behind its back.
+  const second = commit(fresh, { "second.txt": 2 });
+  await main.wake();
+  main.passed(checked()[0]!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  await main.enqueue({ before: fresh, after: second });
+  assert.equal(checked().length, 2, "checked once, on top of what landed");
+  main.passed(checked()[1]!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), second);
+  const late = commit(second, { "late.txt": 4 }), behind = commit(second, { "raw.txt": 3 });
+  await main.wake();
+  refs.set("refs/heads/main", behind);
+  const { id } = await main.enqueue({ before: second, after: late });
+  main.passed(checked().at(-1)!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), behind, "the pass was for another base");
+  main.passed((await main.poll(id, 0)).runId!);
+  await main.tick(true);
+  assert.deepEqual(filesAt(refs.get("refs/heads/main")!).sort(), ["README.md", "fresh.txt", "late.txt", "raw.txt", "second.txt"]);
+});
+
 test("a commit that landed is answered before the queue's own ref of it is gone", async t => {
   const { push, answerWith, refs, left, leave, restore } = host();
   t.after(restore);
@@ -664,8 +709,9 @@ test("a branch's commit that no check would run for is answered in the push, wit
 });
 
 test("a commit for main that no check would run for lands in the push, with no run in the queue or on main", async t => {
-  const { created, push, answerWith, refs, restore } = host();
+  const { created, push, answerWith, refs, tellCalls, restore } = host();
   t.after(restore);
+  tellCalls();
   const reused = [{ check: "lint", commit: base, why: "only the commit id changed" }];
   answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, why: "reused from bbbbbbb: only the commit id changed", reused: queue ? reused : [...reused, { check: "docs", commit: base, why: "inputs unchanged" }] }));
   const { progress, report } = await push("refs/heads/main", base, fresh);
@@ -676,6 +722,9 @@ test("a commit for main that no check would run for lands in the push, with no r
     // Only what this push hasn't said yet.
     "effect-ci: ⚡ docs: reused from bbbbbbb: inputs unchanged", "effect-ci: ✓ 3333333 on main: checks passed (N s)"]);
   assert.deepEqual(created, []);
+  // What `ci push` sums up: also the check only main's run has, answered there (it said "reused 1" without docs).
+  const said = JSON.parse(progress.find(line => line.startsWith(`effect-ci: ${callsLine}`))!.slice(`effect-ci: ${callsLine}`.length));
+  assert.deepEqual(said.ran.steps.map(({ id, status, commit }: { id: string; status: string; commit?: string }) => `${id} ${status} ${commit}`), [`lint reused ${base}`, `docs reused ${base}`]);
 });
 
 test("a commit its queue run checked, with nothing left for main, says so and names no other commit", async t => {
@@ -685,6 +734,20 @@ test("a commit its queue run checked, with nothing left for main, says so and na
   const { progress } = await push("refs/heads/main", base, fresh);
   assert.equal(created.length, 1);
   assert.deepEqual(progress.filter(line => line.includes("on main: ")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), ["effect-ci: ✓ 3333333 on main: already passed in the queue (N s)"]);
+});
+
+test("a commit whose queue run ran a check sums up main's own check answered on main too, and the ran one once", async t => {
+  const { created, push, answerWith, setEvents, tellCalls, restore } = host();
+  t.after(restore);
+  tellCalls();
+  // The queue's run runs lint; main's run is answered: lint by that run, deploy by an earlier pass.
+  setEvents(async (_id, cursor) => new Response(cursor === undefined ? `${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: 1, stepName: `${checkEndStep("lint")}-1`, output: { check: "lint", result: "passed" } })}\n` : ""));
+  answerWith(async ({ queue }) => queue ? undefined : { run: "main-run", commit: base, reused: [{ check: "lint", commit: fresh, why: "already passed in the queue" }, { check: "deploy", commit: base, why: "inputs unchanged" }] });
+  const { progress } = await push("refs/heads/main", base, fresh);
+  assert.equal(created.length, 1);
+  assert.ok(progress.some(line => line.includes("⚡ deploy: reused from bbbbbbb: inputs unchanged")), progress.join("\n"));
+  const said = JSON.parse(progress.find(line => line.startsWith(`effect-ci: ${callsLine}`))!.slice(`effect-ci: ${callsLine}`.length));
+  assert.deepEqual(said.ran.steps.map(({ id, status }: { id: string; status: string }) => `${id} ${status}`), ["lint ran", "deploy reused"]);
 });
 
 test("a commit that passed on its branch lands saying that, not that nothing changed", async t => {
@@ -911,6 +974,7 @@ test("a push says how each check ended, once, and a failed run names every check
   let n = 0;
   const end = (check: string, output: object, image = "") => `${JSON.stringify({ eventId: ++n, type: "step_completed", stepName: `${image}${checkEndStep(check)}-1`, output: { check, ...output } })}\n`;
   const body = end("lint", { result: "reused", commit: "7ffcb8d1".repeat(5), why: "only the commit id changed" }) + end("build", { result: "passed", dependencies: "ready", because: { reason: "inputs-changed", files: ["src/App.tsx"] } }) + end("types", { result: "passed", because: { reason: "no-earlier-pass" } }) +
+    end("docs", { result: "passed", because: { reason: "superseded", name: "9aee5cb" } }) +
     end("test 1 of 2", { result: "failed", dependencies: "installed", why: "no image has these dependencies yet",
       failure: { exitCode: 1, lines: [" FAIL  src/a.test.ts > adds", "✗ 1 of 9 failed"], target: "testOne" } }) + end("spelling", { result: "failed", optional: true }) +
     end("test 2 of 2", { result: "failed", dependencies: "ready" }, "image-0a1b:") + end("deploy", { result: "cancelled", why: "build failed" });
@@ -918,15 +982,47 @@ test("a push says how each check ended, once, and a failed run names every check
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
   assert.deepEqual(said.filter(line => /^[✓×↷⚡] /u.test(line)), ["⚡ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
-    "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
+    "✓ docs: ran, its run on 9aee5cb was superseded", "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
     "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
   // What failed, how to see the rest, and apart from both, where its dependencies came from.
   const at = said.indexOf("× test 1 of 2: failed (exit 1)");
   assert.deepEqual(said.slice(at + 1, at + 5), ["   FAIL  src/a.test.ts > adds", "  ✗ 1 of 9 failed", "  Everything it prints: ci run testOne",
     "  dependencies installed: no image has these dependencies yet"]);
-  assert.match(said.at(-3)!, /^CI [\d.]+ s · ci profile/);
-  assert.deepEqual(said.slice(-2), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "feature is stored all the same: failed checks only stop main"]);
+  assert.match(said.at(-4)!, /^CI [\d.]+ s · ci profile/);
+  assert.deepEqual(said.slice(-3), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "  test 1 of 2: FAIL  src/a.test.ts > adds", "feature is stored all the same: failed checks only stop main"]);
   assert.equal(said.filter(line => line.startsWith("✗")).length, 1);
+});
+
+test("a failed check's output is shown once, and the end names its first error", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  const error = "src/index.ts(13,54): error TS2322: Type 'Date' is not assignable to type 'string'.", ended = "Error [CI_COMMAND_FAILED]: Command failed (2): npm run typecheck";
+  // As a run ends: its own error is its first failed check's, as the Container printed it.
+  const output = { stderr: `  typecheck │ npm warn Unknown env config "store-dir".\n${ended}\n`, stdout: `▸ typecheck  $ npm run typecheck\n  typecheck │ > tsc --noEmit\n  typecheck │ ${error}\n` };
+  const run = { type: "workflow_errored", error: { message: `Command failed (105): ci run\n[effect-ci-command-error-v1]${JSON.stringify({ stepId: "typecheck", exitCode: 105, output })}` } };
+  const end = { type: "step_completed", stepName: `${checkEndStep("typecheck")}-1`, output: { check: "typecheck", result: "failed", failure: { exitCode: 2, lines: [ended, "> tsc --noEmit", error], target: "typecheck" }, debug: { command: "ci ssh typecheck" } } };
+  const said = async (branch: string, ...events: object[]) => {
+    setEvents(async (_id, cursor) => new Response(cursor === undefined ? events.map((event, n) => `${JSON.stringify({ eventId: n + 1, ...event })}\n`).join("") : ""));
+    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).filter(line => !/^CI /.test(line));
+  };
+  const [started, ...rest] = await said("feature", end, run);
+  // Its page on the host first, then with the failure the commands for this computer and for that machine.
+  assert.match(started!, /^feature [0-9a-f]{7}: run https:\/\/\S+\/runs\/\S+$/);
+  assert.deepEqual(rest, ["× typecheck: failed (exit 2)", `  ${ended}`, "  > tsc --noEmit", `  ${error}`, "  Everything it prints: ci run typecheck", "  look inside: ci ssh typecheck",
+    `✗ feature ${broken.slice(0, 7)}: checks failed: typecheck`, `  typecheck: ${error}`, "feature is stored all the same: failed checks only stop main"]);
+  // No check said how it ended, such as a run that couldn't start any: the run's own error is all there is.
+  const alone = await said("other", run);
+  assert.equal(alone.filter(line => line.includes(error)).length, 1, alone.join("\n"));
+  assert.ok(!alone.some(line => line.includes("npm warn")), alone.join("\n"));
+});
+
+test("the first error of a failed check is its tool's own, not that a command failed", () => {
+  const ended = "Error [CI_COMMAND_FAILED]: Command failed (1): npm test";
+  for (const [said, ...lines] of [
+    ["src/a.ts(1,7): error TS2322: no", "npm error Lifecycle script `typecheck` failed with error:", "npm error code 2", "src/a.ts(1,7): error TS2322: no"],
+    ["Error: DATABASE_URL is not set", "file:///app/run.mjs:1", "Error: DATABASE_URL is not set"],
+    [ended, "Found 2 warnings"],
+  ]) assert.equal(firstError([ended, ...lines]), said);
 });
 
 test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {

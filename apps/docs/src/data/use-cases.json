@@ -2,7 +2,7 @@
  "format": 3,
  "made": "2026-12-23T09:43:28.526Z",
  "final": true,
- "rule": "From the push to the last result, on both sides, waiting for a machine included. Both sides warm. One run per side; none was repeated.",
+ "rule": "From the push to the last result, on both sides, waiting for a machine included. Both sides warm. For the 7 apps in this table: one run per side; none was repeated.",
  "costRule": "GitHub: private repository, past the included usage, every job up to a full minute, $0.006 a minute. Effect CI: Containers, Git storage (the average for that kind of push) and Workers, at the lowest and the highest Cloudflare can bill; its $5 plan not included.",
  "summary": {
   "apps": 7,
@@ -377,7 +377,7 @@
     {
      "id": "readme",
      "title": "Edit the README",
-     "why": "No check reads it, so nothing runs.",
+     "why": "No check reads it: every result is reused.",
      "docs": "reuse",
      "change": "One line in `README.md`",
      "status": "measured",
@@ -489,7 +489,7 @@
     {
      "id": "squash",
      "title": "Squash and merge",
-     "why": "The same code already passed, so nothing runs again.",
+     "why": "The same code already passed: its results are reused.",
      "docs": "reuse",
      "change": "The pull request's commits as one",
      "status": "measured",
@@ -814,7 +814,7 @@
     {
      "id": "push-again",
      "title": "Push again while checks run",
-     "why": "Only the check your change touches starts over.",
+     "why": "Only the check your change touches runs again.",
      "docs": "newer-push",
      "change": "A line in `src/App.tsx`, 4 seconds later the page's title in `index.html`",
      "status": "measured",

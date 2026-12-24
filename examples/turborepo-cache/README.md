@@ -52,6 +52,9 @@ npm --prefix app run build
 
 The second build reports a hit. Change a build input and run again to see a miss.
 
+On a host, Turborepo reads the commit id, so a deploy on main builds again instead of
+shipping [the build that passed](../../packages/ci/ALWAYS.md#what-makes-a-build-run-again).
+
 ## Use Turborepo Remote Cache
 
 You can also use Turborepo's native Remote Cache. Its endpoint, team and signing

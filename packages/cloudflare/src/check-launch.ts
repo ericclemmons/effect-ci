@@ -26,7 +26,7 @@ export interface CheckLaunch {
 }
 
 /** What a command did inside and why it ran, for people only. */
-export interface CommandRan { readonly calls?: ReadonlyArray<TimedSpan>; readonly because?: Because }
+export interface CommandRan { readonly calls?: ReadonlyArray<TimedSpan>; readonly because?: Because; /** Files it wrote that hold a secret's placeholder. */ readonly notes?: ReadonlyArray<string> }
 
 /** What a launch's `before` did. `failed`: the launch's result is its own, and the command never started. */
 export interface BeforeRan { readonly stdout: string; readonly stderr: string; readonly span: TimedSpan; readonly failed?: true }

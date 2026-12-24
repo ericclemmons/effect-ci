@@ -6,7 +6,7 @@ import built from "../repo-browser/dist/page.txt";
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
-let page: { readonly html: string; readonly files: Readonly<Record<string, string>> } | undefined;
+let page: { readonly html: string; readonly run: string; readonly files: Readonly<Record<string, string>> } | undefined;
 
 /** One tag per build: Vite can keep a file's name when only its preload helper changed, so names alone can't be cached forever. */
 const buildTag = (() => {
@@ -58,16 +58,25 @@ export const repoBrowser = async (request: Request, binding: Artifacts, namespac
       "content-type": path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8" } });
   }
   if (path.startsWith("/repos/assets/")) return new Response("Not found", { status: 404 });
-  return repoBrowserPage(namespace);
+  return htmlPage(page.html, namespace);
 };
 
-/** The app's page. It also draws a run at /runs/<id> for a browser (run-page.tsx). */
-export const repoBrowserPage = (namespace: string) => {
-  page ??= JSON.parse(built) as NonNullable<typeof page>;
-  return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", escape(namespace)), {
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+/** `details`: a run's page in Cloudflare's dashboard, with `{id}`. `person`: who signed in, when Access says; only they can answer a run's question. */
+const htmlPage = (html: string, namespace: string, details = "", person = "") =>
+  new Response(html.replace("__EFFECT_CI_NAMESPACE__", () => escape(namespace)).replace("__EFFECT_CI_DETAILS_URL__", () => escape(details)).replace("__EFFECT_CI_PERSON__", () => escape(person)), {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      // A run's page answers its questions: no other site may show it in a frame and have it clicked.
+      "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY" },
   });
+
+/** A run at /runs/<id>, for a browser (run-page.tsx). */
+export const runPage = (namespace: string, details?: string, person?: string) => {
+  page ??= JSON.parse(built) as NonNullable<typeof page>;
+  return htmlPage(page.run, namespace, details, person);
 };
+
+/** An answer to a run's question. */
+export const isAnswerRequest = (request: Request, path: string) => request.method === "POST" && /^\/runs\/[^/]+\/approvals\/[^/]+$/.test(path);
 
 /** A browser opening a run (an HTML navigation), not a client reading its JSON. */
 export const isRunPageRequest = (request: Request, path: string) =>

@@ -69,7 +69,7 @@ Read the event the `Push` handler receives and branch with plain JavaScript:
 `refs/heads/main`. A merge-queue check has its own handler, which only tests: the
 commit has not landed yet.
 
-A plan follows the event it is given, like a run. Preview the run on main:
+`ci plan` shows each event under its own heading. Told of an event, it plans only that one:
 
 ```sh
 EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main effect-ci --workflow .agents/ci/if-event.ts plan --format=text
@@ -95,7 +95,7 @@ command waits for the answer:
   $ echo deploy
 ```
 
-To print the condition in every plan, whatever the event, use `CI.when`. It
-also marks the step skipped in the run summary:
+To print the condition in the plan, use `CI.when`. It also marks the step
+skipped in the run summary:
 
 [`.agents/ci.ts`](./.agents/ci.ts#L5-L12 "source")

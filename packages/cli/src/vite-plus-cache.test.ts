@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { parseRunPlan } from "../../ci/src/vite-plus.ts"
+import { parseRunPlan, reusedTasks } from "../../ci/src/vite-plus.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
@@ -87,6 +87,12 @@ test("a run plan after a vp banner still parses, and garbage names what it got",
   assert.throws(() => parseRunPlan("VITE+ v0.1.11\nnot a plan"), /JSON run plan.*VITE\+ v0\.1\.11/)
 })
 
+test("a task in a folder with a space in its name is counted by its own line, not by one it starts", () => {
+  const one = { commands: 1, tasks: 1 }, inner = "~/plain$ node u.mjs ◉ cache hit, replaying\nu\n"
+  assert.equal(reusedTasks("~/my apps/a$ node t.mjs ◉ cache hit, replaying\n1\n", one), 1)
+  assert.equal(reusedTasks(`~/my apps/a$ node t.mjs ○ cache miss: 'my apps/a/x.txt' modified, executing\n2\n${inner}`, one), 0)
+})
+
 test("the summary says which scripts Vite+ reused, and how many tasks of a script that starts several", () => {
   const root = mkdtempSync(join(tmpdir(), "ci-vite-plus-summary-"))
   try {
@@ -96,12 +102,15 @@ test("the summary says which scripts Vite+ reused, and how many tasks of a scrip
     chmodSync(join(root, "node_modules/.bin/vp"), 0o755)
     const print = (file: string) => `node -e "console.log(require('fs').readFileSync('${file}','utf8'))"`
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "summary", private: true, type: "module",
-      scripts: { one: print("one.txt"), two: print("two.txt"), both: "vp run one && vp run two" } }))
+      scripts: { one: print("one.txt"), two: print("two.txt"), both: "vp run one && vp run two", starts: "node starts.mjs" } }))
+    // Its own `vp run`, whose words are in its output too.
+    writeFileSync(join(root, "starts.mjs"), `import { readFileSync } from "node:fs"; import { spawnSync } from "node:child_process"
+console.log(readFileSync("starts.txt", "utf8")); spawnSync("node_modules/.bin/vp", ["run", "--cache", "one"], { stdio: "inherit" })`)
     mkdirSync(join(root, ".agents"))
     // No install step: npm would prune the linked vite-plus.
     writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
 const script = (name: string) => CI.step(name, function* () { yield* CI.Workspace.local(${JSON.stringify(root)}).exec("npm run " + name) })
-export const one = script("one"), two = script("two"), both = script("both")
+export const one = script("one"), two = script("two"), both = script("both"), starts = script("starts")
 export const plain = CI.step("plain", function* () {
   const workspace = CI.Workspace.local(${JSON.stringify(root)})
   yield* workspace.exec("npm run one")
@@ -109,13 +118,15 @@ export const plain = CI.step("plain", function* () {
 })
 export default CI.on({ Push: () => CI.all([one, two]) })
 `)
-    for (const name of ["one", "two"]) writeFileSync(join(root, `${name}.txt`), name)
+    for (const name of ["one", "two", "starts"]) writeFileSync(join(root, `${name}.txt`), name)
     const run = (...args: ReadonlyArray<string>) => {
       const result = spawnSync(process.execPath, [bin, "run", ...args, "--format=text"], {
         cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, AI_AGENT: "" }, timeout: 120_000,
       })
       assert.equal(result.status, 0, result.stdout + result.stderr)
       const reused = [...result.stdout.matchAll(/^ {2}⚡ (\w+) +reused\b/gm)].map(([, step]) => step).join(", "), [, some] = /(\d of \d tasks reused)/.exec(result.stdout) ?? []
+      // The line at each step's end says the same as the summary: reused only when all of it was.
+      assert.equal([...result.stdout.matchAll(/^⚡ (\w+) {2}reused$/gm)].map(([, step]) => step).sort().join(", "), reused, result.stdout)
       return reused || (some ?? "none")
     }
     assert.deepEqual(run("one"), "none")
@@ -126,6 +137,10 @@ export default CI.on({ Push: () => CI.all([one, two]) })
     // Its other command ran, so the step wasn't reused.
     assert.deepEqual(run("plain"), "1 of 1 tasks reused")
     assert.deepEqual(run("one", "--force"), "none")
+    assert.deepEqual([run("starts"), run("starts")], ["none", "starts"])
+    // It ran, and only what it started was cached.
+    writeFileSync(join(root, "starts.txt"), "changed")
+    assert.deepEqual([run("starts"), run("starts")], ["none", "starts"])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

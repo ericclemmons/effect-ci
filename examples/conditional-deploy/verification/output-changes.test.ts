@@ -26,7 +26,7 @@ test("real CLI builds shared input and deploys only changed output across separa
       })
       assert.equal(result.status, 0, result.stderr || result.stdout)
       const output = JSON.parse(result.stdout)
-      return (output.steps ?? output.plan.nodes).map((step: { id: string }) => step.id)
+      return (output.steps ?? []).map((step: { id: string }) => step.id)
     }
     invoke("plan")
     assert.equal(existsSync(join(root, ".effect-ci/deployments")), false, "planning cannot publish or establish a baseline")

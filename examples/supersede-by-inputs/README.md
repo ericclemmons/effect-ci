@@ -89,8 +89,9 @@ Container. A `BranchCoordinator` Durable Object per repository and branch
 connects the runs: a new commit on a branch is handed to the run in flight
 there, and each check makes the same decision as above.
 
-- A run hands its commit to its branch when it starts. A check in flight sees
-  the branch head move. If the new commit changed what the
+- A run hands its commit to its branch when it starts; the effect-ci host does
+  it sooner, once the push has made that run. A check in flight sees the branch
+  head move. If the new commit changed what the
   check read last time, the check is cancelled (its Container is stopped).
   Otherwise it keeps running, and its result counts for the new commit.
 - The new commit's run asks the branch about each check first. A passed check
@@ -109,9 +110,8 @@ this repository only:
 
 [`worker/src/worker.ts`](./worker/src/worker.ts#symbol=SupersedeWorkflow "source")
 
-A run on the personal account
-([`effect-ci-supersede.ericclemmons.workers.dev`](https://effect-ci-supersede.ericclemmons.workers.dev)),
-with the same three commits as above (main first, so each check has a trace):
+A run on Cloudflare on 2026-12-11, with the same three commits as above (main first,
+so each check has a trace):
 
 [`data/cloudflare-run.txt`](./data/cloudflare-run.txt)
 

@@ -1,9 +1,9 @@
-import { Badge } from "@cloudflare/kumo";
 import { useEffect, useSyncExternalStore } from "react";
 import type { ArtifactsSlots } from "./components/kumo/artifacts/artifacts-slots";
+import { ago } from "./time";
 
 // Effect CI on top of the block: each commit's run and checks, from the host's
-// GET /api/checks (src/commit-checks.ts). Rows on screen ask together, in one request.
+// GET /api/checks (src/commit-checks.ts), and each repository's newest run. Rows on screen ask together, in one request.
 
 type Status = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced" | "superseded";
 interface CommitChecks {
@@ -15,19 +15,32 @@ interface CommitChecks {
   readonly why?: string;
 }
 
+/** A repository's newest run, and when it started. */
+interface LatestRun { readonly run: string; readonly at: number; readonly status: Status }
+
 const known = new Map<string, CommitChecks | null>();
+const latest = new Map<string, LatestRun | null>();
 const wanted = new Map<string, Set<string>>();
+const wantedRepos = new Set<string>();
 const listeners = new Set<() => void>();
 let flush: ReturnType<typeof setTimeout> | undefined;
 
 const key = (repo: string, hash: string) => `${repo}@${hash}`;
-const unfinished = (checks: CommitChecks | null | undefined) =>
+const unfinished = (checks: { readonly status: Status } | null | undefined) =>
   checks === undefined || checks?.status === "running" || checks?.status === "waiting";
 
 const load = async () => {
   flush = undefined;
-  const batches = [...wanted];
+  const batches = [...wanted], repos = [...wantedRepos];
   wanted.clear();
+  wantedRepos.clear();
+  for (let start = 0; start < repos.length; start += 100) {
+    const names = repos.slice(start, start + 100);
+    const response = await fetch(`/api/checks?repos=${names.map(encodeURIComponent).join(",")}`).catch(() => undefined);
+    if (!response?.ok) continue;
+    const body = (await response.json()) as { repos: Record<string, LatestRun> };
+    for (const name of names) latest.set(name, Object.hasOwn(body.repos, name) ? body.repos[name]! : null);
+  }
   await Promise.all(batches.map(async ([repo, hashes]) => {
     const list = [...hashes];
     for (let start = 0; start < list.length; start += 100) {
@@ -53,32 +66,36 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-/** A commit's checks: undefined while loading, null when no run answers it. Unfinished runs refresh every 10 s. */
-function useCommitChecks(repo: string, hash: string) {
-  const checks = useSyncExternalStore(subscribe, () => known.get(key(repo, hash)));
-  const pending = unfinished(checks);
+const requestLatest = (repo: string) => {
+  wantedRepos.add(repo);
+  flush ??= setTimeout(load, 0);
+};
+
+/** Asks now, and every 10 s while its run isn't over. */
+function useRefreshed<A extends { readonly status: Status }>(value: A | null | undefined, ask: () => void, of: string) {
+  const pending = unfinished(value);
   useEffect(() => {
     if (!pending) return;
-    if (!known.has(key(repo, hash))) request(repo, hash);
-    const timer = setInterval(() => request(repo, hash), 10_000);
+    if (value === undefined) ask();
+    const timer = setInterval(ask, 10_000);
     return () => clearInterval(timer);
-  }, [repo, hash, pending]);
-  return checks;
+  }, [of, pending]);
+  return value;
 }
 
-const badges = {
-  passed: { variant: "success", label: "Passed" },
-  failed: { variant: "error", label: "Failed" },
-  running: { variant: "info", label: "Running" },
-  waiting: { variant: "warning", label: "Waiting" },
-  skipped: { variant: "neutral", label: "Skipped" },
-  replaced: { variant: "neutral", label: "Replaced" },
-  superseded: { variant: "neutral", label: "Superseded" },
-} as const;
+/** A commit's checks: undefined while loading, null when no run answers it. Unfinished runs refresh every 10 s. */
+export function useCommitChecks(repo: string, hash: string) {
+  return useRefreshed(useSyncExternalStore(subscribe, () => known.get(key(repo, hash))), () => request(repo, hash), key(repo, hash));
+}
+
+const marks: Record<Status, readonly [mark: string, label: string]> = {
+  passed: ["✓", "Passed"], failed: ["✗", "Failed"], running: ["◐", "Running"], waiting: ["⏸\ufe0e", "Waiting"],
+  skipped: ["–", "Skipped"], replaced: ["↷", "Replaced"], superseded: ["↷", "Superseded"],
+};
 
 function StatusBadge({ status }: { status: Status }) {
-  const { variant, label } = badges[status];
-  return <Badge variant={variant}>{label}</Badge>;
+  const [mark, label] = marks[status];
+  return <span className="status" data-status={status}><span aria-hidden>{mark}</span> {label}</span>;
 }
 
 const nothingToRun = ({ sameAs, why }: CommitChecks) => sameAs && (why ?? `nothing to run, same as ${sameAs.slice(0, 7)}`);
@@ -115,4 +132,15 @@ function CommitDetails({ repo, hash }: { repo: string; hash: string }) {
   );
 }
 
-export const effectCISlots: ArtifactsSlots = { commitStatus: CommitStatus, commitDetails: CommitDetails };
+/** How the repository's newest run went, on any branch, and when it started. */
+function RepoStatus({ repo }: { repo: string }) {
+  const run = useRefreshed(useSyncExternalStore(subscribe, () => latest.get(repo)), () => requestLatest(repo), repo);
+  if (!run) return <span className="repo-run" />;
+  return (
+    <a href={`/runs/${encodeURIComponent(run.run)}`} title="Its last run" className="repo-run">
+      <span className="text-kumo-subtle">{ago(run.at)}</span><StatusBadge status={run.status} />
+    </a>
+  );
+}
+
+export const effectCISlots: ArtifactsSlots = { repoStatus: RepoStatus, commitStatus: CommitStatus, commitDetails: CommitDetails };

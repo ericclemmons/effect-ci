@@ -1,17 +1,74 @@
 ---
-// Full width, above everything: what this is, before what it does.
+// Full width, above everything: what this is, before what it does, and beside it the post it began with (Eric, 2026-12-23): X's own
+// embed, so people can like it. The quote is what's in the page; it stays when X doesn't load. Without the post's two pictures, which
+// would push the hero off a laptop's first screen. Both have the same place, so nothing moves when the embed comes.
+const post = "https://x.com/ericclemmons/status/2049726957839876288"
 ---
 <aside class="banner" aria-label="About this project">
-  <p><b>Proof of concept.</b> Based on <a class="repo" href="https://github.com/ericclemmons/artifacts-ci"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>ericclemmons/artifacts-ci</a>, rebuilt to learn <a href="https://effect.website">Effect</a>, <a href="https://github.com/ericclemmons/effect-days-2026">presented at Effect Days</a>, and shared here so others can benefit.</p>
+  <div class="what">
+    <p><b>This is an idealistic, data-driven proof of concept for what CI could be.</b></p>
+    <p>Based on <a class="repo" href="https://github.com/ericclemmons/artifacts-ci"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>ericclemmons/artifacts-ci</a>, rebuilt to learn <a href="https://effect.website">Effect</a>, <a href="https://github.com/ericclemmons/effect-days-2026">presented at Effect Days</a>, and shared with you.</p>
+  </div>
+  <div class="post" data-post="2049726957839876288">
+    <blockquote cite={post}>
+      <p class="who"><b>Eric Clemmons</b> <span>@ericclemmons</span></p>
+      <p>Couldn't sleep until I built this tonight 😅</p><p><code>$ git push cloudflare</code></p>
+      <p>☁️ Host your git repo with Cloudflare Artifacts<br />➡️ Push to CI/CD app on your account<br />🔍 Agents/Humans can fix CI from the terminal</p>
+      <footer><a href={post}><time datetime="2026-04-30">April 30, 2026</time> on X</a></footer>
+    </blockquote>
+  </div>
 </aside>
 
+<script>
+  // X's script is only asked for here. It draws the post again when the page changes between light and dark.
+  type Widgets = { widgets: { createTweet: (id: string, to: HTMLElement, options: object) => Promise<HTMLElement | undefined> } }
+  const load = () => new Promise<Widgets>((done, fail) => {
+    const ready = () => { const { twttr } = window as unknown as { twttr?: Widgets }; twttr?.widgets?.createTweet ? done(twttr) : fail() }
+    if ((window as unknown as { twttr?: Widgets }).twttr?.widgets) return ready()
+    const script = Object.assign(document.createElement("script"), { src: "https://platform.twitter.com/widgets.js", async: true, onload: ready, onerror: fail })
+    document.head.append(script)
+  })
+  const bind = () => {
+    const post = document.querySelector<HTMLElement>("[data-post]"), root = document.documentElement
+    if (!post) return
+    let drawn = ""
+    const draw = async () => {
+      const theme = root.dataset.mode === "dark" ? "dark" : "light"
+      if (theme === drawn) return
+      drawn = theme
+      const place = document.createElement("div")
+      place.className = "embed"
+      post.append(place)
+      const embed = await load().then(x => x.widgets.createTweet(post.dataset.post!, place, { dnt: true, theme, cards: "hidden", conversation: "none", width: 350 })).catch(() => undefined)
+      if (!embed || theme !== drawn) return place.remove()
+      for (const other of post.querySelectorAll(".embed")) if (other !== place) other.remove()
+      post.dataset.embedded = ""
+    }
+    void draw()
+    const mode = new MutationObserver(draw)
+    mode.observe(root, { attributes: true, attributeFilter: ["data-mode"] })
+    document.addEventListener("astro:before-swap", () => mode.disconnect(), { once: true })
+  }
+  document.addEventListener("astro:page-load", bind)
+</script>
+
 <style>
-  .banner { padding: .8rem clamp(16px, 3vw, 48px); background: #f38020; color: #1a0e02; font-size: .95rem; line-height: 1.45; text-align: center; }
-  p { margin: 0; text-wrap: balance; }
-  b { font-weight: 750; }
-  a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .banner { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; padding: 1rem max(24px, 50vw - 566px); background: #000; color: #fff; }
+  .what { display: grid; gap: 1.1rem; max-width: 34rem; font-size: clamp(1.05rem, 1.6vw, 1.25rem); line-height: 1.55; text-wrap: pretty; } .what p { margin: 0; }
+  b { font-weight: 650; } .what p:nth-child(2) { color: rgb(255 255 255 / .76); }
+  .what a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .repo { white-space: nowrap; }
   svg { display: inline-block; width: 1.05em; height: 1.05em; margin-right: .3em; vertical-align: -.15em; }
-  a:hover { text-decoration-thickness: 2px; }
-  a:focus-visible { outline: 2px solid #1a0e02; outline-offset: 2px; border-radius: 2px; }
+  .what a:hover { text-decoration-thickness: 2px; }
+  a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
+  /* As large as the embed at this width, before and after it is there. */
+  .post { position: relative; overflow: hidden; border-radius: 12px; flex: none; display: grid; width: 350px; max-width: 100%; height: 342px; }
+  blockquote { grid-area: 1 / 1; margin: 0; padding: 1rem 1.1rem; border: 1px solid var(--nb-border); border-radius: 12px; background: var(--nb-card); color: var(--nb-foreground); font-size: .92rem; line-height: 1.45; }
+  blockquote p { margin: 0 0 .9rem; } blockquote span, footer { color: var(--nb-muted-foreground); } blockquote code { padding: 0; background: none; font-size: .95em; } footer a { color: inherit; text-underline-offset: 2px; }
+  .post :global(.embed) { position: absolute; inset: 0; visibility: hidden; } /* A frame in the page's dark scheme gets a white canvas of its own: seen at the post's round corners. */
+  .post :global(iframe) { color-scheme: light; } .post :global(.twitter-tweet) { margin: 0 !important; }
+  .post[data-embedded] blockquote { visibility: hidden; } .post[data-embedded] :global(.embed) { visibility: visible; }
+  @media (max-width: 900px) { .banner { flex-direction: column; } .what { max-width: 36rem; } }
+  @media (max-width: 640px) { .banner { padding-inline: 16px; } }
+  @media (max-width: 380px) { .post { height: 385px; } }
 </style>

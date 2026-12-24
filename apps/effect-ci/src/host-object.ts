@@ -7,7 +7,7 @@ import type { ContainerUsage } from "@effect-ci/cloudflare/container-meter";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { KeptPlan } from "./kept-plan.ts";
 import type { AnsweredBy } from "./artifacts-push.ts";
-import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
+import type { DependencyImage } from "./dependency-image.ts";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;
@@ -20,6 +20,9 @@ interface HostEnvironment {
   readonly EFFECT_CI_HOST_NAME?: string;
   readonly EFFECT_CI_MAX_CONTAINERS?: string;
 }
+
+/** A run, and when it started, in ms. */
+export interface LatestRun { readonly run: string; readonly at: number }
 
 /** The image the last landing of a slot wanted, and those built or being built that no run started from yet. */
 interface DependencyBuilds { readonly last?: string; readonly unusedImages: ReadonlyArray<string> }
@@ -46,6 +49,17 @@ export class Host extends DurableObject<HostEnvironment> {
   }
   async setRunFor(repo: string, revision: string, instanceId: string): Promise<void> {
     await this.ctx.storage.put(`#run-commit/${repo}/${revision}`, instanceId);
+  }
+
+  /** A repository's newest run: one key each, however many ran. A run says so again when it resumes, maybe after a newer one started. */
+  async startedRun(repo: string, run: string, at: number): Promise<void> {
+    const latest = await this.ctx.storage.get<LatestRun>(`#latest-run/${repo}`);
+    if (!latest || latest.at < at) await this.ctx.storage.put(`#latest-run/${repo}`, { run, at } satisfies LatestRun);
+  }
+  /** Each repository's newest run, for the repository list; one that had none since the host keeps them is left out. */
+  async latestRuns(repos: ReadonlyArray<string>): Promise<Readonly<Record<string, LatestRun>>> {
+    const kept = await Promise.all(repos.map(async repo => [repo, await this.ctx.storage.get<LatestRun>(`#latest-run/${repo}`)] as const));
+    return Object.fromEntries(kept.filter((entry): entry is readonly [string, LatestRun] => entry[1] !== undefined));
   }
 
   /** How the last green run of a repository's `ref` was planned and what it asked (kept-plan.ts). */

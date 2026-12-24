@@ -8,8 +8,6 @@ No `.agents/ci.ts` needed either: your `package.json` scripts are the checks.
 ```yaml
 - uses: actions/checkout@v7
   with: { fetch-depth: 0 }
-- uses: actions/setup-node@v7
-  with: { node-version: 24 }
 - run: npx effect-ci push
   env:
     EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
@@ -70,7 +68,13 @@ remote: effect-ci: × test: failed (exit 1), app/index.js changed
 remote: effect-ci: × lint: failed (exit 1), app/index.js changed
 remote: effect-ci: × build: failed (exit 1), app/index.js changed
 remote: effect-ci: ✗ gh/pr-64 cde23a8: checks failed: test, lint, build
+remote: effect-ci:   test: <its first error>
+remote: effect-ci:   lint: <its first error>
+remote: effect-ci:   build: <its first error>
 Error [CI_WORKFLOW_FAILED]: ✗ gh/pr-64 cde23a8: checks failed: test, lint, build
+  test: <its first error>
+  lint: <its first error>
+  build: <its first error>
 ```
 
 and GitHub refuses the merge:
@@ -133,6 +137,6 @@ names the pull request's branch, which a plain `git push` would need spelled out
 
 - Pull requests from forks get no secrets, so this check can't run for them; push the branch yourself to check it.
 - `fetch-depth: 0`: the host's repository needs history; a shallow tip is not pushed.
-- Node.js 24: effect-ci needs it. `ubuntu-latest` (Ubuntu 26.04) has it, but some machines under that name may still be Ubuntu 24.04 with Node.js 22, so the job sets it up. Without it, `effect-ci` says so in one line.
+- Node.js 22.19 or newer: `ubuntu-latest` has it (Node.js 24 on Ubuntu 26.04, 22 on the 24.04 machines still under that name). On an older one, `effect-ci` says so in one line.
 - Approvals: a run that asks for one waits; answer it from the link in the job log.
 - A check that is granted a secret, or reads which commit or branch it is on, runs again on `main`.

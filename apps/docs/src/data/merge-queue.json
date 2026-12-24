@@ -1,0 +1,234 @@
+{
+  "about": "One recording on one Mac, 2026-12-23: Git, the push endpoint, the merge queue, the runs and every check are real; the storage and the machine are this Mac. The people are invented, the host's address is my-ci.example.com.",
+  "commits": [
+    "86a893c Sam Lee: feat: Say goodbye",
+    "2834bbe Sam Lee: feat: Add the time",
+    "9f14d72 Sam Lee: feat: Create the worker"
+  ],
+  "pushes": [
+    {
+      "branch": "feature-a",
+      "message": "feat: Add the time",
+      "run": "git push origin feature-a:main",
+      "exit": 0,
+      "lines": [
+        {
+          "at": 648,
+          "text": "remote: effect-ci: queued for main: first in line"
+        },
+        {
+          "at": 648,
+          "text": "remote: effect-ci: checking 2834bbe on main (9f14d72)"
+        },
+        {
+          "at": 648,
+          "text": "remote: effect-ci: main 2834bbe: run https://my-ci.example.com/runs/artifacts-queue-my-worker-2834bbedb61d0-6e20bdd2ee36d69a8159129d79eeef5896f99431"
+        },
+        {
+          "at": 4001,
+          "text": "remote: effect-ci: ✓ lint: ran, src/ changed"
+        },
+        {
+          "at": 4708,
+          "text": "remote: effect-ci: ✓ typecheck: ran, src/ changed"
+        },
+        {
+          "at": 4708,
+          "text": "remote: effect-ci: ✓ main 2834bbe: checks passed"
+        },
+        {
+          "at": 9960,
+          "text": "remote: effect-ci: ✓ main → 2834bbe (1.7 s)"
+        },
+        {
+          "at": 9960,
+          "text": "remote: effect-ci: 2834bbe on main: run https://my-ci.example.com/runs/artifacts-landed-my-worker-2834bbedb61d0-1f5193d3607c15bf9677218b68415bd244c1de47"
+        },
+        {
+          "at": 12160,
+          "text": "remote: effect-ci: ✓ typecheck: ran, src/ changed"
+        },
+        {
+          "at": 14240,
+          "text": "remote: effect-ci: ✓ lint: ran, src/ changed"
+        },
+        {
+          "at": 14240,
+          "text": "remote: effect-ci: ✓ 2834bbe on main: checks passed"
+        },
+        {
+          "at": 14240,
+          "text": "remote: effect-ci: CI 13.9 s · ci profile artifacts-queue-my-worker-2834bbedb61d0-6e20bdd2ee36d69a8159129d79eeef5896f99431"
+        },
+        {
+          "at": 14243,
+          "text": "To https://my-ci.example.com/git/my-worker.git"
+        },
+        {
+          "at": 14243,
+          "text": "   9f14d72..2834bbe  feature-a -> main"
+        }
+      ]
+    },
+    {
+      "branch": "feature-b",
+      "message": "feat: Add the version",
+      "run": "git push origin feature-b:main",
+      "exit": 1,
+      "lines": [
+        {
+          "at": 4708,
+          "text": "remote: effect-ci: queued for main: 1 ahead of 74d7a67"
+        },
+        {
+          "at": 4708,
+          "text": "remote: effect-ci: rebased 74d7a67 onto 2834bbe (the queue ahead) as 1abd133; checking it"
+        },
+        {
+          "at": 4708,
+          "text": "remote: effect-ci: main 74d7a67: run https://my-ci.example.com/runs/artifacts-queue-my-worker-1abd13368e061-62fd5e5cf4809efcb7fa640f7e03f8f0fc3c00f3"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci: ✓ lint: ran, src/ changed"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci: × typecheck: failed (exit 2), src/ changed"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   effect-ci: EFFECT_CI_EVENT, EFFECT_CI_EVENT_PAYLOAD, EFFECT_CI_REVISION, GITHUB_REF are hidden from this step. Add yield* CI.env(\"GITHUB_REF\") if it needs one."
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (2): npm run typecheck"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   ▸ typecheck  $ npm run typecheck"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   > my-worker@0.0.0 typecheck"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   > tsc --noEmit"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   src/version.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'."
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   Everything it prints: ci run typecheck"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci: ✗ main 74d7a67: checks failed: typecheck"
+        },
+        {
+          "at": 9032,
+          "text": "remote: effect-ci:   typecheck: src/version.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'."
+        },
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: ✗ main was not updated: 1abd133 did not pass"
+        },
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: CI 10.7 s · ci profile artifacts-queue-my-worker-1abd13368e061-62fd5e5cf4809efcb7fa640f7e03f8f0fc3c00f3"
+        },
+        {
+          "at": 14439,
+          "text": "To https://my-ci.example.com/git/my-worker.git"
+        },
+        {
+          "at": 14439,
+          "text": " ! [remote rejected] feature-b -> main (checks failed (https://my-ci.example.com/runs/artifacts-queue-my-worker-1abd13368e061-62fd5e5cf4809efcb7fa640f7e03f8f0fc3c00f3))"
+        },
+        {
+          "at": 14439,
+          "text": "error: failed to push some refs to 'https://my-ci.example.com/git/my-worker.git'"
+        }
+      ]
+    },
+    {
+      "branch": "feature-c",
+      "message": "feat: Say goodbye",
+      "run": "git push origin feature-c:main",
+      "exit": 0,
+      "lines": [
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: queued for main: 2 ahead of 772db83"
+        },
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: rebased 772db83 onto 1abd133 (the queue ahead) as 133936d; checking it"
+        },
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: 1abd133 ahead did not land; checking 772db83 again without it"
+        },
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: rebased 772db83 onto 2834bbe (main) as 86a893c; checking it"
+        },
+        {
+          "at": 14434,
+          "text": "remote: effect-ci: main 772db83: run https://my-ci.example.com/runs/artifacts-queue-my-worker-86a893caf58fd-25a9c7613bf52cc00d8b12a41974d6957d12b5c8"
+        },
+        {
+          "at": 15812,
+          "text": "remote: effect-ci: ✓ typecheck: ran, src/ changed"
+        },
+        {
+          "at": 19098,
+          "text": "remote: effect-ci: ✓ lint: ran, src/ changed"
+        },
+        {
+          "at": 19098,
+          "text": "remote: effect-ci: ✓ main 772db83: checks passed"
+        },
+        {
+          "at": 19823,
+          "text": "remote: effect-ci: ✓ main → 86a893c (0.2 s)"
+        },
+        {
+          "at": 19823,
+          "text": "remote: effect-ci: 772db83 landed as 86a893caf58fdee4d7bb6f9928852c9863119a1b; git fetch to see it"
+        },
+        {
+          "at": 19823,
+          "text": "remote: effect-ci: 86a893c on main: run https://my-ci.example.com/runs/artifacts-landed-my-worker-86a893caf58fd-19ed16f1a0d3864ff4ca0c3b51df9979439a781a"
+        },
+        {
+          "at": 22931,
+          "text": "remote: effect-ci: ✓ lint: ran, src/ changed"
+        },
+        {
+          "at": 24004,
+          "text": "remote: effect-ci: ✓ typecheck: ran, src/ changed"
+        },
+        {
+          "at": 24004,
+          "text": "remote: effect-ci: ✓ 86a893c on main: checks passed"
+        },
+        {
+          "at": 24004,
+          "text": "remote: effect-ci: CI 19.8 s · ci profile artifacts-queue-my-worker-86a893caf58fd-25a9c7613bf52cc00d8b12a41974d6957d12b5c8"
+        },
+        {
+          "at": 24005,
+          "text": "To https://my-ci.example.com/git/my-worker.git"
+        },
+        {
+          "at": 24005,
+          "text": "   9f14d72..772db83  feature-c -> main"
+        }
+      ]
+    }
+  ]
+}

@@ -1,9 +1,9 @@
 import { execFileSync, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { parseEnv } from "node:util"
-import { pushApprovalOf, type PushApproval } from "./approvals.ts"
+import { dropTyped, pushAnsweredOf, pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 import { traceGit, type GitTrace } from "./git-trace.ts"
 import { callsHeader, callsLine, PushClock, type PushedChecks, type PushTimes } from "./push-times.ts"
@@ -152,32 +152,51 @@ export const clonedDefaultBranch = (root: string) => git(root, "symbolic-ref", "
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
 export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
   /** Other output came after the lines that introduced it: another request's prompt, or another run's lines. */
-  waited: boolean) => Promise<unknown>
+  waited: boolean,
+  /** The person typed an answer here. */
+  typed: () => void) => Promise<unknown>
+
+/** Reads the host's lines as they come, in place of the terminal. Its signal stops the push. */
+export interface PushReader { readonly line: (line: string) => void; readonly signal: AbortSignal }
 
 /** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
- * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking.
+ * The host's approval lines go to `onApproval`, one at a time; an answer from elsewhere aborts its own, and Git's exit the one asking.
  * One that isn't `watched` ends once its run only waits for a person, as a plain `git push` without a terminal does. */
 export const gitPush = async (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval?: OnPushApproval, watched = true): Promise<PushResult> => {
+  show: boolean, onApproval?: OnPushApproval, watched = true, reader?: PushReader): Promise<PushResult> => {
   // `?`: a host without this repository says so instead of creating it. Only then is origin asked for the project's default branch.
   // One that has it says when the branch this clone calls the default isn't the protected one.
   const attempt = async (branchOf: () => string | undefined, before?: PushClock) => {
     const clock = new PushClock()
     // Beside the question for the branch, so the push hardly waits for it.
     const tracing = traceGit(root, env, line => clock.line(line)), branch = branchOf()
-    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, watched, branch, clock, await tracing, before) }
+    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, watched, branch, clock, await tracing, before, reader) }
   }
   const { clock, result } = await attempt(() => `? ${clonedDefaultBranch(root) ?? ""}`.trim())
   return result.notFound && !result.lines.length ? (await attempt(() => projectDefaultBranch(root, refspecs, new URL(target.remote).origin), clock)).result : result
 }
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval: OnPushApproval | undefined, watched: boolean, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock): Promise<PushResult> => new Promise((resolve, reject) => {
+  show: boolean, onApproval: OnPushApproval | undefined, watched: boolean, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock, reader?: PushReader): Promise<PushResult> => new Promise((resolve, reject) => {
   const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []),
     "-c", `http.${target.remote}.extraHeader=${callsHeader}: 1`, "push", watched ? "--progress" : "--no-progress", target.remote, ...refspecs], { cwd: root, env: trace?.environment ?? env, stdio: ["ignore", "pipe", "pipe"] })
+  reader?.signal.addEventListener("abort", () => child.kill())
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()
+  /** Each request this terminal may answer: `typed` once it did, `said` once the host told of an answer. */
+  const asking = new Map<string, { readonly ends: AbortController; typed?: true; said?: string }>()
+  const say = (line: string) => {
+    if (show) process.stderr.write(`remote: effect-ci: ${line}\n`)
+    shown++
+    lines.push(line)
+  }
+  /** A question's lines, until the marker after them: the prompt of an earlier question may be open. */
+  let question: string[] | undefined
+  const showQuestion = () => {
+    for (const segment of question ?? []) { if (show) process.stderr.write(segment); shown++ }
+    question = undefined
+  }
   let answering: Promise<unknown> = Promise.resolve()
   let unanswered = 0
   let shown = 0
@@ -191,23 +210,56 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     }
     const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
     if (line?.startsWith(callsLine)) return clock.host(line.slice(callsLine.length))
+    const answered = line === undefined ? undefined : pushAnsweredOf(line)
+    if (answered) {
+      const here = asking.get(answered.url)
+      here?.ends.abort()
+      if (!answered.said) return
+      // Its own answer, which it says itself: unless the host then refuses it, as somebody else was first.
+      if (here?.typed) here.said = answered.said
+      // `ci approve` says what it answered.
+      else if (!reader) say(answered.said)
+      return
+    }
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
+      if (line?.startsWith("⏸ Approval requested: ")) { showQuestion(); question = [] }
+      if (question && line !== undefined && /^(?:⏸| {2})/.test(line)) {
+        question.push(segment)
+        lines.push(line)
+        return reader?.line(line)
+      }
+      showQuestion()
       // The waterfall says it (index.ts).
       if (show && !(line?.startsWith("CI ") && clock.checks())) process.stderr.write(segment)
       shown++
-      if (line !== undefined) lines.push(line)
+      if (line !== undefined) { lines.push(line); reader?.line(line) }
       return
     }
     // By its route, which names the run: a request id names only the workflow and step, so a branch's
     // run and main's run of the same step share it.
-    if (approvals.some(({ url }) => url === approval.url)) return
+    if (approvals.some(({ url }) => url === approval.url)) return showQuestion()
     approvals.push(approval)
-    if (!onApproval || approval.left) return
+    if (!onApproval || approval.left) return showQuestion()
+    // One question at a time: `onApproval` shows a waiting one at its turn, never on another's open prompt.
+    if (unanswered) question = undefined
+    else showQuestion()
     const waited = unanswered++ > 0
     const introduced = shown
-    answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited || shown > introduced))
-      .catch(() => undefined).finally(() => { unanswered-- })
+    const here: { readonly ends: AbortController; typed?: true; said?: string } = { ends: new AbortController() }
+    const signal = AbortSignal.any([stop.signal, here.ends.signal])
+    asking.set(approval.url, here)
+    answering = answering.then(async () => {
+      if (signal.aborted) return
+      const decision = await onApproval(approval, signal, waited || shown > introduced, () => { here.typed = true })
+      if (here.ends.signal.aborted && !here.typed && show && process.stdin.isTTY && process.stdout.isTTY) await dropTyped(stop.signal)
+      return decision
+    }).catch(() => undefined).then(decision => {
+        unanswered--
+        if (decision) return
+        delete here.typed
+        if (here.said) say(here.said)
+      })
   }
   child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
   // Decoded across chunks, so a character split between two reads stays whole.
@@ -221,6 +273,7 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
   child.on("error", error => { void trace?.close(); reject(error) })
   child.on("close", async status => {
     if (buffer) read(buffer)
+    showQuestion()
     stop.abort()
     await trace?.close()
     const times = clock.times(before), checks = clock.checks()
@@ -236,14 +289,15 @@ export const gitFetch = (root: string, target: HostRemote, ref: string, env: Nod
   } catch { return undefined }
 }
 
-/** The host's default branch (the protected one) and where it is; undefined when Git could not read the remote. */
-export const remoteHead = (root: string, target: HostRemote, env: NodeJS.ProcessEnv):
-  { readonly defaultBranch?: string; readonly head?: string } | undefined => {
+/** The host's default branch (the protected one), and where it and each of `branches` is, in one request; undefined when Git could not read the remote.
+ * Git's version 2 protocol asks what the host can do first, and then for the branches: 1.2 s on a live host, not 0.7 s. */
+export const remoteHead = (root: string, target: HostRemote, env: NodeJS.ProcessEnv, branches: ReadonlyArray<string> = []):
+  { readonly defaultBranch?: string; readonly at: (branch: string) => string | undefined } | undefined => {
   try {
-    const listed = execFileSync("git", ["ls-remote", "--symref", target.remote, "HEAD"], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const listed = execFileSync("git", ["-c", "protocol.version=0", "ls-remote", "--symref", target.remote, "HEAD", ...branches.map(branch => `refs/heads/${branch}`)], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
     const defaultBranch = listed.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1]
-    const head = listed.match(/^([0-9a-f]{40})\tHEAD$/m)?.[1]
-    return { ...(defaultBranch ? { defaultBranch } : {}), ...(head ? { head } : {}) }
+    const refs = new Map(listed.split("\n").map(line => line.split("\t")).map(([commit = "", ref = ""]) => [ref, commit]))
+    return { ...(defaultBranch ? { defaultBranch } : {}), at: branch => refs.get(`refs/heads/${branch}`) ?? (branch === defaultBranch ? refs.get("HEAD") : undefined) }
   } catch { return undefined }
 }
 

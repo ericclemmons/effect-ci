@@ -1,0 +1,44 @@
+---
+// The numbered steps on top of a demo: one line with a dot per step, like a checkout. A dot fills the
+// moment its step begins, and the track is the window's timeline: the mouse on it, or a finger, scrubs; the line to the next dot fills while that step runs. On a phone the dots
+// stay on one line and only the running step's words show.
+import Bolt from "./Bolt.astro"
+import Icon from "./Icon.astro"
+export interface Step { at: number; title: string; text?: string }
+interface Props { steps: readonly Step[]; end: number }
+const { steps, end } = Astro.props
+---
+<ol class="track-steps" style={`--n:${steps.length}`}>
+  {steps.map((step, i) => <li data-at={step.at}>
+    <span class="dot" aria-hidden="true">{i + 1}</span>
+    <span class="rail" aria-hidden="true"><i data-start={step.at} data-end={steps[i + 1]?.at ?? end}></i></span>
+    <span class="said"><b>{step.title.split("`").map((part, i) => i % 2 ? <code>{part}</code> : part)}</b>{step.text && <span> {step.text.split("`").map((part, i) => i % 2 ? <code>{part}</code> : part.split("⚡").map((text, n) => <>{n > 0 && <span class="reused" role="img" aria-label="Reused:"><Bolt /></span>}{text}</>))}</span>}</span>
+  </li>)}
+  {/* The story is over (Eric, 2026-12-23). */}
+  <li class="done" data-at={end}><span class="dot" role="img" aria-label="Done"><Icon name="check-bold" /></span></li>
+  <li class="scrub"><input type="range" min="0" max="1000" value="1000" data-track data-end-at={end} aria-label="Move through the steps" /></li>
+</ol>
+
+<style>
+  .track-steps { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)) 1.55rem; margin: 0; padding: 0; list-style: none; }
+  li { position: relative; padding-right: .9rem; } .done, .scrub { padding: 0; }
+  .done .dot { border-color: var(--nb-foreground); background: var(--nb-foreground); color: var(--nb-background); font-size: .85rem; }
+  .dot { position: relative; z-index: 1; display: grid; place-items: center; width: 1.55rem; height: 1.55rem; box-sizing: border-box; border: 2px solid var(--orange); border-radius: 50%; background: var(--orange); color: var(--on-orange); font: 700 .76rem/1 var(--nb-font-sans, system-ui, sans-serif); transition: background .2s, color .2s; }
+  li[data-pending] .dot, .done[data-pending] .dot { border-color: var(--nb-border-strong, var(--nb-border)); background: var(--nb-card); color: var(--nb-muted-foreground); }
+  .rail { position: absolute; top: calc(.775rem - 1.5px); left: 1.55rem; right: 0; height: 3px; background: var(--nb-border); }
+  .rail i { display: block; height: 100%; background: var(--orange); transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .said { display: block; margin-top: .45rem; font-size: .86rem; line-height: 1.4; color: var(--nb-muted-foreground); }
+  .said b { display: block; font-weight: 650; color: var(--nb-foreground); }
+  .reused { display: inline-block; vertical-align: -.2em; }
+  li[data-pending] .said { opacity: .45; }
+  .scrub { position: absolute; inset: 0 0 auto 0; height: 1.55rem; padding: 0; z-index: 2; } .scrub input { width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+  .scrub:has(:focus-visible) { outline: 2px solid var(--nb-ring); outline-offset: 3px; border-radius: 4px; }
+  @media (max-width: 760px) {
+    .track-steps { padding-bottom: 3.6rem; grid-template-columns: repeat(var(--n), minmax(0, 1fr)) 1.55rem; }
+    li:not(.scrub) { position: static; padding: 0; display: flex; align-items: center; }
+    .rail { position: static; flex: 1; }
+    .said { position: absolute; left: 0; right: 0; bottom: 0; height: 3.1rem; margin: 0; }
+    /* Only the newest step that has begun. */
+    li[data-pending] .said, li:has(+ li:not([data-pending], .scrub, .done)) .said { visibility: hidden; }
+  }
+</style>

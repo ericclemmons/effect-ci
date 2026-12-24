@@ -6,16 +6,22 @@ import { Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, type Notifier
 /**
  * Posts to a Google Chat space through its incoming webhook, one thread per run:
  * a card when the run waits for approval, then each answer and the result.
- * Reads the webhook from the host secret `GOOGLE_CHAT_WEBHOOK_URL`.
+ * `webhook` is the space's webhook without `&token=…`. That token is the
+ * secret `GOOGLE_CHAT_TOKEN`.
  *
  * Webhook cards can only open links (button callbacks need a Chat app), so
  * Approve and Reject open the run's signed confirm page, where one tap answers.
  */
-export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* () {
+export const layer = (options: { readonly webhook: string }): NotifierLayer => Layer.effect(Notifier, Effect.gen(function* () {
+  const unavailable = (why: string) => new NotifierUnavailable({ message: `google-chat: ${why}, so this run does not post to Google Chat` })
+  // Never echo it: with its token it is the secret.
+  if (!URL.canParse(options.webhook) || new URL(options.webhook).searchParams.has("token")) {
+    return yield* unavailable("webhook is the space's webhook address without &token=…, and that token is the secret GOOGLE_CHAT_TOKEN")
+  }
   const secrets = yield* NotifierSecrets
-  const webhook = yield* secrets.resolve("GOOGLE_CHAT_WEBHOOK_URL").pipe(
+  const token = yield* secrets.resolve("GOOGLE_CHAT_TOKEN").pipe(
     Effect.filterOrFail((value) => Redacted.value(value) !== ""),
-    Effect.mapError(() => new NotifierUnavailable({ message: "google-chat: GOOGLE_CHAT_WEBHOOK_URL is not set, so this run does not post to Google Chat" })),
+    Effect.mapError(() => unavailable("GOOGLE_CHAT_TOKEN is not set")),
   )
   const thread = `effect-ci-${crypto.randomUUID()}`
 
@@ -35,7 +41,10 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
       if (!message) {
         return
       }
-      const url = new URL(Redacted.value(webhook))
+      const url = new URL(options.webhook)
+      // Copied from the address, it may be encoded already.
+      const copied = Redacted.value(token)
+      url.searchParams.set("token", /%[0-9a-f]{2}/i.test(copied) ? decodeURIComponent(copied) : copied)
       url.searchParams.set("messageReplyOption", "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD")
       const response = await fetch(url, {
         method: "POST",

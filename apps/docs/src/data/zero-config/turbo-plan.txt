@@ -1,0 +1,29 @@
+
+CI plan: turbo-ci/lint+test+build+deploy
+Environment: development
+
+○ checkout
+○ install depends on checkout
+  $ npm ci
+○ @turbo-ci/core#build depends on install
+  $ tsc -p tsconfig.json
+○ @turbo-ci/admin#build depends on @turbo-ci/core#build
+  $ tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html
+○ @turbo-ci/admin#deploy depends on @turbo-ci/admin#build
+  $ cf deploy dist --dry-run
+○ @turbo-ci/admin#lint depends on install
+  $ oxlint src
+○ @turbo-ci/core#lint depends on install
+  $ oxlint src
+○ @turbo-ci/core#test depends on @turbo-ci/core#build
+  $ node --test test/*.test.mjs
+○ @turbo-ci/web#build depends on @turbo-ci/core#build
+  $ tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html
+○ @turbo-ci/web#deploy depends on @turbo-ci/web#build
+  $ cf deploy dist --dry-run
+○ @turbo-ci/web#lint depends on install
+  $ oxlint src
+○ @turbo-ci/web#test depends on @turbo-ci/web#build
+  $ node --test test/*.test.mjs
+
+On a push, Turborepo's tasks are one check on one machine: each one's result shows when it ends

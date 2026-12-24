@@ -119,17 +119,24 @@ export class WorkspaceContainer extends Base {
         NODE_EXTRA_CA_CERTS: "/etc/cloudflare/certs/cloudflare-containers-ca.crt",
         DOCKER_CONFIG: dockerConfig,
       } };
-      try {
-        const result = await super.execute(...args);
-        const redact = (value: string) => value.replaceAll(env.CLOUDFLARE_API_TOKEN!, "[redacted]");
-        return { ...result, stdout: redact(result.stdout), stderr: redact(result.stderr) };
-      } finally {
+      const clear = async () => {
         this.deployment = undefined;
         // Remove Docker's dummy login directory before checkpointing too.
         const cleanup = await this.ctx.container!.exec(["rm", "-rf", dockerConfig]);
         if ((await cleanup.output()).exitCode !== 0)
           throw Error("Could not clear the deployment registry login");
+      };
+      let result;
+      try {
+        result = await super.execute(...args);
+      } catch (error) {
+        // The first error stays the one reported.
+        await clear().catch(() => console.error("Could not clear the deployment registry login"));
+        throw error;
       }
+      await clear();
+      const redact = (value: string) => value.replaceAll(env.CLOUDFLARE_API_TOKEN!, "[redacted]");
+      return { ...result, stdout: redact(result.stdout), stderr: redact(result.stderr) };
       } finally { this.tracedOperation = undefined; }
     });
     this.queue = run.catch(() => undefined);

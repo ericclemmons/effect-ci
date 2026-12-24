@@ -144,7 +144,7 @@ yourself with `workspace.exec(…)`.
 - [Reuse Vite+ build output across runs](./vite-plus-cache)
 - [Review uncertain health](./health-mediated-approval)
 - [Roll out with health checks](./health-mediated-release)
-- [Run all Turborepo tasks in one workspace](./turbo-ci)
+- [Run a Turborepo without writing a workflow](./turbo-ci)
 - [Run GitHub checks on Cloudflare](./github-cloudflare-ci)
 - [Run one test suite across several jobs](./test-splitting)
 - [Run package scripts without writing a workflow](./zero-config)

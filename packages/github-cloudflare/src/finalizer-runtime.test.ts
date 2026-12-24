@@ -201,14 +201,9 @@ test(
         assert.ok(roots.every((m: any) => !JSON.stringify(m.body.blocks).includes("Release still running")));
         const posts = result.messages.filter((m: any) => m.body.thread_ts);
         assert.equal(posts.length, 2, "one build reply and one host review reply");
-        assert.match(posts[0].body.text, /^[►✓] build/);
+        assert.match(posts[0].body.text, /^✓ build(?: · |$)/);
         assert.ok(!result.messages.some((m: any) => m.body.blocks?.some((b: any) => b.type === "table")));
-        const summaries = result.messages.filter((m: any) => m.body.ts === "123.000001");
-        if (name === "Threaded") {
-          assert.match(summaries.at(-1).body.text, /^✓ build(?: · |$)/);
-          assert.ok(summaries.every((m: any) => m.url.endsWith("chat.update")), "step updates never repost");
-        } else assert.equal(summaries.length, name === "FailedSummary" ? 1 : 0,
-          "a failed index is never reposted or retried, and cannot block release finalization");
+        assert.ok(!result.messages.some((m: any) => m.body.ts === "123.000001"), "a finished step's reply is posted once");
         assert.ok(posts.every((m: any) => m.body.thread_ts === "123.456" && m.body.reply_broadcast === false));
         if (name === "LostReply") {
           assert.ok(!result.messages.some((m: any) => m.body.text === "Release still running"));

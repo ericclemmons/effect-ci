@@ -13,6 +13,8 @@
  * Orange marks what needs a look (a running header, a failure); the rest is gray. Never red or green.
  */
 
+import { packageCacheEnvironment } from "./internal.ts"
+
 export type StepRenderLayout = "prefixed" | "grouped"
 
 export type StepRenderStatus = "planned" | "queued" | "running" | "complete" | "reused" | "verified" | "warning" | "failed" | "skipped"
@@ -22,6 +24,8 @@ export interface StepRenderer {
   readonly command: (stepId: string, command: string, at?: number) => void
   /** A chunk of a command's output, as it arrives. */
   readonly output: (stepId: string, stream: "stdout" | "stderr", text: string) => void
+  /** All a step ran came from the tool's own cache: known at its end, just before its footer. */
+  readonly fromCache: (stepId: string) => void
   /** A step's status changed: a final one prints its footer. */
   readonly status: (stepId: string, status: StepRenderStatus, at?: number) => void
   /**
@@ -45,13 +49,18 @@ const bold = (text: string) => `\x1b[1m${text}\x1b[22m`
 export const formatDuration = (ms: number): string =>
   ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s`
 
+/** A host tells pnpm 10 and older where its downloads are in a variable (`packageCacheEnvironment`) that npm warns of. The project
+ * can do nothing about it. One that sets it itself is told. */
+const ownNpmWarning = (line: string): boolean => /^npm warn unknown env config "store-dir"/i.test(line)
+  && (globalThis as { readonly process?: { readonly env: Readonly<Record<string, string | undefined>> } }).process?.env.npm_config_store_dir === packageCacheEnvironment.npm_config_store_dir
+
 const final = new Set<StepRenderStatus>(["complete", "reused", "verified", "warning", "failed", "skipped"])
 
 export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
   const now = options.now ?? Date.now
   const paint = options.color ? { orange, gray, bold } : { orange: String, gray: String, bold: String }
   const grouped = options.layout === "grouped"
-  const steps = new Map<string, { started?: number; shown: boolean; partial: { stdout: string; stderr: string } }>()
+  const steps = new Map<string, { started?: number; shown: boolean; cached?: boolean; partial: { stdout: string; stderr: string } }>()
   // Grouped: the step that streams now, and the lines the others wait to print.
   let focus: string | undefined
   const done = new Set<string>()
@@ -89,7 +98,8 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
     // Blank padding lines carry nothing once every line names its step.
     const shown = text.replace(/\s+$/, "")
     // eslint-disable-next-line no-control-regex
-    if (shown.replace(/\x1b\[[0-9;]*m/g, "") === "") return
+    const plain = shown.replace(/\x1b\[[0-9;]*m/g, "")
+    if (plain === "" || ownNpmWarning(plain)) return
     // The gutter lines up across steps: padded to the longest step name so far.
     width = Math.max(width, stepId.length)
     emit(stepId, `  ${paint.gray(`${stepId.padEnd(width)} │`)} ${shown}`, stream)
@@ -120,6 +130,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       step.partial[stream] = parts.pop()!
       for (const part of parts) line(stepId, part, stream)
     },
+    fromCache: stepId => { state(stepId).cached = true },
     status: (stepId, status, at = now()) => {
       const step = state(stepId)
       if (status === "running") { step.started ??= at; return }
@@ -128,7 +139,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       flush(stepId)
       const took = step.started === undefined ? "" : `  ${paint.gray(formatDuration(Math.max(0, at - step.started)))}`
       // Quiet unless it showed something, or its result is news: reused, failed, a warning.
-      if (status === "reused" || status === "verified") emit(stepId, `${paint.gray("⚡")} ${stepId}  ${paint.gray("reused")}`)
+      if (status === "reused" || status === "verified" || status === "complete" && step.cached) emit(stepId, `${paint.gray("⚡")} ${stepId}  ${paint.gray("reused")}`)
       else if (status === "failed") emit(stepId, `${paint.orange("×")} ${paint.bold(stepId)}${took}  ${paint.orange("failed")}`)
       else if (status === "warning") emit(stepId, `${paint.orange("⚠")} ${stepId}${took}  ${paint.orange("failed (optional)")}`)
       else if (status === "skipped") { if (step.shown) emit(stepId, `${paint.gray("–")} ${stepId}  ${paint.gray("skipped")}`) }

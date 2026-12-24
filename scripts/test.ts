@@ -149,6 +149,6 @@ if (import.meta.main) {
   console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${selected.length} units, ${concurrency} at once (${machineSlots} on this machine across shards)`)
   const ok = await pool(selected, concurrency, run)
   for (const line of [...notes, ...failures]) console.log(line)
-  console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
+  console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s${ok ? "" : `: ${failures.map(failure => failure.slice(3, failure.indexOf("\n"))).join(", ")}`}`)
   if (!ok) process.exitCode = 1
 }

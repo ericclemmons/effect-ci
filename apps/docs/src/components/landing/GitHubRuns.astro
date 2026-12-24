@@ -1,0 +1,47 @@
+---
+// GitHub's side of a comparison, the way its Actions page shows a run: the run's commit, its jobs, and each job's steps
+// with their time (Eric, 2026-12-23). Times are the runs' own; `unit` is how many of the window's clock units one second
+// takes. It looks like GitHub's own dark log everywhere, as under Keep GitHub (review 12). The window's clock sets each part's state (engine.ts, paintRuns); without JavaScript everything has finished.
+// The cleanup steps at the end of each job, under a second, are left out.
+import Icon from "./Icon.astro"
+export type GitHubJob = { name: string; from: number; to: number; steps: { name: string; from: number; to: number }[] }
+export type GitHubRun = { title: string; from: number; to: number; cancelled?: boolean; jobs: GitHubJob[] }
+interface Props { runs: GitHubRun[]; unit?: number }
+const { runs, unit = 1 } = Astro.props
+const span = ({ from, to }: { from: number; to: number }) => ({ "data-gh": "done", "data-from": +(from * unit).toFixed(2), "data-to": Math.floor(to * unit * 100) / 100 })
+const s = (n: number) => `${Math.round(n)}s`
+---
+<div class="runs" data-runs tabindex="0" role="group" aria-label="GitHub Actions: the runs, their jobs and steps">
+  {runs.map((run, i) => <div class:list={["run", { cancelled: run.cancelled }]} {...span(run)} data-next={runs[i + 1] ? +(runs[i + 1]!.from * unit).toFixed(2) : undefined} data-closed={i < runs.length - 1 ? "" : undefined}>
+    <p class="title"><span class="state"><Icon name="circle-dashed" /><Icon name="circle-notch" /><Icon name={run.cancelled ? "prohibit" : "check-circle"} /></span><b>{run.title}</b><small>{run.cancelled ? "Cancelled" : s(run.to - run.from)}</small></p>
+    <div class="jobs">{run.jobs.map(job => <div class="job" {...span(job)}>
+      <p><span class="state"><Icon name="circle-dashed" /><Icon name="circle-notch" /><Icon name={run.cancelled ? "prohibit" : "check-circle"} /></span><b>{job.name}</b><small>{run.cancelled ? "" : s(job.to - job.from)}</small><em>Queued</em></p>
+      {!run.cancelled && <ol>{job.steps.map(step => <li {...span(step)}><span class="state"><Icon name="circle-dashed" /><Icon name="circle-notch" /><Icon name="check-circle" /></span><span class="name">{step.name}</span><small>{s(step.to - step.from)}</small></li>)}</ol>}
+    </div>)}</div>
+  </div>)}
+</div>
+
+<style>
+  .runs { box-sizing: border-box; display: flex; flex-direction: column; gap: .5rem; min-width: 0; padding: .7rem .8rem; overflow-y: auto; scrollbar-width: thin; background: #0d1117; color: #d1d7e0; font: .82rem/1.4 var(--nb-font-sans, system-ui, sans-serif); }
+  .runs:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -2px; }
+  p, ol { margin: 0; padding: 0; list-style: none; }
+  .run { flex: none; border: 1px solid #21262d; border-radius: 6px; } .run[data-gh="queued"] { display: none; }
+  :is(p, li) { display: flex; align-items: center; gap: .45rem; min-width: 0; } :is(p, li) small { margin-left: auto; color: #9198a1; font-size: .74rem; font-variant-numeric: tabular-nums; }
+  .title { padding: .35rem .6rem; } b { font-weight: 600; } .title b, .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jobs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid #21262d; } .job { min-width: 0; padding: .45rem .6rem .5rem; } .job + .job { border-left: 1px solid #21262d; }
+  .job:only-child { grid-column: 1 / -1; }
+  [data-closed] .jobs { display: none; }
+  li { padding: .2rem 0 .2rem .15rem; font-size: .76rem; } .job > p { padding-bottom: .2rem; }
+  em { display: none; margin-left: auto; font-style: normal; font-size: .74rem; color: #9198a1; } .job[data-gh="queued"] em { display: inline; }
+  /* One place for the state: waiting, running, done. The icons are GitHub's own meanings. */
+  .state { flex: none; display: grid; width: 1rem; height: 1rem; } .state > :global(svg) { grid-area: 1 / 1; display: none; width: 1rem; height: 1rem; }
+  [data-gh="queued"] > .state > :global(:nth-child(1)), [data-gh="queued"] > p > .state > :global(:nth-child(1)) { display: block; color: #9198a1; }
+  [data-gh="running"] > .state > :global(:nth-child(2)), [data-gh="running"] > p > .state > :global(:nth-child(2)) { display: block; color: #d29922; animation: turn 1s linear infinite; }
+  [data-gh="done"] > .state > :global(:nth-child(3)), [data-gh="done"] > p > .state > :global(:nth-child(3)) { display: block; color: #3fb950; }
+  .cancelled .state > :global(:nth-child(3)) { color: #9198a1 !important; }
+  [data-gh="queued"] > small, [data-gh="running"] > small, [data-gh="queued"] > p > small, [data-gh="running"] > p > small { display: none; }
+  li[data-gh="queued"] .name { color: #9198a1; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { .state > :global(svg) { animation: none !important; } }
+  @media (max-width: 760px) { .runs { padding: .6rem; } .job { padding-inline: .45rem; } li { font-size: .7rem; } }
+</style>

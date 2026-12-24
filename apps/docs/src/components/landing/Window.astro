@@ -5,17 +5,18 @@
 // mode), for editors and chat; terminals inside stay dark.
 // `gate`: the replay waits there (ms) until the reader answers (play.client.ts).
 // `source`: where the panel comes from. Never shown (Eric, 2026-12-23), kept as `data-source`.
+import ReplayButton from "./ReplayButton.astro"
 export type Source = { kind: "recorded" | "illustration"; href?: string; note?: string }
 /** `short`: the title on a phone, where there is no room for the whole one. */
-interface Props { title: string; short?: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number }
-const { title, short, split = false, play = true, light = false, source, gate } = Astro.props
+interface Props { title: string; short?: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number; press?: number }
+const { title, short, split = false, play = true, light = false, source, gate, press } = Astro.props
 ---
-<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined} data-gate={gate} data-source={source?.note}>
+<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined} data-gate={gate} data-press={press} data-answered={press === undefined ? undefined : "yes"} data-source={source?.note}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class:list={["title", { long: short }]}>{title}</span>
     {short && <span class="title short">{short}</span>}
-    {play && <button type="button" class="replay" data-replay-btn aria-label={title ? `Replay ${title}` : "Replay"}>↻ replay</button>}
+    {play && <ReplayButton name={title ? `Replay ${title}` : "Replay"} />}
   </figcaption>
   <div class="content"><slot /></div>
 </figure>
@@ -33,12 +34,13 @@ const { title, short, split = false, play = true, light = false, source, gate } 
     .title { flex: 1 1 auto; max-width: 100%; white-space: normal; line-height: 1.35; }
     .long { display: none; } .short { display: block; }
   }
-  .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
-  .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
+  .window :global(.again) { margin: -.35rem -.3rem -.35rem auto; color: #8a94a3; }
+  .window :global(.again:hover) { color: #fff; background: #1f2630; }
   .light { background: var(--nb-background); border-color: var(--nb-border); color: var(--nb-foreground); }
   .light figcaption { background: var(--nb-card, var(--nb-background)); border-bottom-color: var(--nb-border); color: var(--nb-muted-foreground); }
   .light .dots i { background: var(--nb-border-strong, var(--nb-border)); }
-  .light .replay:hover, .light .replay:focus-visible { color: var(--nb-foreground); background: var(--nb-border); }
+  .light :global(.again) { color: var(--nb-muted-foreground); }
+  .light :global(.again:hover) { color: var(--nb-foreground); background: var(--nb-border); }
   .split .content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .split .content > :global(*) { min-width: 0; }
   .split .content > :global(:nth-child(2n)) { border-left: 1px solid #1f2630; }

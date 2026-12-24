@@ -1,7 +1,7 @@
-// The Slack run card both Slack integrations draw: the hosted GitHub app's
-// (packages/github-cloudflare/src/run-card.ts) and `effect-ci/slack`. A summary
-// message with the run's progress and where it came from, and a thread reply
-// with the step list and any approval buttons.
+// The Slack run card both Slack integrations draw: the run's progress and where
+// it came from, and any approval buttons: `effect-ci/slack` and the hosted GitHub app
+// (packages/github-cloudflare/src/run-card.ts). Both keep one message in the channel, with a
+// question and its buttons while it waits, and the steps in its thread.
 
 export type SlackBlock = Readonly<Record<string, unknown>>
 export type CardPhase = "running" | "waiting" | "success" | "failure"
@@ -19,6 +19,10 @@ export const plainSymbols: Record<CardStatus, string> = { planned: "∗", queued
 export const finished: ReadonlySet<string> = new Set(["complete", "reused", "verified", "warning", "failed", "skipped", "approved", "rejected"])
 
 export const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+
+/** Whether a step is only a question that the workflow itself asks. */
+export const isOwnQuestion = (workflow: string, step: string): boolean =>
+  step.startsWith(`${workflow} approval`) && /^( \d+)?$/.test(step.slice(workflow.length + 9))
 
 /** Only https links without credentials; anything else stays plain text. */
 export const safeUrl = (value: string | undefined): string | undefined => {
@@ -50,18 +54,24 @@ export const sourceLinks = (source: CardSource): string => {
   return [where, dashboard].filter(Boolean).join(" • ")
 }
 
+/** `▰▰▱ 2/3`, one cell a step. Past 15 the bar gets no longer, and it is full only when all is done. */
+export const progress = (done: number, total: number): string => {
+  const cells = Math.min(total, 15), full = Math.floor(done / total * cells)
+  return `${"▰".repeat(full)}${"▱".repeat(cells - full)} ${done}/${total}`
+}
+
 /** `► deploy-flow · deploy · ▰▰▱ 2/3`: the phase, the step that matters now, and progress. */
 export const statusTitle = (options: {
   readonly workflowId: string
   readonly phase: CardPhase
   readonly current?: string
   readonly done: number
-  /** A declared step total; without one the title counts finished steps. */
+  /** How many there are in all. Without it the title counts finished steps. */
   readonly total?: number
   readonly restored?: boolean
 }): string => {
   const { workflowId, phase, current, done, total, restored } = options
-  const count = total ? `${"▰".repeat(done)}${"▱".repeat(total - done)} ${done}/${total}` :
+  const count = total ? progress(done, total) :
     done ? `${done} step${done === 1 ? "" : "s"} done` : undefined
   const symbol = { running: "►", waiting: "∗", success: "✓", failure: "✗" }[phase]
   return `${symbol} ${workflowId.slice(0, 70)}${current ? ` · ${current.slice(0, 100)}` : " · Preparing"}${phase === "waiting" ? " · Awaiting review" : ""}${restored ? " · Restored" : ""}${count ? ` · ${count}` : ""}`.replace(/[\r\n]/g, " ")
@@ -90,12 +100,8 @@ export const checklistBlocks = (lines: ReadonlyArray<string>, empty = "Preparing
   return blocks
 }
 
-/** A step-list line: `2. ✅ build`, `3. ⏳ *Ship it?* — waiting` (the current one is bold), `4. ○ deploy` (still to come). */
-export const checklistLine = (index: number, status: CardStatus, label: string, current = false): string =>
-  `${index + 1}. ${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
-
 /** The question a run waits on, and its buttons. */
-export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [
+export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>): Array<SlackBlock> => [
   { type: "section", text: { type: "plain_text", text: [request.title, request.summary].filter(Boolean).join("\n").slice(0, 3000) } },
-  ...(buttons.length ? [{ type: "actions", ...(blockId ? { block_id: blockId.slice(0, 255) } : {}), elements: buttons }] : []),
+  ...(buttons.length ? [{ type: "actions", elements: buttons }] : []),
 ]

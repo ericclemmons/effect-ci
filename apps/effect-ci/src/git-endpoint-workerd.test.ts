@@ -240,7 +240,7 @@ test("in workerd, a run that waits for approval streams the request; its answer 
   assert.ok(shown.includes([
     "effect-ci: ⏸ Approval requested: Ship it?",
     "effect-ci:   Lint and build passed.",
-    `effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/${id}`,
+    `effect-ci:   Run: https://host.invalid/runs/${id}`,
     "effect-ci: ::effect-ci-push-approval::{",
   ].join("\n")), shown);
   assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed\neffect-ci: CI [\d.]+ s · ci profile \S+$/, shown);

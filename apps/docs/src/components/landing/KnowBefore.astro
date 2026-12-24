@@ -1,0 +1,57 @@
+---
+// TypeScript, not YAML, in one window (Eric, 2026-12-23): code on top, what comes of it below. ci.ts has a mistake, and the editor's
+// Problems panel, as VS Code has it, says so at once, in the compiler's own words (TypedCode.astro checks them; scripts/home.test.mjs
+// compares). The YAML's are the commits of a real pull request, one more push each (FixingCI.astro).
+import FixingCI from "./FixingCI.astro"
+import Icon from "./Icon.astro"
+import ReplayButton from "./ReplayButton.astro"
+import TypedCode from "./TypedCode.astro"
+import { Code } from "../ui/code"
+import * as samples from "./samples"
+const fixed = 3600, end = 11000
+const line = samples.fixed.split("\n").findIndex(line => line.includes("deploy : checks")) + 1
+// Both versions scroll to that line, near the file's end (engine.ts, data-follow).
+const lit = (mark?: string) => ({ line(this: { addClassToHast: (node: never, name: string) => void }, node: { properties: Record<string, string> }, n: number) { if (n !== line) return; node.properties["data-during"] = "0-end"; if (mark) this.addClassToHast(node as never, mark) } })
+---
+<div class="know" data-play role="group" aria-label="a mistake in ci.ts, and mistakes in a YAML workflow">
+  <ReplayButton name="Replay a mistake in ci.ts, and mistakes in a YAML workflow" />
+  <div class="side-of">
+    <div class="file"><span>ci.ts</span></div>
+    <div class="code versions own" data-follow tabindex="0" role="group" aria-label="ci.ts"><div data-at="0" data-until={fixed}><TypedCode code={samples.typo} transformers={[lit()]} /></div><div data-at={fixed}><TypedCode code={samples.fixed} transformers={[lit("marked")]} /></div></div>
+    <div class="does" data-foot><div class="panel-tab"><span>Problems <b data-at="700" data-until={fixed}>1</b></span></div>
+      <div class="versions problems">
+        <div data-at="700" data-until={fixed}>
+          <p class="in"><Icon name="caret-down" /><b class="lang">TS</b>ci.ts <b class="count">1</b></p>
+          <p class="problem"><Icon name="x-circle" /><span><span data-problem>Cannot find name 'check'. Did you mean 'checks'?</span> <small>ts(2552)</small> <small>[Ln {line}, Col {samples.fixed.split("\n")[line - 1]!.indexOf("checks") + 1}]</small></span></p>
+        </div>
+        <p data-at={fixed}>No problems have been detected in the workspace.</p>
+      </div>
+    </div>
+  </div>
+  <div class="side-of">
+    <div class="file"><span>.github/workflows/ci.yml</span></div>
+    <div class="code yaml" tabindex="0" role="group" aria-label="The YAML file"><Code code={samples.yaml} lang="yaml" /></div>
+    <div class="does" data-foot><div class="file"><span>GitHub: pull request</span></div><FixingCI end={end} /></div>
+  </div>
+</div>
+<style>
+  .know { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45); }
+  .know > :global(.again) { position: absolute; z-index: 1; top: .1rem; right: .4rem; }
+  .side-of { display: grid; grid-template-rows: subgrid; grid-row: span 3; min-width: 0; } .side-of + .side-of { border-left: 1px solid var(--nb-border); }
+  .file { display: flex; border-bottom: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); } .file span { padding: .65rem 1rem; border-right: 1px solid var(--nb-border); background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .code { min-width: 0; } .code :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; } .code :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; font-size: .72rem; line-height: 1.6; }
+  /* Both files scroll in their panes, so the code and what comes of it are on a laptop's screen together. */
+  .own { height: 22rem; align-content: start; overflow: hidden auto; scrollbar-width: thin; }
+  .yaml { contain: size; overflow: hidden auto; scrollbar-width: thin; } .code:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -2px; }
+  .versions { display: grid; grid-template-columns: minmax(0, 1fr); } .versions > * { grid-area: 1 / 1; min-width: 0; } .versions > [data-pending], .versions > [data-pending] :global(*) { visibility: hidden; }
+  /* The squiggle stays in the code; its words are in the Problems panel. */
+  .code :global(.twoslash-error-line) { display: none; }
+  .code :global(.line.marked) { display: inline-block; width: 100%; border-radius: 3px; background: color-mix(in oklab, var(--orange) 20%, transparent); }
+  .does { min-width: 0; border-top: 1px solid var(--nb-border); }
+  .panel-tab { padding: .55rem 1rem 0; } .panel-tab span { display: inline-flex; align-items: center; gap: .4rem; height: 1.7rem; border-bottom: 1.5px solid var(--nb-foreground); font-size: .82rem; color: var(--nb-foreground); }
+  .panel-tab b, .count { min-width: 1.15rem; padding: .16rem .3rem; border-radius: 1rem; background: color-mix(in oklab, var(--nb-foreground) 16%, transparent); font-size: .68rem; font-weight: 600; line-height: 1; text-align: center; color: var(--nb-foreground); } .panel-tab b[data-pending] { visibility: hidden; }
+  .problems { padding: .6rem 1rem .9rem; font-size: .84rem; } .problems p { display: flex; align-items: center; gap: .45rem; margin: 0; line-height: 1.5; color: var(--nb-foreground); }
+  .lang { font: 700 .7rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #3178c6; } .in :global(svg) { width: .8rem; height: .8rem; } .count { margin-left: .15rem; }
+  .problems .problem { align-items: flex-start; margin-top: .15rem; padding-left: 1.3rem; } .problem :global(svg) { flex: none; width: 1.1rem; height: 1.1rem; margin-top: .08rem; color: #e5484d; } small { font-size: .92em; color: var(--nb-muted-foreground); }
+  @media (max-width: 760px) { .know { grid-template-columns: minmax(0, 1fr); } .side-of { grid-template-rows: auto; grid-row: auto; } .side-of + .side-of { border-left: 0; border-top: 6px solid var(--nb-border); } .yaml { height: 22rem; } }
+</style>

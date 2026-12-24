@@ -61,7 +61,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Reuse a fixed set of files from a Durable Object](./durable-object-source) | Save a snapshot of the inputs so you can repeat a check against the same files. | — | ✅ | ✅ | ✅ |
 | [Format code in a Cloudflare Worker](./dynamic-worker-checks) | Run the formatter without starting a container for a small code change. | ✅ | ✅ | ✅ | ✅ · containerless |
 | [Test an untrusted HTTP handler in isolation](./dynamic-project-checks) | Send a request to project code without giving it access to the CI host. | — | ✅ | — | ✅ · containerless |
-| [Run all Turborepo tasks in one workspace](./turbo-ci) | Keep your existing CI script and let Turborepo schedule tasks on one machine. | 🔜 | 🔜 | 🔜 | 🔜 |
+| [Run a Turborepo without writing a workflow](./turbo-ci) | Run the tasks of your turbo.json by name; Turborepo schedules them on one machine. | 🔜 | 🔜 | 🔜 | 🔜 |
 
 <a id="caching-reruns-and-verification"></a>
 

@@ -19,11 +19,11 @@ Keep the tools you already use. Start with [the walkthrough](./walkthrough/READM
 | --- | --- | --- |
 | Dependency downloads | Package manager and host cache policy | Downloading the same packages; the locked install still runs. |
 | Task outputs | Vite+ or Turbo | Recomputing work with unchanged inputs. |
-| Signed check results | Trusted Effect CI host | Repeating a check whose traced inputs didn't change, on the same branch. |
+| Check passes | Effect CI host, in its own record | Repeating a check when nothing it read has changed, on its branch and when that branch lands. |
 
 `effect-ci push` runs the commit on your host. It does **not** enable a task cache,
-enroll a repository, or make local results trusted: only the host's own runs sign
-receipts that let a later run skip a check.
+enroll a repository, or make local results trusted: the host skips a check only
+on a pass from one of its own runs.
 
 [Vite+ automatic data tracking](https://viteplus.dev/guide/automatic-data-tracking)
 can remove hand-written input/output globs for cache-enabled tasks. Arbitrary

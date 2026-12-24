@@ -1,3 +1,4 @@
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as GitHub from "@effect-ci/github"
 import * as Schema from "effect/Schema"
 import { slackInteraction, type SlackApprovalEnvironment } from "./slack-interactions.ts"
@@ -80,6 +81,8 @@ export interface WorkerEnvironment extends SlackApprovalEnvironment {
   readonly EFFECT_CI?: Workflow<WorkflowParameters>
   readonly EFFECT_CI_API_TOKEN?: string
   readonly EFFECT_CI_DETAILS_URL?: string
+  /** The host's own page of a run, when it has one: links go there instead of to `EFFECT_CI_DETAILS_URL`. */
+  readonly EFFECT_CI_RUN_URL?: string
   readonly EFFECT_CI_PUBLIC_URL?: string
   readonly DISCORD_WEBHOOK_URL?: string
   readonly SLACK_WEBHOOK_URL?: string
@@ -177,6 +180,10 @@ const credentials = (environment: WorkerEnvironment): GitHub.GitHubAppCredential
 
 export const detailsUrl = (template: string | undefined, instanceId: string) =>
   template?.replaceAll("{id}", encodeURIComponent(instanceId))
+
+/** Where a person sees a run: the host's own page, else Cloudflare's dashboard. */
+export const runPageUrl = (environment: Pick<WorkerEnvironment, "EFFECT_CI_RUN_URL" | "EFFECT_CI_DETAILS_URL">, instanceId: string) =>
+  detailsUrl(environment.EFFECT_CI_RUN_URL || environment.EFFECT_CI_DETAILS_URL, instanceId)
 
 const hex = (value: ArrayBuffer): string => Array.from(new Uint8Array(value))
   .map((byte) => byte.toString(16).padStart(2, "0"))
@@ -395,19 +402,45 @@ const streamEvents = async (
     cursor === undefined || Number.isNaN(cursor) ? undefined : { cursor },
   )
   const encoder = new TextEncoder()
+  // Cloudflare can hand out a run's last event minutes after its end. So once after its last news, the run's status is asked:
+  // when it's over, the stream says so itself, at the time of that news. A stream with no news yet has no such time, and says nothing.
+  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined, end: object | undefined
+  const ended = async (): Promise<object | undefined> => {
+    const { status, output, error } = await instance.status()
+    const type = ({ complete: "workflow_completed", errored: "workflow_errored", terminated: "workflow_terminated" } as Record<string, string>)[status]
+    return type ? { type, instanceId, ...(status === "complete" ? { output } : {}), ...(error ? { error } : {}) } : undefined
+  }
 
   const body = new ReadableStream({
     async pull(controller) {
       try {
-        const event = await subscription.next()
-
-        if (event.done) {
-          controller.close()
-          subscription[Symbol.dispose]()
-          return
+        const send = (event: object) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`))
+        for (;;) {
+          next ??= subscription.next()
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const ms = quiet
+          const event = ms === undefined ? await next : await Promise.race([next, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms) })])
+          clearTimeout(timer)
+          if (!event && !end) {
+            end = await ended().catch(() => undefined)
+            // What the run said just before its end may still be on its way.
+            quiet = end && 1000
+            continue
+          }
+          next = undefined
+          if (event && !event.done) {
+            last = event.value
+            send(last)
+            // The run's own end.
+            if (/^workflow_(completed|errored|terminated)$/.test(last.type)) break
+            quiet = end ? 1000 : 2000
+            return
+          }
+          if (end) send({ ...end, timestamp: last!.timestamp })
+          break
         }
-
-        controller.enqueue(encoder.encode(`${JSON.stringify(event.value)}\n`))
+        controller.close()
+        subscription[Symbol.dispose]()
       } catch (error) {
         controller.error(error)
         subscription[Symbol.dispose]()
@@ -424,6 +457,26 @@ const streamEvents = async (
       "content-type": "application/x-ndjson",
     },
   })
+}
+
+/** The answer that came before this one, sent at `sentAt`: Workflows takes both, and only the first counts. The run's events
+ * say when its question was answered, and by whom; one that says nothing in time took nothing yet, and will take this one. */
+const answeredBefore = async (instance: WorkflowInstance, requestId: string, mine: NonNullable<CIInternal.RunQuestion["answer"]>, sentAt: number): Promise<{ readonly answer?: CIInternal.RunQuestion["answer"] } | undefined> => {
+  using subscription = await instance.subscribe()
+  const events: Array<WorkflowInstanceEvent> = []
+  const question = () => CIInternal.runQuestions(events).find(question => question.requestId === requestId)
+  for (const until = Date.now() + 5000; Date.now() < until;) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const next = await Promise.race([subscription.next(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), events.length ? 1000 : until - Date.now()) })])
+    clearTimeout(timer)
+    if (!next || next.done) break
+    events.push(next.value)
+    if (question()?.answer) break
+  }
+  const { answeredAt, answer } = question() ?? {}
+  // Its own end, give or take the difference between two clocks.
+  const own = (answeredAt ?? sentAt) >= sentAt - 1000 && (!answer || answer.actor === mine.actor && answer.decision === mine.decision)
+  return own ? undefined : { ...(answer ? { answer } : {}) }
 }
 
 const resolveApproval = async (
@@ -457,6 +510,7 @@ const resolveApproval = async (
   }
   // Always named: an answer with no name is one sent from the dashboard or with `cf` (approvalAnswer).
   const actor = request.headers.get("cf-access-authenticated-user-email") ?? "the host's API"
+  const sentAt = Date.now()
   const sent = await instance.sendEvent({
     type: await approvalEventType(requestId),
     payload: {
@@ -465,6 +519,10 @@ const resolveApproval = async (
     },
   }).then(() => undefined, (error: unknown) => String(error))
   if (sent !== undefined) return new Response(`Could not record the decision: ${sent}\n`, { status: 503 })
+
+  const before = await answeredBefore(instance, requestId, { decision, actor }, sentAt).catch(() => undefined)
+  if (before)
+    return new Response(`${before.answer ? `${before.answer.actor} ${before.answer.decision} this before` : "Somebody answered this question before"}; this answer changed nothing.\n`, { status: 409 })
 
   return new Response(`Release ${decision}. You can close this tab.`, {
     headers: { "content-type": "text/plain; charset=utf-8" },
@@ -613,9 +671,9 @@ export const worker = (options: WorkerOptions = {}) => {
         }
 
         if (request.method === "GET") {
-          const dashboard = detailsUrl(environment.EFFECT_CI_DETAILS_URL, instanceId)
+          const page = runPageUrl(environment, instanceId)
 
-          return dashboard ? new Response(null, { status: 302, headers: { location: dashboard, "referrer-policy": "no-referrer", "cache-control": "no-store" } }) : new Response("Use the approval buttons in Slack. Workflow dashboard URL is not configured.", { status: 503 })
+          return page ? new Response(null, { status: 302, headers: { location: page, "referrer-policy": "no-referrer", "cache-control": "no-store" } }) : new Response("Use the approval buttons in Slack. Workflow dashboard URL is not configured.", { status: 503 })
         }
         if (request.method === "POST") {
           return resolveApproval(
@@ -705,7 +763,7 @@ export const worker = (options: WorkerOptions = {}) => {
           return { accepted: false, reason: "workflow not enrolled" }
         }
         const selectedWorkflow = selection?.workflow ?? workflow
-        const checkDetailsUrl = selection?.detailsUrl ?? detailsUrl(environment.EFFECT_CI_DETAILS_URL, deliveryId)
+        const checkDetailsUrl = selection?.detailsUrl ?? runPageUrl(environment, deliveryId)
         if (checkDetailsUrl) assertDetailsUrl(checkDetailsUrl)
         if (await existingInstance(selectedWorkflow, deliveryId)) {
           return { accepted: true, duplicate: true, instanceId: deliveryId }
@@ -751,7 +809,7 @@ export const worker = (options: WorkerOptions = {}) => {
       const startAdditional = async (run: GitHubAdditionalRun) => {
         const instanceId = additionalRunId(deliveryId, run.key)
         if (await existingInstance(run.workflow, instanceId)) return { key: run.key, accepted: true, duplicate: true, instanceId }
-        const checkDetailsUrl = run.detailsUrl ?? detailsUrl(environment.EFFECT_CI_DETAILS_URL, instanceId)
+        const checkDetailsUrl = run.detailsUrl ?? runPageUrl(environment, instanceId)
         if (checkDetailsUrl) assertDetailsUrl(checkDetailsUrl)
         const installation = await token()
         const check = await github.createCheck({

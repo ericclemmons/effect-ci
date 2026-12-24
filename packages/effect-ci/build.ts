@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const packages = join(here, "..")
 const dist = join(here, "dist")
 const sdk = join(packages, "ci", "src")
-const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "source-schemas", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "ntfy", "google-chat", "project-node-main"]
+const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "source-schemas", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "google-chat", "project-node-main"]
 
 /** Alchemy, for `ci setup` and `ci teardown`: only the code they use goes inside. As packages it is 340 MB in every install. */
 const alchemy = /^(jose|alchemy|@alchemy\.run\/[^/]+|@distilled\.cloud\/[^/]+|@effect\/platform-node|@effect\/platform-node-shared)(\/|$)/
@@ -114,8 +114,9 @@ const { metafile } = await build({
     // Run by a host in its Containers.
     { in: join(packages, "cloudflare", "src", "check-reads-main.ts"), out: "check-reads-main" },
     { in: join(packages, "cloudflare", "src", "image-install-main.ts"), out: "image-install-main" },
+    { in: join(sdk, "folder-look-main.ts"), out: "folder-look-main" },
   ],
-  absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node24",
+  absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node22.19",
   chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning", metafile: true,
   // Inlined CommonJS packages ask for Node's own modules with it.
   banner: { js: `import { createRequire as nodeRequire } from "node:module"; const require = nodeRequire(import.meta.url);` },

@@ -19,12 +19,12 @@
 | ✅ GitHub checks | [GitHub](./examples/GITHUB.md) |
 | ✅ Change-aware approval | [Approve safe changes](./examples/small-change) |
 | ✅ Credentials outside workloads | [Outbound authentication](./examples/secret-outbound) · [OIDC](./examples/oidc-cf) |
-| ✅ Previews and controlled releases | [Release recipes](./examples/README.md#control-failures-and-releases) |
+| ✅ Previews and controlled releases | [Release recipes](./examples/README.md#recipes) |
 | ✅ Repair experiments | [Propose a fix](./examples/flue-repair) |
 
 ## Install
 
-Node 24.11+ or 26+ and Git:
+Node 22.19+ and Git:
 
 ```sh tab="npm"
 npm i -g cf effect-ci
@@ -47,6 +47,8 @@ In any project:
 ```sh
 ci list           # package.json scripts and Vite+ tasks become actions
 ci run build
+ci plan deploy    # "npm run build && cf deploy" is two steps: build, then deploy
+ci plan build     # in a Turborepo, its own tasks: web#build waits for core#build
 ```
 
 To write a workflow, add the SDK (`npm i -D effect-ci`) and default-export a

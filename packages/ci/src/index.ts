@@ -1,14 +1,15 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isDeepStrictEqual, promisify } from "node:util"
+import { isDeepStrictEqual, promisify, stripVTControlCharacters } from "node:util"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import { dual } from "effect/Function"
 import * as Result from "effect/Result"
 import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
@@ -18,6 +19,9 @@ import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
+import { folderFiles, type FolderRecord } from "./folder-files.ts"
+import { askHelper, makeLook } from "./folder-look.ts"
+import { checkReads, checkUses, FolderTurns, firstTurns, inTurn, noteCommand, noteHostInstall, noteWrites, whileOthersWait } from "./folder-turns.ts"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import { cameFrom, captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
@@ -28,28 +32,33 @@ import { onCodeUse } from "./workflow-code.ts"
 import { setsOutside } from "./sets-outside.ts"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
-import { isOwnQuestion, makeNotifiers, type NotifierLayer } from "./notify.ts"
+import { makeNotifiers, type NotifierLayer } from "./notify.ts"
+import { isOwnQuestion } from "./slack-card.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
+import { given as ownService, Given, givenSteps, startsBody } from "./given-services.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
+  exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, LimitAroundStep, lockfileNames, matchesCondition, OwnLookup, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
+  memoryMib, containerMemoryName, undoVariable, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
+  noHelper,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
-import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked } from "./plan-checks.ts"
+import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provided, type Services } from "./provided.ts"
+import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
-import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
+import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { scriptOf } from "./script-parts.ts"
-import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
+import { before, commandPrinted, givenAnswers, grantedSecrets, slackChannel, uncached } from "./uncached.ts"
+import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
+import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
+import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -86,12 +95,6 @@ export interface WorkflowStepConfig {
    * "command" also gives each command the step's retries and timeout.
    */
   readonly checkpoint?: "step" | "command"
-  /**
-   * Memory this step needs where a host runs it in a Container of its own. The host's default
-   * (4 GiB on Cloudflare) fits most checks; a heavy one asks for more, a light one for less.
-   * A host bills provisioned memory, so ask for what the step uses. Locally it does nothing.
-   */
-  readonly memory?: `${number} GiB`
 }
 
 export type StepOptions = WorkflowStepConfig
@@ -117,6 +120,7 @@ export interface ExecOptions {
   readonly [uncached]?: true
   /** The host's secrets this command is granted, by name (a host program sets it). */
   readonly [grantedSecrets]?: ReadonlyArray<string>
+  readonly [givenAnswers]?: Readonly<Record<string, string>>
   readonly [commandPrinted]?: (output: { readonly stdout: string; readonly stderr: string }) => void
   readonly [before]?: CommandBefore
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
@@ -152,6 +156,8 @@ interface StepAttemptReplay {
   readonly split: () => void
   /** Steps yielded after the gate: a replay doesn't run them, so what they read counts as this step's. */
   readonly later: Set<string>
+  /** Its commands and those of the later steps are one script. */
+  whole?: true
 }
 
 let commandsRun = 0
@@ -192,6 +198,8 @@ interface StepDefinition<A = unknown> {
   readonly id: string
   /** Made while a workflow ran, not when its file loaded: it may hold what the workflow gave it. */
   readonly inline?: true
+  /** A command in the workflow: the steps that gave it its workspace. */
+  readonly uses?: () => ReadonlyArray<string>
   /** A command of the workflow's own. */
   readonly command?: true
   /** The body's source text and arguments: part of its replay key. Absent: never replayed. */
@@ -251,6 +259,10 @@ export interface PlanNode {
   readonly optional: boolean
   /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
   readonly target?: string
+  /** Without an export: the very step ci.ts made as it loaded. The workflow added nothing, such as a rollback. */
+  readonly loaded?: true
+  /** The workflow's code provides Effect services to it: it runs by its id, found in that code. So neither of the two above. */
+  readonly provided?: true
   /** The workflow makes it while it runs, so it may hold what an earlier step returned. */
   readonly inline?: true
   /** The workflow asks for it after a step gave it a value only a run knows, so a run may do without it, or do more. Or it gives that value. */
@@ -259,6 +271,8 @@ export interface PlanNode {
   readonly sets?: string
   /** `CI.always`: it runs every time. */
   readonly always?: true
+  /** The size of its Container on a host (`CI.container`). Absent: the host's own. */
+  readonly container?: ContainerSize
   readonly options: InternalStepOptions
   /** Secret names required by the step. Values are never part of the plan. */
   readonly secrets: ReadonlyArray<string>
@@ -276,6 +290,10 @@ export interface PlanNode {
   readonly tasks?: { readonly reused: number; readonly total: number; readonly otherCommands: number }
   /** It has no command, so its code ran although it counts as `reused`: nothing it stands for changed. */
   readonly codeRan?: true
+  /** It ran, and did nothing but check out: whoever counts the steps that ran leaves it out. */
+  readonly onlyChecksOut?: true
+  /** Another tool ran it, as one task of its own run. */
+  readonly tool?: "turborepo"
   /** An executed step's wall time, from its first command to its result. Absent when it ran nothing. */
   readonly durationMs?: number
 }
@@ -306,6 +324,8 @@ export interface WorkflowAttempt {
   readonly conclusion: "success" | "failure"
   readonly startedAt: string
   readonly completedAt: string
+  /** On a host, what its steps wrote, when it stopped to ask: the steps after the answer are held to it. */
+  readonly files?: FolderRecord
 }
 
 export interface WorkflowRerun {
@@ -414,6 +434,9 @@ interface RuntimeNode {
   otherCommands: number
   tasks?: { readonly reused: number; readonly total: number }
   codeRan?: true
+  checkedOut?: true
+  /** One command did the work of several steps, and says when this one ended and whether it was reused. */
+  shared?: { readonly endedAt?: number; readonly reused?: boolean }
   status: PlanNode["status"]
 }
 
@@ -456,6 +479,16 @@ export interface RuntimeShape {
   readonly guess: { readonly absent: Set<string>; readonly given: Set<string>; readonly unsure: Set<string>
     /** The steps that made a network call, which a plan answers itself (`emptyAnswer`). */
     readonly called: Set<string> }
+  /** What is around the workflow's code, and what that provides to each step: where it is first asked for, and by which step each time. */
+  readonly provided: { before: Services; readonly to: Map<string, Array<Provided>>; readonly looked: Map<string, Set<string>> }
+  /** The code runs a step again from outside it. The run fails with this, whatever the code makes of it. */
+  repeated?: LimitAroundStep
+  /** The executor starts the steps' Containers itself. */
+  readonly sizesContainers: boolean
+  /** The size of each step's Container: the largest it was asked for with. `started`: a host started it. */
+  readonly sizes: { readonly asked: Map<string, ContainerSize>; readonly started: Map<string, ContainerSize | undefined>; undoing?: true }
+  /** The fields of the event the workflow's own code used so far. */
+  readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
     primaryId: string,
@@ -481,6 +514,13 @@ export interface RuntimeShape {
     command: string,
     options?: ExecOptions,
   ) => Effect.Effect<Workspace, CommandFailure>
+  /** One command that does the work of several steps, which hear of it from who reads its output. */
+  readonly shared: {
+    readonly run: (workspace: Workspace, command: string, shown: string, onOutput: (text: string) => void) => Effect.Effect<CommandExecutionResult, CommandFailure>
+    readonly started: (stepId: string, command: string, at: number) => Effect.Effect<void>
+    readonly output: (stepId: string, text: string) => void
+    readonly ended: (stepId: string, how: { readonly at: number; readonly reused: boolean; readonly output: string }) => Effect.Effect<void>
+  }
   readonly readFile: (
     stepId: string,
     workspace: Workspace,
@@ -588,6 +628,8 @@ interface Demand {
   readonly opens: boolean
   /** What starts with it (`CI.all`), when it opens the body beside others. */
   readonly beside?: ReadonlyArray<string>
+  /** The steps it did before it, when it did nothing else. */
+  readonly behind?: ReadonlyArray<string> | undefined
 }
 /** The steps a body starts with, all at once: a `CI.all` of nothing but steps. */
 const Together = Context.Reference<{ readonly parent: string; readonly ids: ReadonlyArray<string> } | undefined>("@effect-ci/Together", { defaultValue: () => undefined })
@@ -603,7 +645,8 @@ const gated = (gate: Gate, id: string, planned: Effect.Effect<unknown, unknown, 
   gate.reached.add(id)
   // Another CI.image is the host's to give: the step is planned in it later.
   return planned.pipe(Effect.catchIf((error) => error instanceof ImageRequiredError, () => Effect.undefined),
-    Effect.flatMap((value) => gate.failed.has(id) ? Effect.fail(checkFailed(gate, id)) : gate.blocked(id) ? Effect.andThen(Effect.sync(() => { gate.open = true }), Effect.interruptible(Effect.never)) : Effect.succeed(value)))
+    Effect.flatMap((value) => gate.failed.has(id) ? Effect.fail(checkFailed(gate, id)) : gate.blocked(id) ? Effect.andThen(Effect.sync(() => { gate.open = true }), Effect.interruptible(Effect.never).pipe(
+      Effect.onInterrupt(() => Effect.sync(() => { if (gate.passes && !gate.over) gate.limited.add(id) })))) : Effect.succeed(value)))
 })
 
 export interface ActionExecutionResult {
@@ -860,7 +903,7 @@ onCodeUse(use => {
     workflowCode.seen.add(`${use.kind} ${use.path}`)
   }
   const input = Trace.codeInput(root, use.kind, use.path)
-  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 9, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
+  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 10, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** A file a step's code read is its input, as one its command read is. The workflow's code may give what it read to a step it makes. */
@@ -877,7 +920,7 @@ const readByCode = (workspace: Workspace, path: string, answer: unknown) => Effe
     yield* Effect.logWarning(`${stepId}: not cached: it read '${file}', which may hold a secret: ${secret}`)
   }
   replay.commands.push(ran({ root, silent: true, stdout: "", stderr: "",
-    record: { version: 9, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
+    record: { version: 10, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** Before a step's first own operation: replays the step when its inputs are unchanged. */
@@ -963,7 +1006,9 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
     const store = yield* SecretStore, absent = store.absent?.(name)
     // The host's own, beside its deploy token: no secret, so compared like the host's other names.
     if (name === "CLOUDFLARE_ACCOUNT_ID" && ownAccount(store)) return yield* bindInput(scope, name)
-    if (absent === "withheld") return yield* Effect.fail(new SecretError(name, `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
+    if (absent === "withheld") return yield* Effect.fail(new SecretError(name, name === "SLACK_BOT_TOKEN"
+      ? "SLACK_BOT_TOKEN is the host's own: it posts the run's questions to Slack with it, and no step gets it."
+      : `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
     if (mayBeUnset) runtime.readEvent(scope.stepId, `${EventInputs.whetherSet}${name}`)
     if (absent === "unset") return mayBeUnset ? undefined
       : yield* Effect.fail(new SecretError(name, `${notSet(name)}, or write CI.optional(CI.env("${name}")) if the step works without it.`))
@@ -1044,6 +1089,8 @@ const variableName = (id: string): string => {
   const name = id.replace(/[^A-Za-z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? "")
   return /^[A-Za-z]/.test(name) ? name : `step${name}`
 }
+/** The installs of a project without a ci.ts: Effect CI's own code, which writes nothing itself. */
+const ownInstalls = new WeakSet<object>()
 /** A step that only checked out: `CI.workspace` does what it did. */
 const onlyChecksOut = (runtime: RuntimeShape, definition: StepDefinition): boolean => {
   const node = runtime.nodes.get(definition.id)
@@ -1116,7 +1163,7 @@ export class Workspace {
         giveWorkspace(runtime, id, workspace)
         // It runs in a workspace an earlier step may have returned, so it can't run by itself.
         // The node fails only as its command does: a workflow body is never inside a native checkpoint.
-        return yield* (runStep<Workspace>({ id, inline: true, command: true, options: {}, body: workspace.exec(command, options) }) as
+        return yield* (runStep<Workspace>({ id, inline: true, command: true, uses: () => cameFrom(runtime, workspace).from, options: {}, body: workspace.exec(command, options) }) as
           Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
       }
       yield* ownWorkspace(runtime, stepId, workspace, `exec(${JSON.stringify(command)})`)
@@ -1124,6 +1171,9 @@ export class Workspace {
       const own = scope?.stepId === stepId ? scope : undefined
       if (own?.replay) yield* own.replay.gate
       const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
+      // Not an error to go on from: the step would ship files that aren't those it asked for.
+      yield* noteCommand(command)
+      yield* checkUses(message => new WorkflowOperationError(message)).pipe(Effect.orDie)
       const declared = own?.declared.size ? Object.fromEntries(own.declared) : undefined
       if (runtime.mode === "execute") for (const name of EventInputs.hiddenNamed(command))
         if (!own?.declared.has(name) && !own?.bindings.has(name)) yield* Effect.logWarning(EventInputs.hiddenNote(name))
@@ -1135,6 +1185,7 @@ export class Workspace {
       // The host's own install, asked for again: it can't be reused elsewhere, as if it ran here.
       if (runtime.mode === "execute" && workspace.kind === "local" && !always && !bindings && !declared && !options && installStands(workspace, command) && !(yield* forced)) {
         if (own?.replay) own.replay.uncached = true
+        yield* noteHostInstall
         return yield* runtime.execute(stepId, workspace, command, { [hostRan]: true })
       }
       const cacheable = !always && !options?.[uncached] && !options?.diagnostic && trace === undefined &&
@@ -1157,9 +1208,9 @@ export class Workspace {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
       } else if (cacheable && !bindings && !declared && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
-        return yield* vitePlusExec(workspace, command, tracer)
+        return yield* vitePlusExec(workspace, command, tracer, options?.[displayedCommand])
       } else if (tracer) {
-        return yield* traceExec(workspace, command, tracer, bindings, declared)
+        return yield* traceExec(workspace, command, tracer, bindings, declared, options?.[displayedCommand])
       }
       // A command the tracer doesn't see: its step can't be replayed.
       if (own?.replay) own.replay.uncached = true
@@ -1361,7 +1412,7 @@ const vitePlusRecord = (run: {
   const found = yield* Effect.tryPromise(async () => {
     const { stdout } = await promisify(execFile)(run.tracer, [file, "sh", "-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(run.name)}`],
       { cwd: run.workspace.cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: inheritedEnvironment() })
-    return { tasks: planTrace(stdout, root), vitePlus: JSON.parse(readFileSync(file, "utf8")) as Trace.RawTrace }
+    return { tasks: planTrace(stdout, root), vitePlus: Trace.rawTrace(readFileSync(file, "utf8")) }
   }).pipe(Effect.orElseSucceed(() => undefined), Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))))
   if (!found) return "Vite+ didn't say what it read"
   const { tasks, vitePlus } = found
@@ -1402,23 +1453,26 @@ const vitePlusRun = (
   // For a `workspace.exec` command: what the plan shows. `alias`: one task of a script that only
   // starts Vite+ tasks, which runs that task directly (no nested-task check).
   adHoc?: { readonly command: string; readonly alias?: boolean; readonly tracer?: string | undefined },
+  /** The tasks it depends on ran as steps of their own. */
+  dependenciesRan = false,
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
+  const only = dependenciesRan ? " --ignore-depends-on" : ""
   const executing = (yield* currentMode) === "execute"
   const root = Trace.cacheRoot(workspace.cwd)
   // The run plan, as Vite+ sees it now: before the run, what it read last time; after, what it read.
   const readPlan = Effect.tryPromise(async () => (await promisify(execFile)("sh",
-    ["-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(name)}`],
+    ["-c", `${vp} run --dry-run --json --cache -vv${only} ${shellQuote(name)}`],
     { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, env: inheritedEnvironment() })).stdout)
   let prediction: Supersede.TracedPaths | undefined
-  let tasks = 0
+  let planned = { commands: 0, tasks: 0 }
   if (executing) {
     // Always -vv: the cached run's inputs show whether its trace can be trusted.
     // In node_modules, so the plan is never an input of the task it describes.
     // One file per task, so parallel steps never read each other's plan.
     const file = `node_modules/.effect-ci-vite-plus-run-plan-${name.replaceAll(/[^\w-]/g, "_")}.json`
-    const dryRun = `${vp} run --dry-run --json${noCache} -vv ${shellQuote(name)}`
+    const dryRun = `${vp} run --dry-run --json${noCache} -vv${only} ${shellQuote(name)}`
     // A workspace.exec command is local, and its plan shows only the command itself.
     const asked = Date.now()
     const body = adHoc ? yield* Effect.tryPromise(async () => (await promisify(execFile)("sh", ["-c", dryRun], {
@@ -1439,7 +1493,7 @@ const vitePlusRun = (
     recordCall("ask Vite+ what changed", asked, Date.now(), yield* CurrentStep)
     const why = noCache === " --no-cache" ? undefined : planWhy(body, root)
     if (why) recordWhy(yield* CurrentStep, why)
-    tasks = cachedTasks(body)
+    planned = plannedTasks(body)
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
       // fspy can miss every read of some tools (TypeScript 7.0's `tsc` on macOS), so a hit that read no project
@@ -1456,14 +1510,14 @@ const vitePlusRun = (
   const shown = adHoc?.command ?? `vp run ${name}`
   const node = (yield* Runtime).nodes.get(yield* CurrentStep)
   let printed = { stdout: "", stderr: "" }
-  const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
+  const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags}${only} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     [displayedCommand]: shown,
     [vitePlusTasks]: true,
-    // The summary says what Vite+ reused: by its own mark on each replayed task, since a dry run can't always tell.
+    // The summary says what Vite+ reused: in its own words, since a dry run can't always tell.
     [commandPrinted]: ({ stdout, stderr }) => {
       printed = { stdout: presentCacheHits(stdout), stderr }
-      if (node && tasks) node.tasks = { reused: (node.tasks?.reused ?? 0) + Math.min(tasks, cacheHits(stdout)), total: (node.tasks?.total ?? 0) + tasks }
+      if (node && planned.tasks) node.tasks = { reused: (node.tasks?.reused ?? 0) + reusedTasks(stdout, planned), total: (node.tasks?.total ?? 0) + planned.tasks }
     },
   })
   const replay = yield* ownReplay, mark = replay?.commands.length ?? 0, uncachedBefore = replay?.uncached ?? true
@@ -1480,6 +1534,8 @@ const vitePlusRun = (
     else {
       replay.uncached = uncachedBefore
       replay.commands.push(ran({ root, record, ...printed }))
+      yield* noteWrites(Object.keys(record.outputs))
+      yield* checkReads(Object.keys(record.files), message => new WorkflowOperationError(message)).pipe(Effect.orDie)
     }
     return result
   })
@@ -1520,9 +1576,9 @@ const vitePlusRun = (
  * Runs a command under fspy and records the files it touched (see trace.ts), for its step to
  * replay as a whole (see step-replay.ts).
  */
-const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>, label = command): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
+    const shown = { [uncached]: true, [displayedCommand]: label, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
     if ((yield* currentMode) !== "execute") return yield* workspace.exec(command, shown)
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
@@ -1534,11 +1590,11 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     // Known before it runs: from the command itself, or because an earlier run found it untraceable
     // with this program and tracer. A forced run honors both: untraceability is not a cached result.
     const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
-    const known = knownUntraceable(cwd, command)
+    const known = knownUntraceable(cwd, label)
     if (known || Trace.foundUntraceable(root, untraceable)) {
       if (bindings) Trace.unseenWrites(yield* SecretWrites, root)
       recordNotKept(stepId, known ?? "a command it runs can't be traced")
-      yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
+      yield* Effect.logInfo(`${label}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
     }
@@ -1547,9 +1603,9 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     // Everything this command adds to the step's replay record: a rerun replaces it.
     const mark = replay?.commands.length ?? 0
     return yield* supersedeByInputs({
-      root, label: command,
+      root, label,
       prediction: record ?? Trace.readRecord(root, key),
-      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings, declared)
+      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings, declared, label)
         .pipe(Effect.map(({ result, record }) => ({ result, reads: Effect.succeed(record) }))),
       // Its record would describe files it never read.
       stale: (rerun) => Effect.sync(() => {
@@ -1649,14 +1705,14 @@ let saidCannotStart = false
 const supersedePoll = Duration.millis(500)
 
 /** One traced run of a command: its result and the record it stored, if any. */
-const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>) =>
+const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>, label = command) =>
   Effect.gen(function* () {
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const replay = yield* ownReplay
     const secretWrites = yield* SecretWrites
     const base = join(Trace.cacheDirectory(root), key)
-    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
+    const shown = { [uncached]: true, [displayedCommand]: label, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
     const run = `${base}.run.json`
     const traced = runtime.execute(stepId, workspace,
       `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
@@ -1672,7 +1728,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const broke = (error: CommandFailure, reason: string) => Effect.sync(() => {
       Trace.rememberUntraceable(root, untraceable)
       if (replay) replay.uncached = true
-    }).pipe(Effect.andThen(Effect.logWarning(`${command}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
+    }).pipe(Effect.andThen(Effect.logWarning(`${label}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
@@ -1680,7 +1736,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
-          return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`))
+          return untraced(Effect.logInfo(`${label}: ${Trace.nestedTraceNote}`))
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
           return broke(error, "Vite+ 1.9 and earlier can't run a cached task inside a traced command; the next run runs it untraced")
@@ -1694,8 +1750,11 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       return { result: outcome.result, record: undefined }
     }
     const result = outcome.result, ended = Date.now()
-    const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
-    const reads = Trace.recordRun(root, cwd, command, trace, before, secretWrites, !!bindings, held)
+    const trace = Trace.rawTrace(readFileSync(run, "utf8"))
+    const named = (paths: ReadonlyArray<string>) => paths.map(path => relative(root, resolve(cwd, path)))
+    yield* noteWrites(named(trace.writes))
+    yield* checkReads(named(trace.reads), message => new WorkflowOperationError(message)).pipe(Effect.orDie)
+    const reads = Trace.recordRun(root, cwd, label, trace, before, secretWrites, !!bindings, held)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
     const secret = reads && Trace.holdsSecret(secretWrites, root, reads)
     const next = changed === undefined && secret === undefined ? reads : undefined
@@ -1711,7 +1770,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before, bindings ? undefined : command) ?? Trace.incompleteText(trace) ?? "it read nothing in the checkout"
       recordNotKept(stepId, reason)
       // It runs again every time: said without --verbose.
-      yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${command}: not cached: ${reason}`)
+      yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${label}: not cached: ${reason}`)
     }
     return { result, record: reads }
   })
@@ -1721,7 +1780,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
  * `vp run` or `vpr` inside it. Any other command, such as `cf deploy`, is traced like it is
  * without Vite+: it replays while the files it read, such as the build output, are unchanged.
  */
-const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined, display?: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const script = (yield* currentMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
@@ -1732,8 +1791,8 @@ const vitePlusExec = (workspace: Workspace, command: string, tracer: string | un
       return workspace
     }
     if (script) return yield* vitePlusRun(workspace, script, true, { command, tracer })
-    if (tracer) return yield* traceExec(workspace, command, tracer)
-    return yield* workspace.exec(command, { [uncached]: true })
+    if (tracer) return yield* traceExec(workspace, command, tracer, undefined, undefined, display)
+    return yield* workspace.exec(command, { [uncached]: true, ...(display === undefined ? {} : { [displayedCommand]: display }) })
   }).pipe(Effect.catchIf(
     (error): error is CommandFailure => error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError,
     error => Effect.fail(error),
@@ -1997,6 +2056,8 @@ export interface CommandExecutionRequest {
   readonly declared?: Readonly<Record<string, string>>
   /** The host's secrets this command is granted, by name. An executor gives it no other. */
   readonly secrets?: ReadonlyArray<string>
+  /** What the run's questions answered, given to it: JSON, by step. */
+  readonly answers?: Readonly<Record<string, string>>
   readonly command: string
   /** What the run's output shows for it, when `command` is wrapped. */
   readonly shown?: string
@@ -2004,6 +2065,8 @@ export interface CommandExecutionRequest {
   readonly commandIndex?: number
   /** Its process here, once it runs: a local executor says so, for `ci profile`. */
   readonly onStart?: (pid: number) => void
+  /** It printed something, though a command with a secret shows it only at its end. */
+  readonly onHeard?: () => void
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void
   readonly options: WorkflowStepConfig
   readonly stepId: string
@@ -2025,9 +2088,9 @@ export interface CommandExecutor {
    * omitted, Effect applies the policy around the complete action body.
    */
   readonly handlesStepOptions?: boolean
-  /** Told each step's options as its body starts, before it reads a file or runs a command:
-   * a host sizes the step's Container from them (`memory`). Called again on every replay. */
-  readonly prepareStep?: (stepId: string, options: StepOptions) => void
+  /** Told the size of each step's Container (`CI.container`) as its body starts, before it reads a file or runs a
+   * command. Undefined: the host's own. Called again on every replay. */
+  readonly prepareStep?: (stepId: string, container: ContainerSize | undefined) => void
   /** Whether it runs a request's `before` itself, in one go with the command. Else it gets that as a request of its own. */
   readonly runsBefore?: (stepId: string) => boolean
   readonly execute: (
@@ -2259,6 +2322,23 @@ const actionDefinitions = new WeakMap<object, StepDefinition>()
 const madeInRun = (definition: StepDefinition | undefined): boolean =>
   !!definition && (definition.inline === true || (!!definition.rollback && madeInRun(actionDefinitions.get(definition.rollback.effect as object))))
 
+/** It is the one step ci.ts made with this id as it loaded, as it made it. */
+const asLoaded = (id: string, definition: StepDefinition | undefined): boolean => {
+  const step = loadedSteps.get(id)
+  return !!step && !!definition && actionDefinitions.get(step) === definition
+}
+
+/** `CI.workspace`, or an install: Effect CI's own work, which uses no service of the project. */
+const isInstall = (definition: StepDefinition): boolean => definition === actionDefinitions.get(workspace as object) || ownInstalls.has(definition)
+
+/** The workflow provides something to step `id`, or `id` to a step in it that was asked for elsewhere first: only the workflow's code says what each gets. */
+const isProvided = (runtime: RuntimeShape, id: string): boolean => {
+  const { to } = runtime.provided, inside = new Set([id])
+  for (const from of inside) for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live) inside.add(demand.id)
+  return (to.get(id) ?? []).some(({ parent, services }) => parent === "$workflow" && services.size > 0) ||
+    [...inside].some((each) => each !== id && (to.get(each) ?? []).some(({ parent, services }) => inside.has(parent) && differ(services, to.get(each)![0]!.services)))
+}
+
 const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): void => {
   const existing = runtime.definitions.get(definition.id)
   if (existing && existing !== definition &&
@@ -2305,6 +2385,7 @@ const bodyToEffect = <A>(body: StepBody<A>): Effect.Effect<A, unknown, any> => {
 }
 
 const validateStepOptions = (id: string, options: StepOptions): void => {
+  if ("memory" in options) throw new Error(`CI step ${id}: memory is provided, not an option: .pipe(Effect.provide(CI.container({ memory: "8 GiB" })))`)
   if (options.retries) {
     if (!Number.isInteger(options.retries.limit) || options.retries.limit < 0) {
       throw new Error(`CI step ${id} retry limit must be a non-negative integer`)
@@ -2316,7 +2397,75 @@ const validateStepOptions = (id: string, options: StepOptions): void => {
   if (typeof options.timeout === "number" && options.timeout <= 0) {
     throw new Error(`CI step ${id} timeout must be greater than zero`)
   }
-  try { memoryMib(options.memory) } catch (error) { throw new Error(`CI step ${id} ${(error as Error).message}`) }
+}
+
+/** What a host starts a step's Container with. */
+export interface ContainerSize {
+  /** From 1 to 12 GiB. A host bills what it provides, used or not. */
+  readonly memory: `${number} GiB`
+}
+type Through = (self: unknown) => unknown
+/** What a step is piped through (`deploy.pipe(Effect.provide(…))`) is a new effect, which still runs it. It is noted, so `ci run` finds
+ * its export, and `CI.always` and the others take it too. */
+const pipes = <E extends object>(step: E): E => Object.defineProperty(step, "pipe", { value: (...through: ReadonlyArray<Through>) =>
+  through.reduce<{ readonly made: unknown; readonly by: ReadonlyArray<Through> | undefined }>(({ made, by }, next) => {
+    const then = next(made)
+    // `CI.always` around such a one noted it. Another that is known is a step, or `CI.when` around one.
+    if (Effect.isEffect(then) && pipedSteps.has(then)) return { made: then, by: pipedSteps.get(then)!.through }
+    if (!by || !Effect.isEffect(then) || then === made || actionIds.has(then)) return { made: then, by: stepDefinitions.has(then as object) ? [] : undefined }
+    pipedSteps.set(then, { step: stepDefinitions.has(made as object) ? made as object : pipedSteps.get(made as object)!.step, through: [...by, next] })
+    return { made: then, by: [...by, next] }
+  }, { made: step, by: [] }).made })
+/** The step `effect` is, or was piped from. */
+const stepOf = (effect: object): object => pipedSteps.get(effect)?.step ?? effect
+/** `changed` step, piped through what `effect` was. */
+const again = <E extends object>(effect: E, changed: E): E => {
+  const through = pipedSteps.get(effect)?.through
+  return through ? (changed as unknown as { readonly pipe: (...through: ReadonlyArray<Through>) => E }).pipe(...through) : changed
+}
+
+/** Undefined: the host's own size (4 GiB on Cloudflare). Also as a step's code starts: a step it asks for runs in its Container anyway,
+ * and has no size of its own from that. */
+const Container = Context.Reference<ContainerSize | undefined>("@effect-ci/Container", { defaultValue: () => undefined })
+
+const containerLayers = new WeakSet<object>()
+
+/** On a host, `size` counts only where the plan saw it: the Container of this check runs already. */
+const enough = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => {
+  const started = EventInputs.startedWith(), has = Number(started[containerMemoryName])
+  if (!size || !has || memoryMib(size.memory) <= has) return Effect.void
+  // Undone with too little memory is better than not undone. After a no, a host runs each undo by itself.
+  if (runtime.sizes.undoing || started[undoVariable] === "1") return Effect.logWarning(`Step ${id} asks for ${size.memory} and undoes what failed in a Container with ${has / 1024} GiB`)
+  return Effect.fail(new WorkflowPlanError(`Step ${id} asks for ${size.memory}, but its Container started with ${has / 1024} GiB: ci.ts only came to that size after a command, or by what one said. Put CI.container around the step the workflow asks for`))
+}
+
+/** Step `id` runs in a Container of this size at least: one runs it whoever asks for it. */
+const sized = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => Effect.suspend(() => {
+  const { asked, started } = runtime.sizes, before = asked.get(id)
+  if (!size || (before && memoryMib(before.memory) >= memoryMib(size.memory))) return Effect.void
+  asked.set(id, size)
+  // A plan told a host. Where none did, the first one that asks for the step decided.
+  if (runtime.mode !== "execute" || !started.has(id)) return Effect.void
+  return runtime.sizesContainers ? Effect.fail(new WorkflowPlanError(`The Container of step ${id} started without its ${size.memory}. Provide CI.container where the step is first asked for`)) : enough(runtime, id, size)
+})
+
+/**
+ * The size of a step's Container on a host, provided as any layer: around a step or several.
+ *
+ *     test.pipe(Effect.provide(CI.container({ memory: "8 GiB" })))
+ *
+ * The innermost one counts. Steps that share a Container get the largest. Locally it does nothing.
+ */
+export const container = (size: ContainerSize): Layer.Layer<never> => {
+  memoryMib(size.memory)
+  // Built anew each time: inside a step's own code, it is that step's.
+  const layer = Layer.fresh(Layer.effect(Container, Effect.gen(function* () {
+    const runtime = yield* Effect.serviceOption(Runtime), inside = yield* Effect.serviceOption(CurrentStep)
+    if (runtime._tag === "Some" && inside._tag === "Some" && inside.value !== "$workflow") yield* Effect.orDie(sized(runtime.value, inside.value, size))
+    return size
+  })))
+  containerLayers.add(layer)
+  return layer
 }
 
 const runStep = <A>(
@@ -2336,10 +2485,22 @@ const runStep = <A>(
     const runtime = yield* Runtime, parent = yield* CurrentStep, gate = parent === "$workflow" ? yield* PlanGate : undefined
     // Asked for again by another evaluation of the same workflow, which makes a step in its body anew.
     if (gate && runtime.nodes.has(id)) return (yield* gated(gate, id, Cache.get(runtime.cache, id))) as A
+    // Effect says so to what it runs again. The first time counts: later on, it was asked for by what came of another try.
+    const again = parent === "$workflow" ? (yield* Effect.context<never>()).mapUnsafe.get(Schedule.CurrentMetadata.key) as Schedule.Metadata | undefined : undefined
+    // Not a failure: that one would be tried again.
+    if (again?.attempt === 0) return yield* Effect.die(runtime.repeated ??= new LimitAroundStep(`Step ${id} runs once, so Effect.retry or Effect.repeat around it can't run it again. Let the step try again: CI.step(${JSON.stringify(id)}, …, { retries: { limit: 2, delay: "1 second" } })`))
     registerDefinition(runtime, definition)
+    const to = runtime.provided.to, given = (yield* StepServices).get(id)
+    const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
+    to.set(id, [...to.get(id) ?? [], { parent, services }])
+    if (!isInstall(definition)) yield* sized(runtime, id, yield* Container)
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
-      if (!(yield* Instead)) (yield* StepsAsked)?.set(id, { step: effect, inline: madeInRun(definition) })
+      if (!(yield* Instead)) {
+        const steps = yield* StepsAsked, reached = yield* StepReached
+        steps?.set(id, { step: effect, inline: madeInRun(definition), services: to.get(id)![0]!.services, provided: to.get(id)!.some((each) => each.services.size > 0), used: runtime.usedByWorkflow() })
+        if (reached?.id === id && parent === "$workflow" && !gate && services.size && reached.ready()) yield* reached.over
+      }
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
@@ -2354,10 +2515,16 @@ const runStep = <A>(
     if (replay?.touched && !installs) replay.later.add(id)
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
-    const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
-    const asked = (waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
+    const service = (yield* ownService) ?? given?.keys().next().value
+    if (service !== undefined && runtime.mode === "execute" && parent === "$workflow") givenSteps.add(id)
+    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = (given ? withServices(alone, given, runtime.provided.before) : alone).pipe(Effect.provideService(Given, service))
+    const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
+    const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition) && !ownInstalls.has(definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
+    if (runtime.mode === "plan" && (yield* Fails) === id) return yield* Effect.fail(new Error(`${id} failed`))
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
+    const unlike = givenUnlike(id, to, runtime.provided.looked)
+    if (unlike !== undefined) return yield* Effect.fail(new WorkflowPlanError(unlike))
     const value = instead?.id === id ? instead.value as A : own
     // An install does what these files say; what the step's commands read of it is recorded as ever.
     if (replay?.touched && value instanceof Workspace && installs)
@@ -2387,6 +2554,8 @@ const runStep = <A>(
 
 /** Plans again as if step `id` gave the workflow `value`. */
 const Instead = Context.Reference<{ readonly id: string; readonly value: unknown } | undefined>("@effect-ci/Instead", { defaultValue: () => undefined })
+/** Planned again as if this step failed. */
+const Fails = Context.Reference<string | undefined>("@effect-ci/Fails", { defaultValue: () => undefined })
 /** The texts and numbers workflow bodies hold: what a value may be compared with (`=== "release"`). */
 const bodyTexts = new Set<unknown>()
 const readTexts = (body: unknown): void => {
@@ -2466,6 +2635,15 @@ const encodeStepValue = (root: string, value: unknown): StepReplay.StoredValue |
   }
 }
 
+/** What a `CI.always` step returned, for a host to compare with what an earlier run got (`Answer`). No answer never counts as the same one. */
+const answerOf = (value: unknown, did: string | undefined): Answer => {
+  if (did !== undefined) return { no: did }
+  if (value === undefined || value === null || value === "") return { no: "gave no answer" }
+  if (value instanceof Workspace || valueDigest(value) === undefined) return { no: "gave an answer that can't be compared" }
+  const text = JSON.stringify(value)
+  return text.length > 4096 ? { no: "gave an answer over 4 KB" } : isDeepStrictEqual(JSON.parse(text), value) ? { value } : { no: "gave an answer that can't be compared" }
+}
+
 const decodeStepValue = (root: string, value: StepReplay.StoredValue): unknown =>
   value.kind === "workspace" ? Workspace.local(join(root, value.path)) : value.kind === "json" ? value.json : undefined
 
@@ -2477,7 +2655,7 @@ export const optional = <A, E, R>(
 ): Effect.Effect<A | undefined, E, R | Runtime> => {
   const name = envNames.get(effect as object)
   if (name !== undefined) return bindEnv(name, true) as unknown as Effect.Effect<undefined, E, R>
-  const stepId = actionIds.get(effect as object)
+  const stepId = actionIds.get(stepOf(effect))
   if (!stepId) throw new Error("CI.optional expects a CI action, a step or CI.env(\"NAME\")")
 
   const optionalEffect = Effect.gen(function* () {
@@ -2495,7 +2673,7 @@ export const optional = <A, E, R>(
     )
   })
   actionIds.set(optionalEffect as object, stepId)
-  const definition = actionDefinitions.get(effect as object)
+  const definition = actionDefinitions.get(stepOf(effect))
   if (definition) actionDefinitions.set(optionalEffect as object, definition)
   return optionalEffect
 }
@@ -2513,12 +2691,12 @@ export const when: {
   effect: Effect.Effect<A, E, R>,
   condition: Condition,
 ): Effect.Effect<A | undefined, E, R | Runtime | CurrentStep | WorkflowEvent> => {
-  const stepId = actionIds.get(effect as object)
-  if (!stepId) throw new Error("CI.when expects a CI action or step")
+  const stepId = actionIds.get(stepOf(effect))
+  if (!stepId) throw new Error("CI.when expects a CI action or step, or what a step was piped through (step.pipe(…))")
 
   const conditional = Effect.gen(function* () {
     const runtime = yield* Runtime
-    const definition = actionDefinitions.get(effect as object), parent = yield* CurrentStep
+    const definition = actionDefinitions.get(stepOf(effect)), parent = yield* CurrentStep
     // A plan runs the workflow's code again, which makes a step in its body anew.
     if (definition && !(parent === "$workflow" && runtime.nodes.has(stepId) && (yield* PlanGate))) registerDefinition(runtime, definition)
 
@@ -2546,7 +2724,7 @@ export const when: {
   })
 
   actionIds.set(conditional as object, stepId)
-  const definition = actionDefinitions.get(effect as object)
+  const definition = actionDefinitions.get(stepOf(effect))
   if (definition) actionDefinitions.set(conditional as object, definition)
   return conditional
 })
@@ -2558,23 +2736,31 @@ export interface AllOptions {
   readonly failFast?: boolean
 }
 
+type Goal<Action> = Effect.Effect<Action, any, any> | Workflow<Action>
+type Effects = Iterable<Effect.Effect<any, any, any>> | Record<PropertyKey, Effect.Effect<any, any, any>>
+/** What `CI.all` runs for `Arg`: a workflow's own effect, anything else as it is. */
+type EffectsOf<Arg> = Arg extends ReadonlyArray<unknown> | Record<PropertyKey, Goal<any>>
+  ? { readonly [K in keyof Arg]: Arg[K] extends Workflow<any> ? Arg[K]["effect"] : Arg[K] }
+  : Arg extends Iterable<infer Each> ? Iterable<Each extends Workflow<any> ? Each["effect"] : Each> : never
+
 /**
- * Runs actions in parallel: siblings in the plan. Whatever the workflow yields
+ * Runs actions in parallel, steps or whole workflows: siblings in the plan. Whatever the workflow yields
  * next runs after all of them. Every action finishes and the result fails with
  * every failure, unless `failFast` is set. The result has the input's shape.
  */
-export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | Record<PropertyKey, Effect.Effect<any, any, any>>>(
+export const all = <const Arg extends Iterable<Goal<any>> | Record<PropertyKey, Goal<any>>>(
   actions: Arg,
   options: AllOptions = {},
-): Effect.All.Return<Arg, { readonly concurrency: "unbounded" }> => {
+): EffectsOf<Arg> extends infer Each extends Effects ? Effect.All.Return<Each, { readonly concurrency: "unbounded" }> : never => {
+  const effects = Effect.sync(() => mapActions(actions, action => workflowDefinitions.has(action) ? (action as unknown as Workflow<unknown>).effect : action))
   // A bounded CI.all still forks every branch, so the plan shows siblings; a semaphore limits how many run.
   const limited = typeof options.concurrency === "number"
-    ? Effect.map(Semaphore.make(options.concurrency), (semaphore) => mapActions(actions, semaphore.withPermits(1)))
-    : Effect.succeed(actions)
+    ? Effect.zipWith(Semaphore.make(options.concurrency), effects, (semaphore, each) => mapActions(each, semaphore.withPermits(1)))
+    : effects
   const run = Effect.flatMap(limited, (actions) => options.failFast
-    ? Effect.all(actions, { concurrency: "unbounded" })
+    ? Effect.all(actions as Iterable<Effect.Effect<unknown, unknown, unknown>>, { concurrency: "unbounded" })
     : settle(actions))
-  return Effect.flatMap(Effect.serviceOption(Runtime), (found) => {
+  const together = Effect.flatMap(Effect.serviceOption(Runtime), (found) => {
     const runtime = found._tag === "Some" ? found.value : undefined, ids = runtime?.mode !== "plan" ? []
       : Object.values(Symbol.iterator in Object(actions) ? [...actions as Iterable<object>] : actions).map((action) => actionIds.get(action as object))
     if (!runtime || !ids.length || ids.includes(undefined)) return run
@@ -2582,7 +2768,8 @@ export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | R
       const parent = yield* CurrentStep
       return yield* (yield* runtime.opening(parent)) ? run.pipe(Effect.provideService(Together, { parent, ids: ids as ReadonlyArray<string> })) : run
     })
-  }) as never
+  })
+  return together as never
 }
 
 const mapActions = <Arg>(actions: Arg, f: (effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>): Arg =>
@@ -2611,6 +2798,12 @@ const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
     `${errors.length} steps failed:`,
     ...errors.map((error) => `  ${error instanceof Error ? error.message : String(error)}`),
   ].join("\n")))
+}
+
+/** Turborepo ended before this task did. */
+class TaskStopped extends Error {
+  readonly _tag = "TaskStopped"
+  constructor(id: string) { super(`Turborepo stopped before ${id} was done`) }
 }
 
 /** A step in a concurrency group, from `CI.runs`. */
@@ -2657,8 +2850,9 @@ export const step = <A>(
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
     ...(typeof body === "function" ? { source: body.toString() } : { opaque: true as const }), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
+  if (!runningWorkflows) loadedSteps.set(id, loadedSteps.has(id) ? undefined : effect)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
-  return effect
+  return pipes(effect)
 }
 
 /**
@@ -2669,13 +2863,14 @@ export const rollback: {
   (undo: Effect.Effect<unknown, unknown, any>): <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>) => Effect.Effect<A, unknown, Runtime | CurrentStep>
   <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep>
 } = dual(2, <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const definition = actionDefinitions.get(self as object)
-  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.rollback expects a CI step")
+  const piped = stepOf(self), definition = actionDefinitions.get(piped)
+  if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.rollback expects a CI step, or what a step was piped through (step.pipe(…))")
   const undoId = actionIds.get(undo as object)
   if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
   const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
+  loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
-  return effect
+  return again(self, pipes(effect))
 })
 
 /**
@@ -2684,11 +2879,12 @@ export const rollback: {
  * An always step gets no receipt, no Vite+ cache hit and no step replay.
  */
 export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const definition = actionDefinitions.get(self as object)
-  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.always expects a CI step")
+  const piped = stepOf(self), definition = actionDefinitions.get(piped)
+  if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.always expects a CI step, or what a step was piped through (step.pipe(…))")
   const effect = runStep<A>({ ...definition, always: true })
+  loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
-  return effect
+  return again(self, pipes(effect))
 }
 
 export const workflow = <A>(
@@ -2732,11 +2928,11 @@ export const on: {
   (handlers: EventHandlers): Workflow<void>
 } = (first: ReadonlyArray<EventTag> | EventHandlers, shared?: EventHandler<any>): Workflow<void> => {
   const handlers: EventHandlers = Array.isArray(first) ? Object.fromEntries(first.map(tag => [tag, shared])) : first as EventHandlers
-  const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, event => {
-    // Which handler runs, not what its steps do: only a host's pass of the whole workflow depends on it.
+  const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, (event) => {
     const { _tag: tag } = EventInputs.unwatched(event)
-    EventInputs.reportField("_tag")
     const handler = handlers[tag] as EventHandler<any> | undefined
+    // Which handler runs, not what its steps do: what a host runs of this workflow depends on it, unless all events share one.
+    if (Object.values(handlers).some(each => each !== handler)) EventInputs.reportField("_tag")
     if (!handler) return Effect.void
     // A handler may be or return another workflow (`Push: checks`): run it, as `yield*` would.
     return Effect.asVoid(bodyToEffect(() => {
@@ -2774,6 +2970,7 @@ const defineWorkflow = <A>(
  */
 export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
+    if (layers.some((layer) => containerLayers.has(layer))) throw new Error("CI.provide gives a workflow its notifiers. A Container's size goes around steps: CI.all([test, build]).pipe(Effect.provide(CI.container({ memory: \"8 GiB\" })))")
     const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)
@@ -2786,7 +2983,7 @@ export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
 // not on the host: a nested `effect-ci run` in it (a test, a package script) runs as it
 // would on any machine, and must not demand the host's image or its check cache.
 const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_UNTRACED_CHECK", "EFFECT_CI_ALWAYS_CHECK", "EFFECT_CI_HOSTED_APPROVALS",
-  "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON"] as const
+  "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON", "EFFECT_CI_LOOK"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   if (onHost()) return stepEnvironment(process.env)
@@ -2800,7 +2997,7 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
   supportsEnv: true,
-  execute: ({ bindings, command, declared, onOutput, onStart, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  execute: ({ bindings, command, declared, onHeard, onOutput, onStart, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     const installed = hostInstalled()
@@ -2835,6 +3032,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     if (child.pid !== undefined) onStart?.(child.pid)
 
     const forward = (stream: "stdout" | "stderr", chunk: string) => {
+      onHeard?.()
       const text = bindings ? chunk : scrubSecrets(chunk)
       if (stream === "stdout") {
         stdout.push(text)
@@ -3117,11 +3315,41 @@ const makeRuntime = (
       })
     }
 
+    /** What the host brought instead of a step it starts with (kept-build.ts), and what is true of the process before that. */
+    const brings = mode === "execute" && !rerun ? yield* Brought : undefined
+    let returned: ReadonlyMap<string, unknown> | undefined
+    const useBrought = (id: string) => Effect.gen(function* () {
+      if (!brings || (id !== brings.id && !returned?.has(id))) return undefined
+      const say = (text: string) => Effect.sync(() => { if (render) render.output(id, "stdout", text); else if (output === "inherit") process.stdout.write(text) }).pipe(
+        Effect.andThen(emitEvent({ type: "step.output", workflowId, stepId: id, stream: "stdout", text, timestamp: new Date().toISOString() })))
+      if (id === brings.id) {
+        const files = (yield* FolderTurns)?.run.files
+        // What this step did first, the step's own run on the branch didn't have.
+        const service = yield* Given
+        // Its code holds the code of the steps it uses. A local run asks the same before it reuses a step.
+        const source = definitions.get(id)?.source, changes = !brings.open ? undefined : source === undefined ? "its body is an Effect, which can't be told from another; write it as function* () { … }" : (yield* ChangedVariable)(source)
+        const touched = !brings.open ? undefined : service !== undefined ? `it is given its own ${service}` : changes ?? (!files ? "the checkout can't be looked at" : !brings.sameVariables?.() ? "a variable was set before it"
+          : yield* Effect.promise(() => files.touched().then((file) => file && `${file} was changed before it`, () => "the checkout can't be looked at")))
+        yield* say(`${touched ? `ran, ${touched}` : brings.said}\n`)
+        if (!brings.open || touched) return undefined
+        // Half of it there is no build: it fails then.
+        returned = yield* Effect.sync(brings.open)
+        // Without an answer here, the next command asks again, and fails without one.
+        yield* Effect.promise(() => files!.wrote(id).catch(() => {}))
+      }
+      const node = nodes.get(id)
+      nodes.set(id, { id, artifacts: [], commands: [], approvals: [], secrets: new Set(), executedCommands: 0, verifiedCommands: 0, otherCommands: 0, ...node, status: "reused" })
+      outputs.set(id, returned!.get(id))
+      yield* emitEvent({ type: "step.status", workflowId, stepId: id, status: "reused", optional: optionalSteps.has(id), timestamp: new Date().toISOString() })
+      return { value: returned!.get(id) }
+    })
     const cache = yield* Cache.make<string, unknown, unknown, Runtime, "lookup">({
       capacity: 1_000,
       timeToLive: Duration.infinity,
       requireServicesAt: "lookup",
-      lookup: (id) => {
+      lookup: (id) => Effect.flatMap(useBrought(id), (found) => found ? Effect.succeed(found.value) : runs(id)),
+    })
+    const runs = (id: string): Effect.Effect<unknown, unknown, Runtime> => {
         const definition = definitions.get(id)
         if (!definition) return Effect.fail(new WorkflowOperationError(`Unknown CI step: ${id}`))
 
@@ -3193,7 +3421,7 @@ const makeRuntime = (
             return undefined
           }
           // The whole environment, not the command's: which secrets are marked changes as steps run.
-          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), EventInputs.startedWith(),
+          const key = StepReplay.stepKey(id, relative(root, realpathSync(directory)), definition.source, StepReplay.moduleGraph(workflowFile, root), EventInputs.startedWith(),
             eventInput(event))
           if (key === undefined) {
             yield* Effect.logInfo("not cached: a Cloudflare credential is set without CLOUDFLARE_ACCOUNT_ID, so its account is unknown")
@@ -3247,10 +3475,10 @@ const makeRuntime = (
               Trace.restored(secretWrites, root, stored)
               replayed = true
               stepReads.set(id, [stored])
-              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 9, command: "" } })])
-              return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
-                Effect.logInfo(`${command} ⚡ cached`).pipe(
-                  Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
+              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 10, command: "" } })])
+              return Effect.andThen(noteWrites(Object.keys(stored.outputs)), Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
+                Effect.andThen(noteCommand(command), Effect.logInfo(`${command} ⚡ cached`)).pipe(
+                  Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true })).pipe(
                 Effect.andThen(Effect.die(new StepReplayed(decodeStepValue(root, stored.value)))))
             }),
           }
@@ -3268,7 +3496,7 @@ const makeRuntime = (
             recordNotKept(id, "")
             return
           }
-          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at))
+          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at), replay.whole)
           if (typeof combined === "string") return `'${combined}' changed while it ran`
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) {
@@ -3290,12 +3518,13 @@ const makeRuntime = (
           }
           stepReads.set(id, [combined])
           try {
-            StepReplay.writeStep(root, key(), { version: 13, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
+            StepReplay.writeStep(root, key(), { version: 14, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
           } catch {
             // The next run only loses the replay.
           }
         }
 
+        const endedAt = () => new Date(node.shared?.endedAt ?? Date.now()).toISOString()
         // A step that ran no command still shows that it ran before it settles.
         const startedOnce = (stepId: string) => mode === "execute"
           ? emitEvent({ type: "step.status", workflowId, stepId, status: "running",
@@ -3305,9 +3534,14 @@ const makeRuntime = (
           ? workspacePersistence.commit({ stepId: id, workflowId, workspace: value })
           : Effect.succeed(value)
         const body = Effect.suspend(() => {
-          if (mode === "execute") commandExecutor.prepareStep?.(id, definition.options)
+          if (mode === "execute") {
+            runtime.sizes.started.set(id, runtime.sizes.asked.get(id))
+            commandExecutor.prepareStep?.(id, runtime.sizes.asked.get(id))
+          }
           const effect = definition.body
           const leaf = Effect.gen(function* () {
+            // The run asked it already: every check of the run goes on with that one answer.
+            if (mode === "execute" && definition.always && givenAnswer.has(id)) return givenAnswer.get(id)
             const attempt = yield* attemptReplay
             replayed = false
             delete node.codeRan
@@ -3315,13 +3549,15 @@ const makeRuntime = (
             work.delete(id)
             stepReads.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
-            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, effect), WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const looked = (key: string) => { runtime.provided.looked.set(id, (runtime.provided.looked.get(id) ?? new Set()).add(key)) }
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(startsBody(Effect.provideService(effect, Container, undefined)), () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(runtime, id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
               ...(attempt ? { replay: attempt.replay } : {}),
             }).pipe(Effect.catchCauseIf(cause => Cause.squash(cause) instanceof StepReplayed,
               cause => Effect.succeed((Cause.squash(cause) as StepReplayed).value)), body => mode === "plan" ? planBody(runtime, id, body) : body)
+            if (mode === "execute" && definition.always) foundAnswers.set(id, answerOf(value, node.commands.length || node.executedCommands ? askedByCommand : received.get(id)?.size || node.approvals.length ? "uses another step, so its answer isn't compared" : undefined))
             // A step that asked for approval never counts as another's work: a replay would skip the question.
             if (attempt && !replayed && !attempt.replay.uncached && node.approvals.length === 0 && attempt.replay.commands.every(({ record }) => record))
               work.set(id, attempt.replay.commands)
@@ -3408,7 +3644,7 @@ const makeRuntime = (
               }),
             )
           : body
-        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return reusableBody })
+        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return mode === "execute" ? Effect.andThen(enough(runtime, id, runtime.sizes.asked.get(id)), reusableBody) : reusableBody })
 
         const execution = mode === "execute" && definition.concurrency
           ? coordinator
@@ -3421,6 +3657,7 @@ const makeRuntime = (
           Effect.annotateLogs({ "ci.step": id, "ci.attempt": 1 }),
           Effect.tap((value) => Effect.sync(() => {
             outputs.set(id, value)
+            if (mode === "execute" && value instanceof Workspace && node.kind !== "approval" && !node.approvals.length && definition !== actionDefinitions.get(workspace as object) && onlyChecksOut(runtime, definition)) node.checkedOut = true
           })),
           Effect.tap(() => {
             if (!definition.rollback) return Effect.void
@@ -3449,11 +3686,12 @@ const makeRuntime = (
             const ran = node.status === "running"
             node.status = mode === "plan"
               ? "planned"
-              : resultReused || (replayed && node.executedCommands === 0)
+              : resultReused || node.shared?.reused || (replayed && node.executedCommands === 0)
               ? "reused"
               : node.verifiedCommands > 0 && node.executedCommands === 0
               ? "verified"
               : "complete"
+            if (node.tasks && toolReused(node.status, { ...node.tasks, otherCommands: node.otherCommands })) render?.fromCache(id)
 
             return (node.status === "complete" && !ran ? startedOnce(id) : Effect.void).pipe(Effect.andThen(emitEvent({
               type: "step.status",
@@ -3461,7 +3699,7 @@ const makeRuntime = (
               stepId: id,
               status: node.status,
               optional: optionalSteps.has(id),
-              timestamp: new Date().toISOString(),
+              timestamp: endedAt(),
             })))
           }),
           Effect.onExit((exit) => {
@@ -3473,7 +3711,7 @@ const makeRuntime = (
             const ran = node.status === "running"
             // Something it needs failed: theirs, not its own, also when it comes wrapped or with others. A command of its own is its own.
             const theirs = origin ? origin !== id : unmet.has(id) && !(error instanceof CommandError && error.stepId === id)
-            node.status = interrupted || error instanceof StepCanceled || theirs ? "skipped" : "failed"
+            node.status = interrupted || error instanceof StepCanceled || error instanceof TaskStopped || theirs ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
             const started = node.status === "failed" && !ran ? startedOnce(id) : Effect.void
@@ -3483,7 +3721,7 @@ const makeRuntime = (
               stepId: id,
               status: node.status,
               optional: optionalSteps.has(id),
-              timestamp: new Date().toISOString(),
+              timestamp: endedAt(),
             })
             // A native checkpoint can restore a CommandError without
             // rerunning its body. Emit only the failing command's typed data,
@@ -3506,9 +3744,7 @@ const makeRuntime = (
           }),
           Effect.ensuring(Effect.flatMap(Waiting, (waits) => waits ? waits.ends(id) : Effect.void)),
         )
-      },
-    })
-
+    }
     // Every node before this approval, as replay sees it: what the step depends on or
     // follows (transitively), the step's own work so far, and its earlier approvals.
     const upstreamOf = (stepId: string, node: RuntimeNode, suffix: string | number): ApprovalReplayInput["upstream"] => {
@@ -3563,9 +3799,9 @@ const makeRuntime = (
       }),
       opening: (parent) => Effect.map(order.opening, (first) => first && !nodes.get(parent)?.commands.length && !nodes.get(parent)?.approvals.length),
       demand: (parent, child, ask = plainAsk) => Effect.flatMap(Together, (together) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
-        Effect.tap(({ before, holds, opens }) => Effect.sync(() => {
+        Effect.tap(({ before, holds, opens, behind }) => Effect.sync(() => {
           const did = nodes.get(parent), beside = together?.parent === parent ? together.ids.filter((id) => id !== child) : undefined
-          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, opens: !!beside || (opens && !did?.commands.length && !did?.approvals.length), ...(beside?.length ? { beside } : {}) }])
+          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, opens: !!beside || (opens && !did?.commands.length && !did?.approvals.length), behind: did?.commands.length || did?.approvals.length || runtime.guess.called.has(parent) ? undefined : beside ? [] : behind, ...(beside?.length ? { beside } : {}) }])
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
@@ -3587,6 +3823,10 @@ const makeRuntime = (
       root: order.root,
       settleApprovals: Effect.suspend(() => Effect.forEach(approvals, approval => approval.did?.(approval, workAfter(approval)) ?? Effect.void, { discard: true })),
       guess,
+      provided: { before: new Map(), to: new Map(), looked: new Map() },
+      sizesContainers: commandExecutor.prepareStep !== undefined,
+      sizes: { asked: new Map(), started: new Map() },
+      usedByWorkflow: () => [...usedFields.get("$workflow") ?? []],
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
       },
@@ -3671,6 +3911,7 @@ const makeRuntime = (
           ),
         ]
         const failures: Array<unknown> = []
+        runtime.sizes.undoing = true
 
         for (const rollback of rollbacks) {
           yield* runtime.registerRollback(
@@ -3792,12 +4033,14 @@ const makeRuntime = (
             // Only a profile reads it, so nothing here may stop the command.
             const script = execOptions?.diagnostic || !callsRead() ? undefined : quietly(() => scriptOf(Trace.cacheRoot(workspace.cwd), workspace.cwd, written))
             let inside: ReturnType<NonNullable<typeof script>["follow"]> | undefined
-            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(written)}`, stepId, commandExecutor.execute({
+            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(written)}`, stepId, whileOthersWait(onHeard => commandExecutor.execute({
+              onHeard,
               ...(script ? { onStart: (pid: number) => { inside = quietly(() => script.follow(pid)) } } : {}),
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(first ? { before: first } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
+              ...(execOptions?.[givenAnswers] ? { answers: execOptions[givenAnswers] } : {}),
               command,
               ...(execOptions?.[displayedCommand] ? { shown: execOptions[displayedCommand] } : {}),
               commandIndex,
@@ -3819,7 +4062,7 @@ const makeRuntime = (
               stepId,
               workflowId,
               workspace,
-            }), async passed => {
+            }), message => new WorkflowOperationError(message)), async passed => {
               const found = await inside?.(passed)
               return found && { ...found, text: shortScript(redact(found.text)), ...(found.parts ? { parts: found.parts.slice(0, 20).map(part => ({ ...part, name: redact(part.name) })) } : {}) }
             }).pipe(
@@ -3865,6 +4108,25 @@ const makeRuntime = (
           }),
         )
       }),
+      shared: {
+        run: (workspace, command, shown, onOutput) => Effect.suspend(() => {
+          const began = Date.now()
+          return commandExecutor.execute({ command, shown, commandIndex: 1, options: {}, stepId: "$workflow", workflowId, workspace, onOutput: (_, text) => onOutput(text) }).pipe(
+            Effect.ensuring(Effect.sync(() => recordCall(`$ ${scrubSecrets(shown)}`, began))))
+        }),
+        started: (stepId, command, at) => Effect.suspend(() => {
+          nodes.get(stepId)!.status = "running"
+          render?.command(stepId, scrubSecrets(command), at)
+          return emitEvent({ type: "step.status", workflowId, stepId, status: "running", optional: optionalSteps.has(stepId), timestamp: new Date(at).toISOString() })
+        }),
+        output: (stepId, text) => render?.output(stepId, "stdout", `${text}\n`),
+        ended: (stepId, { at, reused, output }) => Effect.suspend(() => {
+          const node = nodes.get(stepId)!
+          node.shared = { endedAt: at, reused }
+          if (!reused) node.executedCommands++
+          return output ? emitEvent({ type: "step.output", workflowId, stepId, stream: "stdout", text: output, timestamp: new Date(at).toISOString() }) : Effect.void
+        }),
+      },
       changed: (stepId, workspace, input) => Effect.suspend(() => {
         const patterns = pathPatterns(input)
         if (mode === "plan" || !workspaceChanges) return Effect.succeed(true)
@@ -3963,7 +4225,7 @@ const makeRuntime = (
         }
 
         const runtimeRequest: ApprovalRuntimeRequest = { ...request, summary: request.summary ?? "", requestId: id, stepId, workflowId, key: input.approval.key }
-        // A phone can't answer another system's 2FA, so a request with a command gets no links.
+        // A link can't answer another system's 2FA, so a request with a command gets no links.
         const links = approvalHandler.links && !request.command ? yield* approvalHandler.links(runtimeRequest) : undefined
         yield* emitEvent({
           type: "approval.requested",
@@ -4141,15 +4403,18 @@ const toPlan = (
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),
       optional: isOptional(node.id),
-      ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
+      ...(isProvided(runtime, node.id) ? { provided: true as const } : exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : asLoaded(node.id, runtime.definitions.get(node.id)) ? { loaded: true as const } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
       ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
+      ...(runtime.sizes.asked.has(node.id) ? { container: runtime.sizes.asked.get(node.id)! } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),
       ...(node.codeRan ? { codeRan: true as const } : {}),
+      ...(node.checkedOut ? { onlyChecksOut: true as const } : {}),
+      ...(node.shared ? { tool: "turborepo" as const } : {}),
       status: node.status,
     })),
   }
@@ -4185,7 +4450,7 @@ const interpret = <A>(
     const report = makeEventEmitter(options.onEvent, options.observers)
     // Notifiers are presentation: planning never posts, and delivery follows required reporting.
     const notifiers = mode === "execute"
-      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope, {
+      ? yield* makeNotifiers(notifiersOf(workflowDefinition).filter(layer => !onHost() || !(slackChannel in layer)), { resolve: secrets.resolve }, yield* Effect.scope, {
         ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
         ...(event.sha ? { revision: event.sha } : {}),
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),
@@ -4306,11 +4571,15 @@ const interpret = <A>(
     if (waits) Object.assign(runtime, { execute: (...args: Parameters<typeof execute>) => waits.command(args[0], execute(...args)) } satisfies Pick<RuntimeShape, "execute">)
     /** What ends the workflow from outside its code. */
     const ends = [...(needed ? [needed.failed] : []), ...(waits ? [waits.stopped] : [])]
+    // Every step the CLI runs is in one folder. With an executor, each has its own.
+    const turns = mode === "execute" && !options.executor && typeof process !== "undefined" ? firstTurns(Trace.cacheRoot(process.cwd()), onHost() ? hostFiles(Trace.cacheRoot(process.cwd()), previous) : undefined, Number(givenVariable("EFFECT_CI_TURN_SILENCE_MS")) || undefined) : undefined
+    const hosted = turns?.run.files
     const evaluate = <A, E, R>(effect: Effect.Effect<A, E, R>) => runtime.root(effect).pipe(
       Effect.provideService(Needed, needed),
       Effect.provideService(Waiting, waits),
       Effect.provideService(Runtime, runtime),
       Effect.provideService(CurrentStep, "$workflow"),
+      Effect.provideService(FolderTurns, turns),
       Effect.provideService(PolicyBody, false),
       Effect.provideService(Attempt, 1),
       Effect.provideService(Source, askedSource(runtime, workflowSource(sourceQueries), (question, answer) => runtime.receive("$workflow", question, answer))),
@@ -4325,7 +4594,9 @@ const interpret = <A>(
       Fiber.join(fiber).pipe(
         Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail(new WorkflowPlanError(`its code didn't end in ${limit / 1000} s. A plan runs no command, so ci.ts waits for something else: do that inside a command`)) }),
         Effect.ensuring(Effect.sync(() => { fiber.interruptUnsafe() }))))
-    const ended = !ends.length ? limited(workflowDefinition.effect) : Effect.forkDetach(workflowDefinition.effect).pipe(
+    /** The workflow's code, noting what is around it. */
+    const own = Effect.contextWith((around: Context.Context<never>) => { runtime.provided.before = new Map(around.mapUnsafe); return workflowDefinition.effect })
+    const ended = !ends.length ? limited(own) : Effect.forkDetach(own).pipe(
       Effect.flatMap((fiber) => Effect.raceAllFirst([Fiber.join(fiber), ...ends.map((end) => Deferred.await(end))]).pipe(
         // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
         Effect.ensuring(Effect.suspend(() => needed?.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber))))),
@@ -4343,14 +4614,15 @@ const interpret = <A>(
     )).pipe(
       // A plan runs no command, and its sandbox refuses the read of `.git` this starts with.
       Effect.ensuring(Effect.suspend(() => mode === "execute" ? runtime.settleApprovals : Effect.void)),
-      Effect.ensuring(Effect.sync(() => { if (mode === "execute") Trace.endWrites(secretWrites) })),
+      Effect.ensuring(Effect.suspend(() => mode !== "execute" ? Effect.void : Effect.forEach([...Trace.endWrites(secretWrites)].flatMap(([value, files]) =>
+        placeholderNote(value, files.filter(file => !file.startsWith(".effect-ci/"))) ?? []), note => Effect.logWarning(note), { discard: true }))),
       Effect.exit,
       Effect.ensuring(Effect.sync(() => { runningWorkflows-- })),
     )
     /** The plan's code failed after a step got no answer from the network. With one it may go on, so a run decides. */
     const blind = mode === "plan" && Exit.isFailure(evaluated) && runtime.guess.called.size > 0 && (Cause.hasFails(evaluated.cause) || Cause.hasDies(evaluated.cause)) &&
       !(Cause.squash(evaluated.cause) instanceof WorkflowPlanError || Cause.squash(evaluated.cause) instanceof ImageRequiredError)
-    const result = blind ? Exit.succeed(undefined as A) : evaluated
+    const result = runtime.repeated ? Exit.fail(runtime.repeated) : blind ? Exit.succeed(undefined as A) : evaluated
     /** The steps `from` asks for in this event, and those they ask for. */
     const below = (from: string, all = new Set<string>()): ReadonlySet<string> => {
       for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live && !all.has(demand.id)) { all.add(demand.id); below(demand.id, all) }
@@ -4367,8 +4639,32 @@ const interpret = <A>(
     const found = failed && (yield* planChecks(failed, first,
       { // Every Container installs before anything else, so nothing has to wait for the install by itself.
         opens: (from, id, earlier) => installs.includes(id) || opens(from, id, earlier), runs: (id) => below(id) },
-      (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(workflowDefinition.effect.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
+      (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(own.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
         Effect.ensuring(Effect.sync(() => { runningWorkflows-- })))))
+    const late = found?.limited?.[0]
+    if (late !== undefined) return yield* Effect.fail(new LimitAroundStep(`ci.ts stops waiting for step ${late} after a time (Effect.timeout, or a race with a sleep), which a host can't do from outside the step. Make it the step's own: CI.step(${JSON.stringify(late)}, …, { timeout: "10 minutes" })`))
+
+    /** `from` does nothing before it asks `id`, but install and ask others like it. */
+    const asksFirst = (from: string, id: string, others: ReadonlyArray<string>): boolean => (runtime.bodies.get(from) ?? []).some(({ ask, behind, id: next }) => ask.live && !ask.conditions.length &&
+      behind?.every((other) => installs.includes(other) || others.includes(other)) && (next === id || asksFirst(next, id, others)))
+    /** `CI.always` steps that only ask something: they run no command and use no other step, so what they return is all they give. A run says whether that is so. */
+    const questions = !found ? [] : [...runtime.nodes.values()].flatMap(({ id, commands, approvals, artifacts, rollbackFor }) => {
+      const definition = runtime.definitions.get(id)
+      return definition?.always && !commands.length && !approvals.length && !artifacts.length && !rollbackFor && !madeInRun(definition) && !runtime.bodies.get(id)?.length &&
+        [...runtime.asks.get(id)?.values() ?? []].flat().every((ask) => !ask.conditions.length && !ask.optional) ? [id] : []
+    })
+    const separate: Array<string> = []
+    // Where the code goes on without the answer, only that code knows with what: the check asks for itself then.
+    for (const id of questions) if (found!.checks.some((check) => check.id !== id && check.runs.includes(id)) &&
+      Exit.isFailure(yield* Effect.exit(planAgain(workflowDefinition, { ...options, output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
+        Effect.provideService(Fails, id), Effect.provideService(ChecksAsked, undefined))))) separate.push(id)
+    /** The one step `from` starts with, whatever happens: nothing it did before can have changed what that step does. */
+    const startsWith = (from: string): { readonly opens?: string } => {
+      const demand = (runtime.bodies.get(from) ?? []).find(({ ask, id }) => ask.live && !installs.includes(id))
+      return demand && !demand.beside && !demand.ask.conditions.length && !demand.ask.optional && demand.behind?.every((other) => installs.includes(other)) ? { opens: demand.id } : {}
+    }
+    const every = found && withQuestions(found, separate, (check, id) => asksFirst(check, id, separate))
+    const next = every && { ...every, checks: every.checks.map((check) => ({ ...check, ...startsWith(check.id) })) }
 
     // A step gave the workflow what it got from the network: only a run knows that, and what the workflow does with it.
     if (blind) for (const id of runtime.guess.called) runtime.guess.unsure.add(id)
@@ -4386,9 +4682,11 @@ const interpret = <A>(
       runtime,
       environment,
     )
-    const plan: WorkflowPlan = { ...planned, ...(found ? { next: found } : {}), nodes: planned.nodes.map(node => timings.durations.has(node.id)
+    const plan: WorkflowPlan = { ...planned, ...(next ? { next } : {}), nodes: planned.nodes.map(node => timings.durations.has(node.id)
       ? { ...node, durationMs: timings.durations.get(node.id)! } : node) }
     const completedAt = new Date().toISOString()
+    // Without it, no step after the answer may use what these wrote.
+    const files = hosted && waits?.error() ? yield* Effect.promise(() => hosted.record().catch(() => undefined)) : undefined
     const attempt = Object.freeze({
       id: attemptId,
       number: attemptNumber,
@@ -4400,6 +4698,7 @@ const interpret = <A>(
       conclusion: Exit.isFailure(result) ? "failure" as const : "success" as const,
       startedAt,
       completedAt,
+      ...(files ? { files } : {}),
     }) satisfies WorkflowAttempt
     yield* emitEvent({
       type: "workflow.plan",
@@ -4488,6 +4787,29 @@ const installStands = (workspace: Workspace, command: string): boolean => {
   } catch { return false }
 }
 const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const
+/** Without the helper beside a host's CLI. Under the host's trace that would quietly cost every reuse, so it says so. */
+const lookHere = () => {
+  const look = makeLook()
+  let said = !Trace.tracedEnvironment()
+  return (ask: Parameters<typeof look>[0]) => {
+    if (!said) console.error(noHelper)
+    said = true
+    return look(ask)
+  }
+}
+/** What a host's steps do to its checkout. `previous`: the attempt that stopped to ask. */
+const hostFiles = (root: string, previous: WorkflowAttempt | undefined) => {
+  const helper = givenVariable("EFFECT_CI_LOOK"), trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
+  return folderFiles({ root, look: helper && existsSync(join(helper, "ask")) ? askHelper(helper) : lookHere(),
+    installed: () => {
+      if (!trace || !existsSync(trace)) return []
+      try {
+        const { untraced, scripts } = JSON.parse(readFileSync(trace, "utf8")) as { readonly untraced?: string; readonly scripts: ReadonlyArray<{ readonly writes: ReadonlyArray<string> }> }
+        return untraced ? undefined : [...new Set(scripts.flatMap(({ writes }) => writes).filter(path => path.startsWith(`${root}/`)).map(path => path.slice(root.length + 1)))]
+      } catch { return undefined }
+    },
+    ...(previous ? { earlier: { record: previous.files, ran: new Set(previous.plan.nodes.filter(({ commands }) => commands.length > 0).map(({ id }) => id)) } } : {}) })
+}
 const hostInstalled = () => { const trace = givenVariable("EFFECT_CI_INSTALL_TRACE"); return trace && join(dirname(trace), hostInstallName) }
 
 /** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
@@ -4505,7 +4827,7 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
   Effect.gen(function* () {
     if (!(yield* workspace.exists("package.json"))) return undefined
     const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
-    if (installedByHost(workspace, manager)) return undefined
+    if (installedByHost(workspace, manager)) return yield* Effect.as(noteHostInstall, undefined)
     for (const file of lockfileNames[manager]) {
       if (yield* workspace.exists(file)) return lockedInstall[manager]
     }
@@ -4542,17 +4864,156 @@ interface PackageManifest {
 type ScriptName<M extends PackageManifest> = M extends { readonly scripts?: infer S } ? keyof NonNullable<S> & string : never
 type ScriptSteps<Name extends string> = { readonly [Key in Name]: Effect.Effect<Workspace, unknown, Runtime | CurrentStep> }
 
+/**
+ * Turborepo as a host starts it: without `git` in reach. With it, Turborepo compares every tracked file of the repository
+ * with Git's list, so any change would look like an input of it; without it, it looks into the packages only and hashes the same
+ * files to the same names. Its tasks have Git: each is started by the package manager, which gets the real PATH back.
+ *
+ * One difference: a file that is tracked and also in .gitignore isn't in the hash. Harmless as long as a host's Container has
+ * no Turborepo cache. Keep that cache between pushes, or use a remote cache on a host, and it is a wrong pass.
+ */
+const turboWithoutGit = (cwd: string): string => {
+  const root = Trace.cacheRoot(cwd), folder = join(Trace.recordsDirectory(root), "turbo"), bin = join(cwd, "node_modules/turbo")
+  const { bin: named } = JSON.parse(readFileSync(join(bin, "package.json"), "utf8")) as { readonly bin: string | Readonly<Record<string, string>> }
+  const path = inheritedEnvironment().PATH ?? "", quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+  const find = (name: string) => path.split(":").map(at => join(at, name)).find(at => existsSync(at))
+  Trace.ensureStateDirectory(root)
+  mkdirSync(folder, { recursive: true })
+  for (const name of ["npm", "pnpm", "yarn", "bun"]) {
+    const program = find(name)
+    if (program) writeFileSync(join(folder, name), `#!/bin/sh\nPATH=${quote(path)}\nexport PATH\nexec ${quote(program)} "$@"\n`, { mode: 0o755 })
+  }
+  return `PATH=${quote(folder)} TURBO_TELEMETRY_DISABLED=1 ${quote(find("node") ?? process.execPath)} ${quote(join(bin, typeof named === "string" ? named : named.turbo!))}`
+}
+
+const turboRuns = new WeakMap<RuntimeShape, Deferred.Deferred<Workspace, unknown>>()
+/**
+ * What Turborepo is asked for, as it runs it: a step for each task of its own plan, and one `turbo run` for each of `asked`,
+ * one after the other. Steps start, print and end as it says; reused is what its own cache had.
+ * `scripts` runs the same as the package manager's scripts, for a project without a node_modules, such as Yarn's Plug'n'Play.
+ */
+const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>, asked: ReadonlyArray<ReadonlyArray<string>>, scripts: Effect.Effect<void, unknown, Runtime | CurrentStep>): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+  const runtime = yield* Runtime, workspace = yield* prepared, plans = runtime.mode === "plan"
+  if (!existsSync(join(workspace.cwd, "node_modules/.bin/turbo"))) {
+    if (!plans || existsSync(join(workspace.cwd, ".pnp.cjs"))) return yield* Effect.as(scripts, workspace)
+    const shown = turboCommand(asked)
+    // Only Turborepo knows its tasks: until then, the one command it is.
+    yield* Effect.logWarning("Turborepo isn't installed here, so its tasks aren't in this plan. Install the project's dependencies to see them")
+    yield* runStep<void>({ id: shown, options: {}, body: Effect.asVoid(Effect.flatMap(prepared, ready => ready.exec(shown, { [uncached]: true }))) })
+    return workspace
+  }
+  const program = onHost() ? turboWithoutGit(workspace.cwd) : `PATH="$PWD/node_modules/.bin:$PATH" TURBO_TELEMETRY_DISABLED=1 turbo`
+  const planned = async (turbo: string, flags: string) => (await promisify(execFile)("sh", ["-c", `${turbo} --dry=json${flags}`],
+    { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: inheritedEnvironment() })).stdout
+  const said = (error: unknown) => scrubSecrets(stripVTControlCharacters(String((error as { readonly stderr?: string }).stderr ?? error)).trim())
+  const began = Date.now()
+  const runs = yield* Effect.forEach(asked, names => {
+    const shown = turboCommand([names]), turbo = `${program}${shown.slice("turbo".length)}`
+    return Effect.tryPromise({
+      try: async () => {
+        let goesOn = turboGoesOn
+        const text = await planned(turbo, goesOn).catch((error: unknown) => { if (!said(error).includes("--continue")) throw error; return planned(turbo, goesOn = "") })
+        return { plan: readTurboPlan(text), goesOn, shown, turbo }
+      },
+      catch: error => new WorkflowPlanError(`Turborepo can't plan \`${shown}\`:\n${said(error)}`),
+    }).pipe(Effect.tap(({ plan }) => plan.length ? Effect.void : Effect.fail(new WorkflowPlanError(`No package has a script for \`${shown}\``))))
+  }, { concurrency: "unbounded" })
+  recordCall("ask Turborepo for its plan", began)
+  // One that an earlier run has too is a step there: Turborepo finds what that made in its cache.
+  const known = new Set<string>(), fresh = runs.map(({ plan }) => plan.filter(({ id }) => !known.has(id) && !!known.add(id))), count = known.size
+
+  type Steps = ReadonlyMap<string, Effect.Effect<void, unknown, Runtime | CurrentStep>>
+  /** One `turbo run`, after the steps of the one `before`: with its error, and the steps nothing in it waits for. Not started when that one failed (`stopped`). */
+  const turboRun = (at: number, before: Steps, stopped: boolean): Effect.Effect<{ readonly last: Steps; readonly error?: unknown }, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+    const { goesOn, shown, turbo } = runs[at]!, plan = fresh[at]!, inside = new Set(plan.map(({ id }) => id)), needed = new Set(plan.flatMap(({ dependencies }) => dependencies))
+    const started = new Map(plan.map(({ id }) => [id, Deferred.makeUnsafe<number>()])), output = new Map<string, string>()
+    const ended = yield* Deferred.make<{ readonly tasks: ReadonlyMap<string, TurboRan>; readonly failure?: Error }>()
+    const steps: Steps = new Map(plan.map(task => [task.id, runStep<void>({ id: task.id, options: {}, body: Effect.gen(function* () {
+      const { id, command, always } = task, own = task.dependencies.filter(other => inside.has(other)), needs = own.length ? own.map(other => steps.get(other)!) : before.size ? [...before.values()] : [prepared]
+      const node = runtime.nodes.get(id)!, cwd = join(workspace.cwd, task.directory)
+      node.shared = {}
+      node.commands.push({ command, cwd })
+      if (plans) return void (yield* Effect.forEach(needs, need => need, { concurrency: "unbounded", discard: true }))
+      if (always) recordWhy(id, { reason: "always", name: "cache: false in turbo.json" })
+      const began = yield* Effect.raceFirst(Deferred.await(started.get(id)!), Effect.as(Deferred.await(ended), undefined))
+      if (began !== undefined) yield* runtime.shared.started(id, command, began)
+      const { tasks, failure } = yield* Deferred.await(ended), ran = tasks.get(id)
+      // They are over too: this only says what it needed.
+      yield* Effect.forEach(needs, need => ran ? Effect.exit(need) : need, { concurrency: "unbounded", discard: true })
+      const told = (result: CallTask["result"], from: number, to: number) => recordCall(`$ ${scrubSecrets(command)}`, from, to, id, undefined, { id, result, of: count })
+      if (!ran) {
+        told("not run", began ?? Date.now(), Date.now())
+        return yield* Effect.fail(failure ?? new TaskStopped(id))
+      }
+      if (began === undefined && !ran.reused) yield* runtime.shared.started(id, command, ran.start)
+      const text = output.get(id) ?? ""
+      yield* runtime.shared.ended(id, { at: ran.end, reused: ran.reused, output: text })
+      told(ran.exitCode !== 0 ? "failed" : ran.reused ? "reused" : "passed", ran.start, ran.end)
+      if (ran.exitCode !== 0) {
+        const { stdout, stderr, truncated } = boundedCommandOutput(text, "")
+        return yield* Effect.fail(new CommandError(id, command, cwd, ran.exitCode, undefined, { stdout, stderr, truncated }))
+      }
+    }) })] as const))
+    const last = plan.length ? new Map([...steps].filter(([id]) => !needed.has(id))) : before
+    if (plans) {
+      yield* Effect.forEach(steps.values(), step => step, { concurrency: "unbounded", discard: true })
+      return { last }
+    }
+
+    const folder = join(workspace.cwd, ".turbo/runs"), summaries = () => existsSync(folder) ? readdirSync(folder).filter(name => name.endsWith(".json")) : []
+    const lines = turboLines(plan.map(({ id }) => id), {
+      started: id => Deferred.doneUnsafe(started.get(id)!, Effect.succeed(Date.now())),
+      line: (id, text) => { output.set(id, `${output.get(id) ?? ""}${text}\n`); runtime.shared.output(id, text) },
+    })
+    const run = Effect.gen(function* () {
+      if (stopped) return void (yield* Deferred.succeed(ended, { tasks: new Map<string, TurboRan>() }))
+      const older = new Set(summaries())
+      const exit = yield* Effect.exit(runtime.shared.run(workspace, `${turbo}${turboRunFlags}${goesOn}${runtime.force ? " --force" : ""}`, `${shown}${runtime.force ? " --force" : ""}`, lines.text))
+      const rest = lines.rest(), made = summaries().filter(name => !older.has(name)), own = made.length > 1 ? made.filter(name => rest.includes(name)) : made
+      const tasks = own.length === 1 ? quietly(() => readTurboSummary(readFileSync(join(folder, own[0]!), "utf8"))) : undefined
+      // We asked for it, so it isn't left in the project.
+      if (own.length === 1) rmSync(join(folder, own[0]!), { force: true })
+      const failed = Exit.isFailure(exit), why = failed ? `\`${shown}\` failed` : "Turborepo wrote no summary of its run"
+      const known = tasks && (!failed || [...tasks].some(([id, { exitCode }]) => inside.has(id) && exitCode !== 0))
+      yield* Deferred.succeed(ended, { tasks: tasks ?? new Map<string, TurboRan>(), ...(known ? {} : { failure: new WorkflowOperationError(`${why}\n${scrubSecrets(stripVTControlCharacters(rest)).split("\n").slice(-20).join("\n")}`) }) })
+    })
+    const [, results] = yield* Effect.all([run, Effect.forEach(steps.values(), Effect.exit, { concurrency: "unbounded" })], { concurrency: "unbounded" })
+    // What failed itself says it. One that was stopped, or that waited for that one, has nothing to add.
+    const errors = [...steps.keys()].flatMap((id, at) => { const result = results[at]!; return Exit.isFailure(result) ? [{ error: Cause.squash(result.cause), own: runtime.nodes.get(id)?.status === "failed" }] : [] })
+    if (errors.length) return { last, error: failedTogether((errors.some(({ own }) => own) ? errors.filter(({ own }) => own) : errors).map(({ error }) => error)) }
+    const { failure } = yield* Deferred.await(ended)
+    return { last, ...(failure ? { error: failure } : {}) }
+  })
+
+  let before: Steps = new Map(), failure: { readonly error: unknown } | undefined
+  // Turborepo orders its own tasks.
+  for (const at of runs.keys()) {
+    const { last, error } = yield* turboRun(at, before, failure !== undefined).pipe(Effect.provideService(FolderTurns, undefined))
+    before = last
+    if (error !== undefined) failure ??= { error }
+  }
+  return failure ? yield* Effect.fail(failure.error) : workspace
+})
+
 /** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
 export const fromPackageJson = <M extends PackageManifest, Task extends string = never>(manifest: M, options: {
   readonly tasks?: ReadonlyArray<Task>
-  /** Local Vite+ prerequisites, used only to describe the plan. Vite+ executes them. */
+  /** Local Vite+ prerequisites. Vite+ executes them, except those of `dependencySteps`: a plan only describes them. */
   readonly taskDependencies?: Readonly<Record<string, ReadonlyArray<string>>>
+  /** The Vite+ tasks whose prerequisites are all in `taskDependencies`: each runs as a step of its own first. */
+  readonly dependencySteps?: ReadonlyArray<string>
+  /** The scripts that start with other steps, which run as those (see `scriptChains`). */
+  readonly chains?: Readonly<Record<string, ScriptChain>>
+  /** The names Turborepo runs, and those of them this run or plan was asked for: one `turbo run` does them all.
+   * `whole`: a host's plan. That run is one check there, on one machine, and its tasks are known once it is installed. */
+  readonly turbo?: { readonly goals: TurboGoals; readonly asked: ReadonlyArray<string>; readonly whole?: boolean }
 } = {}) => {
   const tasks = new Set<string>(options.tasks)
   const scripts = Object.keys(manifest.scripts ?? {})
   const duplicate = scripts.find(name => tasks.has(name))
   if (duplicate) throw new Error(`Task ${duplicate} is defined in both package.json and Vite+ run.tasks`)
-  const names = [...scripts, ...tasks]
+  const goals = options.turbo?.goals ?? {}
+  const names = [...new Set([...scripts, ...tasks, ...Object.keys(goals)])]
   if (names.length === 0) {
     throw new Error("Zero-config CI found no package.json scripts or Vite+ run.tasks")
   }
@@ -4584,27 +5045,68 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const workspace = yield* checkout
     if (yield* installsNothing(workspace)) return workspace
     const manager = yield* packageManagerOf(workspace)
-    return installedByHost(workspace, manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
+    if (!installedByHost(workspace, manager)) return yield* runInstall(workspace, lockedInstall[manager])
+    yield* noteHostInstall
+    return workspace
   })
+  ownInstalls.add(stepDefinitions.get(install)!.definition)
+  const wanted = (options.turbo?.asked ?? []).filter(name => Object.hasOwn(goals, name)), runs = turboRunsFor(goals, wanted)
+  const graph = turboGraph(install, runs, Effect.suspend(() => Effect.forEach(wanted, name => asScripts.get(name) ??
+    Effect.fail(new WorkflowOperationError(`The install made no node_modules/.bin/turbo, which \`${turboCommand(goals[name]!)}\` needs`)), { concurrency: "unbounded", discard: true })))
+  // Several of these names are one run: whoever comes first starts it.
+  const together = Effect.gen(function* () {
+    const runtime = yield* Runtime, running = turboRuns.get(runtime)
+    if (running) return yield* Deferred.await(running)
+    const done = yield* Deferred.make<Workspace, unknown>()
+    turboRuns.set(runtime, done)
+    return yield* graph.pipe(Effect.onExit(exit => Deferred.done(done, exit)))
+  })
+  const whole = options.turbo?.whole && runs.length ? step(turboCommand(runs), function* () {
+    return yield* (yield* install).exec(turboCommand(runs), { [uncached]: true })
+  }) : undefined
+  // What `ci run` is asked for to run it.
+  if (whole) exportNames.set(stepDefinitions.get(whole)!.definition, wanted.join(" "))
+  const turbo = whole ?? together
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.
-  const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
-    step(name, function* () {
-      if ((yield* currentMode) === "plan") {
-        yield* Effect.forEach(options.taskDependencies?.[name] ?? [], (dependency) => steps[dependency]!,
-          { concurrency: "unbounded", discard: true })
+  const ownStep = (name: string) => step(name, function* () {
+    const dependencies = options.taskDependencies?.[name] ?? [], dependenciesRun = dependencies.length > 0 && !!options.dependencySteps?.includes(name)
+    if (dependenciesRun || (yield* currentMode) === "plan") {
+      yield* Effect.forEach(dependencies, (dependency) => steps[dependency]!,
+        { concurrency: "unbounded", discard: true })
+    }
+    const workspace = yield* install, chain = options.chains?.[name]
+    if (chain && workspace.kind === "local" && chain.manager === (yield* managerOf(workspace))) {
+      // Reused only when the whole script would do the same, so before any of it starts: what the first ones read and
+      // made is this step's too.
+      const replay = yield* ownReplay
+      if (replay) replay.whole = true
+      yield* gateReplay
+      for (const first of chain.first) yield* steps[first]!
+      if (!chain.rest) return workspace
+      if ((yield* currentMode) === "plan") return yield* workspace.exec(chain.rest)
+      const root = Trace.cacheRoot(workspace.cwd), { command, file, text } = restCommand(Trace.recordsDirectory(root), name, chain)
+      if (!existsSync(file)) {
+        Trace.ensureStateDirectory(root)
+        writeFileSync(`${file}.${process.pid}`, text, { mode: 0o755 })
+        renameSync(`${file}.${process.pid}`, file)
       }
-      const workspace = yield* install
-      // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
-      return yield* tasks.has(name) ? vitePlusRun(workspace, name, true)
-        : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
-    }),
-  ]))
+      return yield* workspace.exec(command, { [displayedCommand]: chain.rest })
+    }
+    // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
+    return yield* tasks.has(name) ? vitePlusRun(workspace, name, true, undefined, dependenciesRun)
+      : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
+  })
+  const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map(name => [name, Object.hasOwn(goals, name) ? turbo : ownStep(name)]))
+  /** Those that are scripts, for a project whose Turborepo can't be asked. */
+  const asScripts = new Map(wanted.filter(name => scripts.includes(name)).map(name => [name, ownStep(name)]))
 
   return {
     requiresTarget: true,
     /** One step for each name. Another name throws: `ci run` checks no types, and `undefined` says nothing. */
-    steps: new Proxy(steps, {
+    steps: new Proxy(Object.fromEntries(names.map(name => [name, Object.hasOwn(goals, name)
+      // No step of its own: its tasks are.
+      ? workflow(`${manifest.name ?? "ci"}/${name}`, () => steps[name]!) as never : steps[name]!])), {
       get: (known, name) => {
         // JavaScript itself looks for these two on any object.
         if (typeof name === "string" && !(name in known) && name !== "then" && name !== "toJSON")
