@@ -7,7 +7,7 @@ import Timeline, { type Lane } from "./Timeline.astro"
 import type { On } from "./lines"
 export type Turn = { at: number; on?: On } & (
   | { who: "you" | "agent"; text: string }
-  | { who: "tool"; text: string; tone?: "err" | "ok" | "reused" }
+  | { who: "tool"; text: string; tone?: "err" | "ok" | "reused"; /** What the box leaves out, in our words. */ more?: string }
   | { who: "edit"; text: string; diff: readonly string[] }
   | { who: "ask"; title: string; what: string; where: string; press: number }
   | { who: "profile"; title: string; total: string; lanes: Lane[]; max: number })
@@ -19,7 +19,7 @@ const code = (text: string) => text.split("`")
   <div class="chat body" data-from-bottom><ol>
     {turns.map(turn => <li class="l turn" data-at={turn.at} data-on={turn.on}><div class="clip"><div class:list={["said", turn.who, turn.who === "tool" && turn.tone]}>
       {(turn.who === "you" || turn.who === "agent") && <p>{code(turn.text).map((part, i) => i % 2 ? <code>{part}</code> : part)}</p>}
-      {turn.who === "tool" && <code class="tool">{turn.text}</code>}
+      {turn.who === "tool" && <code class="tool">{turn.text}{turn.more && <><br /><span class="dim">{turn.more}</span></>}</code>}
       {turn.who === "edit" && <><span class="dim">Edited</span> <code>{turn.text}</code>
         <pre class="diff">{turn.diff.map(line => <span class:list={["d", line[0] === "+" ? "add" : line[0] === "-" && "del"]}>{line}</span>)}</pre></>}
       {turn.who === "ask" && <>

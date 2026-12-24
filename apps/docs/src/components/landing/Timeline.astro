@@ -6,7 +6,7 @@
 // that isn't measured yet, its axis without numbers.
 import Axis from "./Axis.astro"
 import type { Phase } from "./race"
-export type Step = { label: string; start: number; end: number; phase: Phase["key"]; track?: number; cancelled?: boolean }
+export type Step = { label: string; start: number; end: number; phase: Phase["key"] | "inside"; track?: number; cancelled?: boolean }
 /** `of`: whose lanes start here, when two sides share one timeline. */
 export type Lane = { name: string; of?: string; steps: Step[]; total?: string; /** When its total is known; without it, always. */ totalAt?: number }
 interface Props { lanes: Lane[]; max: number; ms?: number; marks?: { at: number; label: string }[]; class?: string; empty?: boolean; /** When this side was done, in seconds, if the other one still ran: a line stays there (Eric, 2026-12-23). */ finish?: number; /** Only a picture: the window around it keeps its own time. */ still?: boolean }
@@ -49,7 +49,7 @@ const named = lanes.some(lane => lane.name), totals = lanes.some(lane => lane.to
   .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); }
   .seg.cancelled i { background: repeating-linear-gradient(135deg, var(--c) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--c); }
   [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); }
-  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); } [data-phase="inside"] { --c: var(--nb-foreground); }
   .mark { position: absolute; top: 0; bottom: 1.15rem; border-left: 1.5px dashed var(--nb-foreground); }
   .mark b { position: absolute; bottom: 100%; left: 0; padding-bottom: .15rem; transform: translateX(-50%); font-size: .74rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); }
   .mark[data-pending] { opacity: 0; }

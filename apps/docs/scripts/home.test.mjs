@@ -53,6 +53,12 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   assert.match(cli.slice(cli.indexOf('id="make-ci-faster-from-its-profile"')), /2026-12-23: effect-ci 0\.1\.309 on an Apple\s+M2 Pro/, "the docs name release, machine and date")
   // Zero Config's terminals show a laptop's seconds (Eric, 2026-12-23: elapsed times wherever a run plays), all on one release.
   rest = rest.replace(/<section class="feature[^"]*" id="scripts"[^]*?<\/section>/, local => { assert.match(local, /data-source="[^"]*local ci run output, effect-ci \d+\.\d+\.\d+[^"]*20\d\d-\d\d-\d\d/); return "" })
+  // The look inside a failed check: a story, no speed to compare. The page says what was ready before.
+  rest = rest.replace(/<section class="feature[^"]*" id="failed-check"[^]*?<\/section>/, inside => {
+    assert.match(inside, /data-source="Recorded on Cloudflare, effect-ci \d+\.\d+\.\d+, commits [0-9a-f]{7} and [0-9a-f]{7}, 20\d\d-\d\d-\d\d, image already built/)
+    assert.match(inside, /Image already built\./)
+    return ""
+  })
   // Two histories on GitHub, each linked to its commits: the only other times.
   rest = rest.replace(/<div class="real"[^]*?<\/div>/, real => { assert.equal(real.match(/<a href="https:\/\/github\.com\//g).length, 2); return "" })
   rest = rest.replace(/<span class="times" aria-hidden="true"[^]*?<\/a>/, "")
@@ -162,7 +168,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.match(landing, /\d× faster<\/a> than[^]*?>([⅛⅙⅕¼⅓½]|\d+%) of the cost<\/a>/, "the numbers come from the data files")
   // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
   const chapters = ["profiling", "events", "caching", "zero-config", "typescript", "branch-protection", "merge-queue", "approvals", "secrets", "scalable", "github"]
-  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="different"', 'id="agents"', ...["profiling", "profile-story", "events", "any-event", "plan", "caching", "automatic-caching", "race", "zero-config", "scripts", "typescript", "types", "branch-protection", "protected-main", "merge-queue", "queue", "approvals", "ask", "secrets", "placeholders", "parallel-tests", "scalable", "step-size", "split-suite", "github", "on-github", "github-check"].map(id => `id="${id}"`), 'id="price"', 'id="projects"', 'id="try-it"']
+  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="different"', 'id="agents"', ...["profiling", "profile-story", "failed-check", "events", "any-event", "plan", "caching", "automatic-caching", "race", "zero-config", "scripts", "typescript", "types", "branch-protection", "protected-main", "merge-queue", "queue", "approvals", "ask", "secrets", "placeholders", "parallel-tests", "scalable", "step-size", "split-suite", "github", "on-github", "github-check"].map(id => `id="${id}"`), 'id="price"', 'id="projects"', 'id="try-it"']
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
@@ -236,6 +242,21 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   for (const [email] of asks.matchAll(/[\w.]+@[\w-]+\.[a-z]+/g)) assert.equal(email, "ada@example.com", "only a made-up person")
   assert.doesNotMatch(asks, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
+})
+
+test("a look inside a failed check says what `ci ssh` does: the check runs again", () => {
+  const [html] = homepage.match(/<section class="feature[^"]*" id="failed-check"[^]*?<\/section>/), words = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replaceAll("&#39;", "'").replaceAll("&gt;", ">")
+  assert.match(words, /SSH Into a Failed Check .*?Only that check runs again\. When it fails, you're in its machine/)
+  assert.doesNotMatch(words, /the same (machine|container)|where it failed|no new run|<host>/i, "it is a new run, in a machine of its own")
+  assert.ok(html.indexOf("file:Human") < html.indexOf("file:Agent") && /file:Human" aria-selected="true"/.test(html), "the person's terminal comes first")
+  // Both looks: the check fails, runs again, fails for the same reason, and one command finds it.
+  const looks = [...html.matchAll(/data-tab-panel="file:(Human|Agent)"[^]*?<\/pre>/g)].map(([look]) => look.replace(/<[^>]+>/g, "\n").replaceAll("&#39;", "'").replaceAll("&gt;", ">").replaceAll("&quot;", '"'))
+  assert.equal(looks.length, 2)
+  // What a list leaves out is counted: shown and left out are all the libraries.
+  const [, all] = words.match(/The image lacks (\d+) libraries\./), adds = text => assert.equal(text.match(/=> not found/g).length + Number(text.match(/… (\d+) more/)[1]), Number(all))
+  for (const look of looks) adds(look)
+  adds(html.match(/<code class="tool"[^>]*>libglib[^]*?<\/code>/)[0].replaceAll("&gt;", ">"))
+  for (const look of looks) assert.match(look, /✓ test[^]*× test: failed[^]*look inside: ci ssh test[^]*\$ ci ssh test(?:\n| -- "ldd [^"]*")[^]*runs again: https:\/\/ci\.example\.com\/[^]*error while loading shared libraries: libglib-2\.0\.so\.0[^]*libglib-2\.0\.so\.0 => not found[^]*\$ ci push[^]*✓ posters [0-9a-f]{7}: checks passed/)
 })
 
 // The one docs page allowed to say Wrangler: the host page embeds the allowlisted receipt

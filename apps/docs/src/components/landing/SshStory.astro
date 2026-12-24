@@ -1,0 +1,61 @@
+---
+// SSH Into a Failed Check (Eric, 2026-12-23): the agent on the left; on the right the terminal, as a person's shell or as the agent's single
+// commands, and ci.ts with the line that fixes it; the commands' seconds along the bottom (ssh-story.ts).
+import { Code } from "../ui/code"
+import Chat from "./Chat.astro"
+import ReplayButton from "./ReplayButton.astro"
+import TabBar from "./TabBar.astro"
+import Term from "./Term.astro"
+import Timeline from "./Timeline.astro"
+import Track from "./Track.astro"
+import TypedCode from "./TypedCode.astro"
+import { after, agent, before, chat, dockerfile, end, fixed, human, legend, source, steps, timeline } from "./ssh-story"
+// The Dockerfile is new: its lines come with the fix.
+const later = { line(node: { properties: Record<string, unknown> }) { node.properties["data-at"] = String(fixed.at) } }
+const lit = { line(node: { properties: Record<string, unknown> }, n: number) { if (after.split("\n")[n - 1] === fixed.line) Object.assign(node.properties, { "data-during": `${fixed.at}-end`, "data-now": "" }) } }
+---
+<div class="ssh" data-play role="group" aria-label="a look inside a failed check" data-source={source}>
+  <div class="over"><Track steps={steps} end={end} /><ReplayButton name="Replay a look inside a failed check" /></div>
+  <div class="panels">
+    <div class="agent"><div class="tab"><span>Your agent</span></div><div class="room"><Chat turns={chat} end={end} /></div></div>
+    <div class="shell" data-tabs>
+      <TabBar label="Who looks" group="file" tabs={[{ id: "Human", label: "Human" }, { id: "Agent", label: "Agent" }]} />
+      <div class="look" data-tab-panel="file:Human"><Term lines={human} class="fills" /></div>
+      <div class="look" data-tab-panel="file:Agent" hidden><Term lines={agent} class="fills" /></div>
+    </div>
+    <div class="code" data-tabs>
+      <TabBar label="Files" group="file-ssh" tabs={[{ id: "ci.ts", label: "ci.ts" }, { id: "Dockerfile", label: "Dockerfile" }]} />
+      <div class="files" data-stack>
+        <div class="versions" data-tab-panel="file-ssh:ci.ts">
+          <div class="source" data-at="0" data-until={fixed.at} data-pending><TypedCode code={before} /></div>
+          <div class="source" data-at={fixed.at}><TypedCode code={after} transformers={[lit]} /></div>
+        </div>
+        <div class="source" data-tab-panel="file-ssh:Dockerfile" data-off><Code code={dockerfile} lang="docker" transformers={[later]} /></div>
+      </div>
+    </div>
+  </div>
+  <Timeline {...timeline} />
+  <ul class="legend" aria-label="Phases">{legend.map(({ phase, name }) => <li><i data-phase={phase}></i>{name}</li>)}</ul>
+</div>
+<p>Recorded on Cloudflare, with the pauses between the commands cut. Image already built.</p>
+
+<style>
+  .ssh { min-width: 0; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45); }
+  .over { position: relative; padding: .8rem 3.6rem .6rem 1.2rem; border-bottom: 1px solid var(--nb-border); } .over > :global(.again) { position: absolute; z-index: 3; top: .75rem; right: .75rem; }
+  .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-rows: 12.75rem auto; } .panels > * { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .agent { grid-row: 1 / 3; border-right: 1px solid var(--nb-border); }
+  .room { position: relative; flex: 1; } .room > :global(.app) { position: absolute; inset: 0; grid-template-rows: minmax(0, 1fr); }
+  .look { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; } .look[hidden] { display: none; } .look :global(.fills) { min-height: 0; } .look :global(.fills .body) { min-height: 0; max-height: none; font-size: .72rem; }
+  :is(.shell, .code) > :global(.tabbar) { background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); border-bottom: 1px solid var(--nb-border); } :is(.shell, .code) > :global(.tabbar button) { padding: .55rem 1rem; font-size: .76rem; line-height: 1; }
+  .files, .versions { display: grid; grid-template-columns: minmax(0, 1fr); } :is(.files, .versions) > * { grid-area: 1 / 1; min-width: 0; } .versions > [data-pending], .files > [data-off], .files > [data-off] :global(*) { visibility: hidden; }
+  .source :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; } .source :global(pre.astro-code) { padding: .5rem 1.2rem; border: 0; background: none; font-size: .74rem; line-height: 1.45; }
+  .source :global(.line[data-now]) { display: inline-block; width: 100%; border-radius: 3px; background: color-mix(in oklab, var(--orange) 24%, transparent); }
+  .files :global(.line) { transition: opacity .3s; } .files :global(.line[data-pending]) { opacity: 0; }
+  .tab { display: flex; border-bottom: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); } .tab span { padding: .55rem 1rem; border-right: 1px solid var(--nb-border); background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: 0; padding: 0 1rem .7rem; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground); } .legend li { display: flex; align-items: center; gap: .4rem; } .legend i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
+  .legend { --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); } :global([data-mode="dark"]) .legend { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); } [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); } [data-phase="inside"] { --c: var(--nb-foreground); }
+  p { margin: 0; font-size: .88rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  @media (max-width: 760px) { .over { padding: 1rem 1rem .4rem; } .over :global(.track-steps) { padding-right: 2.6rem; } .over :global(.scrub) { right: 2.6rem; }
+    .panels { grid-template-columns: minmax(0, 1fr); grid-template-rows: 19rem 17rem auto; } .agent { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--nb-border); } }
+</style>
