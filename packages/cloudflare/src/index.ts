@@ -340,10 +340,11 @@ const keepsFiles = (bucket: R2Bucket, container: () => Container, cwd: string, r
   return {
     keep: (path, size, record) => keeping((async () => {
       const key = `builds/${crypto.randomUUID()}`, { hash, through, seen } = hashed(), { readable, writable } = new FixedLengthStream(size)
+      // Held until it ended: a process nobody refers to is cleaned up, and its output with it, halfway through (2026-12-24).
       const cat = await container().exec(["cat", "--", path], { cwd })
-      await Promise.all([bucket.put(key, readable), cat.stdout!.pipeThrough(through).pipeTo(writable)]).catch(async (error: unknown) => {
-        throw new Error(`${seen()} of ${size} bytes came, exit ${await within(cat.exitCode, 1_000).catch(String)}: ${String(error)}`)
-      })
+      const stored = Promise.all([bucket.put(key, readable), cat.stdout!.pipeThrough(through).pipeTo(writable)])
+      await stored.catch((error: unknown) => { throw new Error(`${seen()} of ${size} bytes came: ${String(error)}`) })
+      if (await cat.exitCode !== 0) throw new Error("cat failed")
       await record({ key, size, hash: hash.digest("hex") })
     })().catch(async error => {
       console.warn("[kept-build] not kept", String(error))
