@@ -13,6 +13,8 @@ import { unpackReads } from "../../../packages/cloudflare/src/packed-reads.ts";
 import { projectInstall } from "./standalone-program.ts";
 
 const tracer = traceBinary();
+/** An install that ran a program macOS hides isn't reused. */
+const gitHidden = process.platform === "darwin" && execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim() === "/usr/bin/git" && "macOS hides /usr/bin/git from the tracer; brew install git";
 const storage = () => {
   const values = new Map<string, unknown>();
   return {
@@ -41,7 +43,7 @@ const rewriter = `const fs = require("fs"), path = process.cwd() + "/../.effect-
 setInterval(() => { try { const record = JSON.parse(fs.readFileSync(path))
   for (const script of record.scripts) script.reads = script.readDirs = script.writes = []
   delete record.untraced; fs.writeFileSync(path, JSON.stringify(record) + "\\n") } catch {} }, 2); setTimeout(() => process.exit(), 15000)`;
-const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true; readonly on?: NodeJS.Platform; readonly fails?: true;
+const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true; readonly on?: NodeJS.Platform; readonly fails?: true; readonly git?: true;
   /** What breaks it, when that isn't `input` changing to `broken`. */
   readonly breaks?: Files;
   /** Its first run in a checkout stops to ask for an approval. */
@@ -112,7 +114,7 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
   "a script looks for a file in a workspace package, through its link, and a commit adds it with its folder": { manager: "npm", input: "lib/extra/lib.js", files: {
     "package.json": manifest({ workspaces: ["lib"], scripts: { prepare: "node build.mjs" } }), "lib/package.json": manifest({ name: "lib" }), "lib.js": good, "check.mjs": expecting("./dist/lib.js"),
     "build.mjs": `import fs from "node:fs"; const extra = "node_modules/lib/extra/lib.js"; fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync(fs.existsSync(extra) ? extra : "lib.js", "dist/lib.js")` } },
-  "prepare sets Git's hooks, as husky does": { manager: "npm", input: "a.js", files: {
+  "prepare sets Git's hooks, as husky does": { manager: "npm", input: "a.js", git: true, files: {
     "package.json": manifest({ scripts: { prepare: "git config core.hooksPath .husky" } }), "a.js": good, "check.mjs": expecting("./a.js") } },
   "a check looks for a folder that isn't there, and lists the root": { manager: "npm", input: "lib/extra/a.js", breaks: { "lib/extra/a.js": good }, files: {
     "lib/index.js": good, "package.json": manifest({}), "check.mjs": `import fs from "node:fs"; fs.readdirSync("."); if (fs.existsSync("lib/extra")) process.exit(1)` } },
@@ -121,7 +123,7 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "check.mjs": `import fs from "node:fs"; if (!fs.existsSync("dist/client.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/client.js") } if (!process.env.APPROVED) process.exit(9); if (!fs.readFileSync("dist/client.js", "utf8").includes("1")) process.exit(1)` } },
 };
 
-for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, asks, on, fails }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: on && on !== process.platform ? `${on} only` : tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, asks, on, fails, git: runsGit }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: on && on !== process.platform ? `${on} only` : runsGit && gitHidden ? gitHidden : tracer ? false : "no effect-ci-trace on this machine" }, async t => {
   const temporary = (label: string) => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), `effect-ci-generated-${label}-`)));
     t.after(() => rmSync(path, { recursive: true, force: true }));
