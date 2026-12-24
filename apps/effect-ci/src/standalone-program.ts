@@ -383,8 +383,9 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
-/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own. */
-const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
+/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own.
+ * Yarn's note of what it built goes too: with it, Yarn doesn't build a deleted package again. */
+const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**' ':(glob)**/.yarn/install-state.gz'";
 
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
