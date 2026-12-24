@@ -51,3 +51,10 @@ test("a step that ended just before the run still comes before the end", async (
   assert.deepEqual((await response.text()).trim().split("\n").map(line => JSON.parse(line)), [step(1), step(2), { type: "workflow_completed", instanceId: "run-1", timestamp: 1002, output: 1 }]);
   assert.equal(asked(), 1);
 });
+
+test("a run's own end closes its stream at once, with no second end", async () => {
+  const { response, send, asked, disposed } = await stream(() => ({ status: "complete" })), end = { ...step(2), type: "workflow_completed" };
+  send(end);
+  assert.deepEqual((await response.text()).trim().split("\n").map(line => JSON.parse(line)), [step(1), end]);
+  assert.deepEqual([asked(), disposed()], [0, 1]);
+});

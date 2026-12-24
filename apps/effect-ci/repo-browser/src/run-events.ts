@@ -45,8 +45,9 @@ export function useRunEvents(id: string): RunEvents & { readonly refresh: () => 
           quiet = silence;
           const end = await ask();
           if (end === null) return false;
-          // Without its first event, an end would say "Passed" with no steps.
-          if (!end || !events.length) continue;
+          if (!end) continue;
+          // Without its first event, an end would say "Passed" with no steps: this stream gets 10 seconds more, then a new one is tried.
+          if (!events.length) { if (Date.now() - opened > 15_000) return true; quiet = 10_000; continue; }
           // An old stream may have missed the events before the end: a new one has them.
           if (ended || Date.now() - opened < 20_000) { events.push(end); show(); }
           ended = true;
@@ -71,7 +72,7 @@ export function useRunEvents(id: string): RunEvents & { readonly refresh: () => 
       return true;
     };
     const follow = async () => {
-      while (!stop.signal.aborted && !over(events.at(-1))) {
+      for (let tries = 1; !stop.signal.aborted && !over(events.at(-1)); tries++) {
         const request = new AbortController(), replaced = new Promise<void>(resolve => { replace.current = () => { resolve(); request.abort(); }; });
         const found = await read(AbortSignal.any([stop.signal, request.signal])).catch(() => true);
         if (over(events.at(-1)) || stop.signal.aborted) return;
@@ -79,7 +80,8 @@ export function useRunEvents(id: string): RunEvents & { readonly refresh: () => 
         request.abort();
         // The stream ended without the run's end: a stopped run takes its stream with it.
         const end = found ? await ask() : null;
-        if (end) { events.push(end); return show(); }
+        // Its steps come first: a request that failed or took too long is made again. A stopped run may have none left to tell.
+        if (end && (events.length || tries > 2)) { events.push(end); return show(); }
         if (end === null) return setState({ events: [...events], ahead, missing: "This host has no such run. It keeps a run for a while after its end." });
         await Promise.race([replaced, pause(3000)]);
       }
