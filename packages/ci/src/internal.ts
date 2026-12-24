@@ -38,6 +38,7 @@ import { imageInputs } from "./image-inputs.ts"
 import { answerCommand, type Asked } from "./answer-command.ts"
 export { answerCommand, type Asked } from "./answer-command.ts"
 import * as StepReplay from "./step-replay.ts"
+export { modules } from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 import { onHost } from "./step-environment.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
@@ -96,6 +97,8 @@ export class WorkflowPlanError extends Error {
     super(message)
   }
 }
+/** ci.ts limits or repeats a step from outside it, which counts for nothing where a host runs the step by itself. */
+export class LimitAroundStep extends WorkflowPlanError {}
 
 /**
  * Selects the requested nodes and everything that transitively consumes them.

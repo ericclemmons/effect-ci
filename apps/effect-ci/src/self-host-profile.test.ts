@@ -1550,7 +1550,6 @@ test("a run that waits for an approval asks it, whatever the workflow does with 
     ["an approval of the workflow's own is caught", "yield* CI.approval({ title: TITLE }).pipe(Effect.catch(() => notify)); yield* release", yes, ["shipped", "asked", "asked", "released", "smoked"]],
     ["caught inside a step", 'yield* CI.step("all", function* () { yield* release.pipe(Effect.catch(() => notify)) })', yes, released],
     ["looked at as a result", "const end = yield* Effect.exit(release); if (Exit.isFailure(end)) yield* notify", yes, released],
-    ["tried again", "yield* release.pipe(Effect.retry({ times: 2 }))", yes, released],
     ["a step with retries", 'yield* CI.step("again", function* () { yield* release }, { retries: { limit: 2, delay: 0 } })', yes, released],
     // Both are in this one folder: the release keeps its turn while it waits, so nothing changes the files it ships.
     ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "asked", "released", "slow", "slow too", "smoked"]],
@@ -1650,7 +1649,7 @@ test("the host orders what a workflow asks for however its code waits: forks, pa
     assert.equal(await planned(function* () { yield* test; yield* pause; yield* deploy; }), "test[] deploy[test]");
     assert.equal(await planned(function* () { yield* pause; yield* test; yield* deploy; }), "test[] deploy[test]");
   }
-  assert.equal(await planned(function* () { yield* test.pipe(Effect.timeout("10 minutes")); yield* deploy; }), "test[] deploy[test]");
+  await assert.rejects(planned(function* () { yield* test.pipe(Effect.timeout("10 minutes")); yield* deploy; }), /stops waiting for step test after a time/);
   // A pause in what only runs after a failure, and a step whose body waits for several.
   assert.equal(await planned(function* () { yield* test.pipe(Effect.catch(() => Effect.andThen(Effect.sleep("1 minute"), cleanup))); yield* deploy; }, failed), "cleanup[] deploy[cleanup]");
   assert.equal(await planned(function* () { yield* test.pipe(Effect.catch(() => both)); yield* deploy; }, failed), "both[] deploy[both]");
@@ -1658,8 +1657,10 @@ test("the host orders what a workflow asks for however its code waits: forks, pa
   assert.equal(await planned(ensured), "test[] cleanup[test] deploy[cleanup]");
   assert.equal(await planned(ensured, failed), "cleanup[] fails");
   // A finalizer that does several things at once waits for its own.
-  for (const several of [CI.all([cleanup, rollback]), Effect.timeout(CI.all([cleanup, rollback]), "1 minute"), Effect.flatMap(Effect.forkChild(CI.all([cleanup, rollback])), fork => Fiber.join(fork as any))] as ReadonlyArray<any>)
+  for (const several of [CI.all([cleanup, rollback]), Effect.flatMap(Effect.forkChild(CI.all([cleanup, rollback])), fork => Fiber.join(fork as any))] as ReadonlyArray<any>)
     assert.equal(await planned(function* () { yield* test.pipe(Effect.ensuring(Effect.ignore(several))); yield* deploy; }), "test[] cleanup[test] rollback[test] deploy[cleanup,rollback]");
+  // A time limit there counts no more than elsewhere.
+  await assert.rejects(planned(function* () { yield* test.pipe(Effect.ensuring(Effect.ignore(Effect.timeout(CI.all([cleanup, rollback]), "1 minute")))); yield* deploy; }), /stops waiting for step (cleanup|rollback) after a time/);
   assert.equal(await planned(function* () { yield* test; yield* deploy.pipe(Effect.onError(() => Effect.ignore(rollback))); }), "test[] deploy[test]");
   assert.equal(await planned(function* () { yield* test.pipe(Effect.onExit(exit => Effect.ignore(Exit.isSuccess(exit) ? deploy : rollback))); }), "test[] deploy[test]");
   assert.equal(await planned(function* () { yield* Effect.acquireUseRelease(lint, () => test, () => Effect.ignore(cleanup)); yield* deploy; }), "lint[] test[lint] cleanup[test] deploy[cleanup]");
@@ -1685,7 +1686,7 @@ test("a step whose code started something beside a needed step never replaces th
 
 test("planning ends, whatever the code does after a failure", { timeout: 60_000 }, async () => {
   const test = CI.step("test", running("test")), deploy = CI.step("deploy", running("deploy")), started = Date.now();
-  assert.equal(await checksOf(function* () { yield* Effect.retry(test as any, { while: () => true }); yield* deploy; }, { test, deploy }), undefined);
+  await assert.rejects(checksOf(function* () { yield* Effect.retry(test as any, { while: () => true }); yield* deploy; }, { test, deploy }), /Step test runs once/);
   assert.ok(Date.now() - started < 30_000);
 });
 

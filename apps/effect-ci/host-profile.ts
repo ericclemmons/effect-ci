@@ -51,7 +51,7 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   // Unset: a custom 4 vCPU / 4 GiB / 10 GB Container, CPU parity with a public GitHub
   // `ubuntu-latest` runner. Memory is billed on what a Container is given, and effect-ci's
   // own heaviest check peaks near 2.8 GiB, so 4 GiB costs 29% less a push than standard-4's
-  // 12 GiB. A step that needs more sets `memory`; a named type here overrides the default.
+  // 12 GiB. A step that needs more gets `CI.container` around it; a named type here overrides the default.
   const instance = env.EFFECT_CI_INSTANCE_TYPE as InstanceType | undefined || undefined;
   if (instance && !instanceTypes.includes(instance))
     throw Error(`EFFECT_CI_INSTANCE_TYPE must be one of ${instanceTypes.join(", ")}`);

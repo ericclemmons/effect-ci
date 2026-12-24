@@ -15,6 +15,7 @@ that dependency. Ordering only in a default workflow cannot provide this guarant
 
 Retries and timeouts belong in the third argument. The runtime retries and
 times the whole body. On a host, each command is its own durable checkpoint.
+Inside the body, `Effect.timeout` and `Effect.retry` work as usual; around a step they stop with the option to use.
 
 [Retry and timeout options](./src/index.ts#symbol=WorkflowStepConfig "source")
 
