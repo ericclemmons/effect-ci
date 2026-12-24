@@ -3,6 +3,8 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline/promises"
+import { Writable } from "node:stream"
+import { setTimeout as delay } from "node:timers/promises"
 import type { LocalApprovalLinks } from "./approval-links.ts"
 
 export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
@@ -233,6 +235,15 @@ export async function promptApproval(
   } finally {
     rl.close()
   }
+}
+
+/** Reads and drops what a person types for a moment. Their question was just answered elsewhere, and its prompt closed as
+ * they typed: a yes meant for it must never reach the next question, which asks in the same words. */
+export const dropTyped = async (signal: AbortSignal, ms = 2000): Promise<void> => {
+  if (signal.aborted) return
+  const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_chunk, _encoding, done) => done() }), terminal: true })
+  rl.on("SIGINT", () => { rl.close(); process.kill(process.pid, "SIGINT") })
+  try { await delay(ms, undefined, { signal }).catch(() => {}) } finally { rl.close() }
 }
 
 /** A request the pushed run waits for, as the host's Git endpoint reports it. */
