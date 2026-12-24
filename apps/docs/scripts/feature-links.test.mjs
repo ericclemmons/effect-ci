@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { globSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
 import { compatibility, exampleFiles, features as comparisons } from "../src/compatibility.mjs"
@@ -35,6 +35,16 @@ test("Features offers a sidebar toggle before the navigation filter; the landing
     assert.ok(panel?.includes("data-nb-sidebar-tree"))
     assert.ok(panel.includes('aria-label="Filter navigation"'))
   }
+})
+
+test("no page links to something only we can open", () => {
+  const ours = /^https:\/\/((?!effect-ci-docs\.)[^/]+\.ericclemmons\.workers\.dev|dash\.cloudflare\.com\/[a-f0-9]{32}|[^/]+\.slack\.com\/archives|github\.com\/ericclemmons\/effect-ci-private)/
+  const pages = globSync("**/*.html", { cwd: output })
+  assert.ok(pages.length > 0, "the site is built")
+  const dead = pages.flatMap(page => [...readFileSync(resolve(output, page), "utf8").matchAll(/href="([^"]+)"/g)]
+    .filter(([, href]) => ours.test(href)).map(([, href]) => `${page}: ${href}`))
+  assert.deepEqual(dead, [])
+  assert.doesNotMatch(readFileSync(resolve(import.meta.dirname, "../.cloudflare/state/hosted.json"), "utf8"), /"(url|host)":/)
 })
 
 test("every linked feature has a built page and section", () => {

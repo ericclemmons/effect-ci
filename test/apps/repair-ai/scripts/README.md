@@ -62,8 +62,7 @@ At testbed source `25a5769afa6baef7fb33a8bdccb6ac0c1c299638`:
 3. Authenticated exact-commit reads verified the three fixture blobs, then the real
    Node test exited **0**, observed **105 ms** (one sample, not a benchmark).
 4. Owned App check `115491016138` completed successfully at **19:18:09 UTC**;
-   [private repair PR #1](https://github.com/ericclemmons/effect-ci-private-github-fixture/pull/1)
-   was created at **19:18:11 UTC**. Its diff contains only `repair-demo/health.js`,
+   private repair PR #1 was created at **19:18:11 UTC**. Its diff contains only `repair-demo/health.js`,
    returning 200 instead of 500. PR stays open and nothing was deployed.
 
 The unchanged ordinary hosted checkout/install/build also passed on the fix commit;

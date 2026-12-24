@@ -11,9 +11,9 @@ The model does not get to merge or deploy. The [writer](../../packages/github/sr
 restricts the patch, and the [verifier](../../packages/github/src/repair-verifier.ts)
 checks the candidate independently.
 
-This example has an [existing unmerged proposal](https://github.com/ericclemmons/effect-ci-private-github-fixture/pull/2)
-in a private fixture. It is not a fresh-repository installer. Model execution
-remains off unless separately authorized and enrolled; see
+This example has one unmerged proposal in a private repository;
+[this check](../../apps/effect-ci/src/live-repair-writer.test.ts) shows its one-line diff.
+It is not a fresh-repository installer. Model execution remains off unless separately authorized and enrolled; see
 [host setup](../../test/apps/repair-agent/README.md).
 
 For formatting or lint rules with a deterministic fixer, use that tool instead

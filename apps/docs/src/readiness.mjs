@@ -88,15 +88,15 @@ export function hostedConclusion({ status, output }) {
 }
 
 // A Hosted cell: the recipe's run on the Effect CI host, or "not run" when the build collected none.
+// No href: a host's run pages need its login, so a visitor would only reach a sign-in page.
 export function hostedResult(hosted, recipe) {
   const run = hosted?.runs.find(run => run.recipe === recipe)
-  if (!run) return { reported: false, passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)", href: hosted?.host ?? "https://effect-ci.ericclemmons.workers.dev" }
-  if (run.conclusion === "skipped") return { reported: false, passing: false, failing: false, state: "not run (its run had no step to run)", href: run.url ?? hosted.host }
+  if (!run) return { reported: false, passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)" }
+  if (run.conclusion === "skipped") return { reported: false, passing: false, failing: false, state: "not run (its run had no step to run)" }
   return {
     reported: true,
     passing: run.conclusion === "success",
     failing: run.conclusion !== "success",
     state: `${run.instanceId || run.recipe}: ${run.conclusion}${run.detail ? ` (${run.detail.split("\n").at(-1).slice(-160)})` : ""}`,
-    href: run.url ?? hosted.host,
   }
 }

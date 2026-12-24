@@ -63,5 +63,4 @@ snapshots: first publication, identical output from a different commit skips,
 shared-package-only output change publishes, then repeating that source skips.
 All four produced distinct snapshots. Independent HTTP readback confirmed the
 bytes, serving policy and unchanged receipt on skips; no containers remained
-active. The [deployed example](https://effect-ci-snapshot-site.ericclemmons.workers.dev/)
-is an explicitly owned fixture, not a required destination for other accounts.
+active. The deployed example is an explicitly owned fixture, not a required destination for other accounts.

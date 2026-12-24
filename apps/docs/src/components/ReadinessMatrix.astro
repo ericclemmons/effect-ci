@@ -63,11 +63,14 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
           {products.map(product => <div class="implementation" data-product={product.id}>
             <div class="implementation-head">
               <strong>{product.label}</strong>
-              {row.results.map((result, index) => (index === 0) === (product.id === "github") && result &&
-                <a href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
-                  {result.passing ? "🟢" : result.failing ? "🔴" : "—"} {environmentLabels[index]}
+              {row.results.map((result, index) => {
+                if ((index === 0) !== (product.id === "github") || !result) return
+                const Result = result.href ? "a" : "span"
+                return <Result href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
+                  {`${result.passing ? "🟢" : result.failing ? "🔴" : "—"} ${environmentLabels[index]}`}
                   {environmentLabels[index] === "Hosted" && result.reported && <> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt).slice(0, 10)}</time></>}
-                </a>)}
+                </Result>
+              })}
             </div>
             <Tabs class="source-tabs">
               {row.files[product.id].map(path => sources[`examples/${row.recipe}/${path}`]).map(({ label, code }) => <TabItem label={label}>

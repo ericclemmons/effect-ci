@@ -149,9 +149,8 @@ until you no longer need its replay protection and audit history.
 
 ## Verification
 
-The [ordinary adoption run](https://github.com/ericclemmons/effect-ci-private-github-fixture/actions/runs/39007331087)
-passed `actions/checkout`, pnpm/Node setup, `pnpm install` and `pnpm build` on the
-Cloudflare runner. Steps and stdout/stderr appear natively in GitHub Actions.
+An ordinary adoption run in a private repository passed `actions/checkout`,
+pnpm/Node setup, `pnpm install` and `pnpm build` on the Cloudflare runner. Steps and stdout/stderr appear natively in GitHub Actions.
 Its ephemeral registration was removed and its exact container stopped with exit
 code 0. The existing GitHub App was reused; native CI and production were unchanged.
 
@@ -160,7 +159,7 @@ duplicate delivery, lost acknowledgements, restart boundaries and deadline clean
 The local workerd test uses actual SQLite Durable Objects and a fake GitHub
 service; it does not register a runner or execute a real GitHub job.
 
-Live proof: [native Actions run #2](https://github.com/ericclemmons/effect-ci-private-github-fixture/actions/runs/39004343417)
+Live proof: native Actions run #2, in a private repository,
 passed both shell steps on `effect-ci-cloudflare`, using the existing Effect CI
 App. GitHub recorded independent stdout/stderr and Linux x86_64 / UID 1001.
 After completion, the exact GitHub runner registration was absent and the

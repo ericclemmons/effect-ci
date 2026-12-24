@@ -20,7 +20,7 @@ test("the built features page contains the completed snapshot without browser re
   for (const label of ["Local", "On GitHub Actions", "Hosted", "GitHub Actions"]) assert.ok(evidence.includes(label), label)
   const hosted = JSON.parse(await readFile(new URL("../.cloudflare/state/hosted.json", import.meta.url), "utf8"))
   const run = hosted?.runs.find(run => run.recipe === "system-package")
-  if (run?.conclusion === "success") assert.ok(evidence.includes(`href="${run.url}"`) && /🟢 Hosted/.test(evidence))
+  if (run?.conclusion === "success") assert.match(evidence, /<span title="[^"]*: success"[^>]*>\s*🟢 Hosted/, "a host run needs a login, so it is no link")
   if (run) assert.ok(evidence.includes(`datetime="${hosted.fetchedAt}"`), "Hosted results show the date of their run")
   assert.doesNotMatch(html, /⏳|data-pending|data-refresh|\/api\/readiness|Loading checks from main|Refreshes every/)
 })
@@ -100,10 +100,10 @@ test("snapshot collection paginates, rejects pending latest checks and retains f
 })
 
 test("hosted cells come from host runs and never hide a missing or failed run", () => {
-  const run = (recipe, conclusion) => ({ recipe, conclusion, instanceId: `artifacts-r-${recipe}`, url: `https://host/runs/${recipe}` })
-  const hosted = validateHosted({ sha: "a".repeat(40), host: "https://host", fetchedAt: new Date().toISOString(),
+  const run = (recipe, conclusion) => ({ recipe, conclusion, instanceId: `artifacts-r-${recipe}` })
+  const hosted = validateHosted({ sha: "a".repeat(40), fetchedAt: new Date().toISOString(),
     runs: [run("node-npm", "success"), run("retry", "failure"), run("matrix", "timed_out")] })
-  assert.deepEqual(hostedResult(hosted, "node-npm"), { reported: true, passing: true, failing: false, state: "artifacts-r-node-npm: success", href: "https://host/runs/node-npm" })
+  assert.deepEqual(hostedResult(hosted, "node-npm"), { reported: true, passing: true, failing: false, state: "artifacts-r-node-npm: success" })
   for (const recipe of ["retry", "matrix"]) assert.equal(hostedResult(hosted, recipe).failing, true, recipe)
   const absent = hostedResult(hosted, "workspace")
   assert.equal(absent.reported || absent.passing || absent.failing, false)
@@ -122,7 +122,7 @@ test("a hosted run that ran no step is not run, never a pass", () => {
   assert.equal(conclude("complete", "failed"), "failure")
   assert.equal(hostedConclusion({ status: "complete" }), "skipped")
   assert.equal(hostedConclusion({ status: "errored" }), "failure")
-  const cell = hostedResult({ sha: "a".repeat(40), host: "https://host", runs: [{ recipe: "retry", conclusion: "skipped", instanceId: "r", url: "https://host/runs/r" }] }, "retry")
+  const cell = hostedResult({ sha: "a".repeat(40), runs: [{ recipe: "retry", conclusion: "skipped", instanceId: "r" }] }, "retry")
   assert.equal(cell.reported || cell.passing || cell.failing, false)
   assert.match(cell.state, /^not run/)
 })

@@ -84,8 +84,8 @@ One ordinary public GET returned500 and produced Issue
 notification automatically started `public-incident-7a661383b6ee262fb99c597774c25674ba25046989b3a01e4092706614407849`.
 The fresh Flue proposal completed, and exact commit
 `390e1eb0fb1c29263a3ec329c6db9049b881c66a` passed native Node check
-`116806821705` before [PR #4](https://github.com/ericclemmons/effect-ci-private-github-fixture/pull/4)
-was created. It remains OPEN and UNMERGED; nothing deployed the repair.
+`116806821705` before PR #4 in a private repository was
+created. It remains OPEN and UNMERGED; nothing deployed the repair.
 
 The separate failed `hosted-ci` checkout checks on that PR are not the repair
 test. An unenrolled repository accidentally fell through to this host's default

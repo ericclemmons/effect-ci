@@ -24,8 +24,9 @@ const published = "https://effect-ci-docs.ericclemmons.workers.dev/hosted.json"
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-async function write(snapshot) {
-  validateHosted(snapshot)
+// hosted.json is public: it names no host. A reused snapshot may still, from before.
+async function write({ sha, revision, fetchedAt, runs }) {
+  const snapshot = validateHosted({ sha, revision, fetchedAt, runs: runs.map(({ url, ...run }) => run) })
   await mkdir(dirname(fileURLToPath(hostedPath)), { recursive: true })
   await writeFile(hostedPath, JSON.stringify(snapshot, null, 2))
   const counts = Object.groupBy(snapshot.runs, run => run.conclusion ?? run.status)
@@ -141,7 +142,7 @@ async function collect() {
       else await sleep(1000 * (attempt + 1))
     }
     if (!instanceId) return { ...result, instanceId: "", status: "failed_to_start", conclusion: "startup_failure" }
-    Object.assign(result, { instanceId, url: `${url}/runs/${instanceId}` })
+    result.instanceId = instanceId
     for (;;) {
       const response = await host(`runs/${instanceId}`).catch(() => undefined)
       const body = response?.ok ? await response.json() : undefined
@@ -178,7 +179,7 @@ async function collect() {
     }
   }))
   runs.sort((a, b) => a.recipe.localeCompare(b.recipe))
-  await write({ sha, host: url, repo: `${namespace}/${repo}`, revision, fetchedAt: new Date().toISOString(), runs })
+  await write({ sha, revision, fetchedAt: new Date().toISOString(), runs })
 }
 
 await collect()
