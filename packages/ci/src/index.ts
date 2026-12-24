@@ -45,7 +45,7 @@ import {
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
-import { differ, notesLooked, onlySome, servicesIn, withServices, type Provided, type Services } from "./provided.ts"
+import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provided, type Services } from "./provided.ts"
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
@@ -2437,8 +2437,8 @@ const runStep = <A>(
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     if (runtime.mode === "plan" && (yield* Fails) === id) return yield* Effect.fail(new Error(`${id} failed`))
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
-    const some = onlySome(id, to, runtime.provided.looked)
-    if (some !== undefined) return yield* Effect.fail(new WorkflowPlanError(some))
+    const unlike = givenUnlike(id, to, runtime.provided.looked)
+    if (unlike !== undefined) return yield* Effect.fail(new WorkflowPlanError(unlike))
     const value = instead?.id === id ? instead.value as A : own
     // An install does what these files say; what the step's commands read of it is recorded as ever.
     if (replay?.touched && value instanceof Workspace && installs)

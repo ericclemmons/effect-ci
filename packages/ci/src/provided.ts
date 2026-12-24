@@ -67,15 +67,18 @@ const looksUp = (id: string, key: string, to: ReadonlyMap<string, ReadonlyArray<
   const given = to.get(id)?.[0]?.services.get(key)
   return [...to].some(([other, demands]) => demands.some(({ parent, services }) => parent === id && Object.is(services.get(key), given)) && looksUp(other, key, to, looked, seen))
 }
-/** Why step `id`, which runs once, can't be right for all that ask for it: it uses a service that does things, and only some provide it. */
-export const onlySome = (id: string, to: ReadonlyMap<string, ReadonlyArray<Provided>>, looked: ReadonlyMap<string, ReadonlySet<string>>): string | undefined => {
+/** Why step `id`, which runs once, can't be right for all that ask for it: it uses a service that they don't all provide, or as another
+ * setting. Two that do things may be the same one, made twice (a layer provided in two places). */
+export const givenUnlike = (id: string, to: ReadonlyMap<string, ReadonlyArray<Provided>>, looked: ReadonlyMap<string, ReadonlySet<string>>): string | undefined => {
   const demands = to.get(id) ?? []
   if (demands.length < 2) return undefined
+  const names = (from: ReadonlyArray<Provided>) => [...new Set(from.map(({ parent }) => parent === "$workflow" ? "the workflow" : parent))].join(" and ")
   for (const key of new Set(demands.flatMap(({ services }) => [...services.keys()]))) {
     const some = demands.filter(({ services }) => services.has(key)), others = demands.filter(({ services }) => !services.has(key))
-    if (!others.length || some.every(({ services }) => isData(services.get(key))) || !looksUp(id, key, to, looked)) continue
-    const names = (from: ReadonlyArray<Provided>) => [...new Set(from.map(({ parent }) => parent === "$workflow" ? "the workflow" : parent))].join(" and ")
-    return `Step ${id} runs once and uses the service ${key}: ${names(some)} provides it, ${names(others)} doesn't. Provide it in both places, or inside ${id}`
+    const first = some[0]!.services.get(key), unlike = some.filter(({ services }) => isData(first) && isData(services.get(key)) && !isDeepStrictEqual(services.get(key), first))
+    if (!(others.length || unlike.length) || !looksUp(id, key, to, looked)) continue
+    const who = others.length ? `${names(some)} provides it, ${names(others)} doesn't` : `${names([some[0]!])} and ${names(unlike)} provide different values`
+    return `Step ${id} runs once and uses the service ${key}: ${who}. Provide the same value in both places, or inside ${id}. If you want both, make two steps`
   }
   return undefined
 }

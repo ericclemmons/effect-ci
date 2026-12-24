@@ -38,8 +38,9 @@ Push: ({ branch }) =>
   deploy.pipe(Effect.provideService(Stage, branch === "main" ? "production" : "preview"))
 ```
 
-A step that several others use runs once. If it uses a service with functions, such as an
-API client, provide it in all of them or inside the step: a plan stops when only some do.
+A step that several others use runs once. When it uses a service, provide the same value in
+all of them, or inside the step: a plan stops when they differ. For both values, make two steps.
+Two different clients (objects with functions) can't be told apart: the first one counts.
 
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
