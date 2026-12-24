@@ -63,7 +63,7 @@ for (const logMode of ["inline", "snippet", "lost-ack"] as const) test(`native f
     const posts = sent.filter((body: any) => !body.ts)
     assert.equal(posts.length, 2, "one root and one maintained step reply")
     const root = "1.000001", reply = "2.000001"
-    assert.match(posts[1].text, /^► test/)
+    assert.match(posts[1].text, /^✗ test/)
     assert.equal(posts[1].thread_ts, root)
     assert.equal(posts[1].reply_broadcast, false)
     const latestReply = sent.filter((body: any) => body.ts === reply).at(-1)

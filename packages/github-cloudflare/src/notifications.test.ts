@@ -54,14 +54,14 @@ test("Slack app creates then edits the same message without using the webhook", 
 
 test("Slack asked too often gets the same again, at most twice, and never after a long wait", async () => {
   const channels = { SLACK_BOT_TOKEN: "test-token", SLACK_CHANNEL_ID: "C123" }
-  for (const [refusals, after, tries, delivered] of [[2, "1", 3, 1], [3, "1", 3, 0], [1, "60", 1, 0]] as const) {
+  for (const [refusals, after, once, tries, delivered] of [[2, "1", false, 3, 1], [3, "1", false, 3, 0], [1, "60", false, 1, 0], [1, "1", true, 1, 0]] as const) {
     const bodies: Array<string> = [], waited: Array<number> = []
     const transport = (async (_, init) => {
       bodies.push(String(init?.body))
       return bodies.length <= refusals ? Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": after } }) : Response.json({ ok: true, ts: "1.2" })
     }) as typeof fetch
-    const result = await sendNotification(channels, "build", transport, "1.2", undefined, undefined, { wait: async ms => { waited.push(ms) } })
-    assert.deepEqual([bodies.length, new Set(bodies).size, result.delivered, waited.length], [tries, 1, delivered, tries - 1])
+    const result = await sendNotification(channels, "build", transport, "1.2", undefined, undefined, { once, wait: async ms => { waited.push(ms) } })
+    assert.deepEqual([bodies.length, new Set(bodies).size, result.delivered, waited.length, result.slackThrottled ?? false], [tries, 1, delivered, tries - 1, !delivered])
   }
 })
 

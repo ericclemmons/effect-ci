@@ -20,6 +20,10 @@ export const finished: ReadonlySet<string> = new Set(["complete", "reused", "ver
 
 export const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 
+/** Whether a step is only a question that the workflow itself asks. */
+export const isOwnQuestion = (workflow: string, step: string): boolean =>
+  step.startsWith(`${workflow} approval`) && /^( \d+)?$/.test(step.slice(workflow.length + 9))
+
 /** Only https links without credentials; anything else stays plain text. */
 export const safeUrl = (value: string | undefined): string | undefined => {
   if (!value) return undefined

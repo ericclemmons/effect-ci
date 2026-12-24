@@ -243,6 +243,35 @@ test("Slack asked too often takes the run's message again, and one update it nev
     "► shop · deploy · ▰▰▱ 2/3", "► shop · deploy · ▰▰▰ 3/3", "✓ shop · deploy · ▰▰▰ 3/3"])
 })
 
+test("while Slack keeps refusing, each event asks it once; when it takes one, a refusal is waited for again", async () => {
+  const original = globalThis.fetch, tries: Array<number> = []
+  let refuse = true, count = 0
+  globalThis.fetch = async (_, init) => {
+    if (JSON.parse(String(init?.body)).blocks) count++
+    return refuse ? new Response(JSON.stringify({ ok: false, error: "ratelimited" }), { status: 429, headers: { "retry-after": "0" } }) : Response.json({ ok: true, channel: "C1", ts: "1" })
+  }
+  const at = { workflowId: "shop", timestamp: new Date(1765900000000).toISOString() }
+  const step = (stepId: string) => ({ type: "step.status" as const, stepId, status: "running" as const, optional: false, ...at })
+  try {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const notifiers = yield* makeNotifiers([Slack.layer({ channel: "#deploys" })], { resolve: () => Effect.succeed(Redacted.make("xoxb-test")) }, yield* Effect.scope)
+      const tell = function* (event: object, refused: boolean) {
+        refuse = refused
+        count = 0
+        yield* notifiers.publish(event as RuntimeEvent)
+        tries.push(count)
+      }
+      yield* tell({ type: "workflow.started", ...at }, true)
+      yield* tell(step("a"), true); yield* tell(step("b"), true)
+      yield* tell(step("c"), false)
+      yield* tell({ ...step("a"), status: "complete" }, true); yield* tell({ ...step("b"), status: "complete" }, true)
+      // Nothing comes after the last one, so it's worth the wait.
+      yield* tell({ type: "workflow.completed", conclusion: "success", ...at }, true)
+    })))
+  } finally { globalThis.fetch = original }
+  assert.deepEqual(tries, [4, 1, 1, 1, 4, 1, 4])
+})
+
 test("Slack counts two questions of a run, not what this event skips, and names what failed", async () => {
   const work = (id: string, command = "true") => CI.step(id, function* () {
     const source = yield* CI.Source

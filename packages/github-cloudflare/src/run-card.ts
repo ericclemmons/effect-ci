@@ -44,7 +44,9 @@ export class RunCard {
   private readonly timings = new Map<string, { start: number; end?: number }>()
   private latestTimestamp = 0
   /** The questions that wait, by request: two steps can ask at once. */
-  private readonly reviews = new Map<string, { readonly stepId: string; readonly request: ApprovalRequest; readonly url?: string }>()
+  private readonly reviews = new Map<string, { readonly stepId: string; readonly request: ApprovalRequest; readonly url?: string; readonly at: number }>()
+  /** How each step's questions were answered. */
+  private readonly answers = new Map<string, Array<{ readonly title: string; readonly decision: "approved" | "rejected"; readonly by: string }>>()
   private health: Readonly<RunHealth & { fileId?: string }> | undefined
   private lastHealthChart: Readonly<{ phase: RunHealth["phase"]; fileId: string }> | undefined
   private readonly identity: RunIdentity
@@ -133,17 +135,25 @@ export class RunCard {
       case "approval.requested":
         this.phase = "waiting"
         this.check(event.stepId).status = "waiting"
-        this.reviews.set(event.requestId, { stepId: event.stepId, request: event.approval })
+        this.reviews.set(event.requestId, { stepId: event.stepId, request: event.approval, at: timestamp })
         if (Number.isFinite(timestamp) && !this.timings.has(event.stepId)) this.timings.set(event.stepId, { start: timestamp })
 
         return true
       case "approval.resolved":
+        const asked = this.reviews.get(event.requestId), title = event.title ?? asked?.request.title
+        if (title) this.answers.set(event.stepId, [...this.answers.get(event.stepId) ?? [], { title, decision: event.decision,
+          // Slack's own ids name nobody.
+          by: event.actor?.startsWith("slack:") ? " in Slack" : event.actor ? ` by ${event.actor.slice(0, 100)}` : "" }])
         this.reviews.delete(event.requestId)
         this.phase = event.decision !== "approved" ? "failure" : this.reviews.size ? "waiting" : "running"
         this.check(event.stepId).status = event.decision
         if (Number.isFinite(timestamp)) {
           const timing = this.timings.get(event.stepId)
-          if (timing) timing.end = timestamp
+          if (timing) {
+            timing.end = timestamp
+            // The time a step waited for its answer isn't its work.
+            if (asked && Number.isFinite(asked.at)) timing.start += timestamp - asked.at
+          }
         }
 
         return true
@@ -267,11 +277,17 @@ export class RunCard {
         ordered.find(id => ["failed", "rejected"].includes(this.checks.get(id)!.status)) ??
         ordered.find(id => this.checks.get(id)!.status === "running") ??
         ordered.find(id => ["queued", "planned"].includes(this.checks.get(id)!.status)) ?? ordered.at(-1)
+      // Where a question is the news, its own words say it.
+      const name = (id: string) => {
+        const answer = this.answers.get(id)?.at(-1)
+        return questions.find(({ stepId, buttons }) => stepId === id && buttons.length)?.request.title ??
+          (answer && (answer.decision === "rejected" || SlackCard.isOwnQuestion(this.workflowId, id)) ? answer.title : id)
+      }
       const done = ordered.filter(id => finished.has(this.checks.get(id)!.status)).length
       // A host-declared step total is a presentation contract, not a forecast.
       // If execution discovers another step, stop claiming that total.
       const total = this.progressSteps?.length && ordered.every(id => this.progressSteps!.includes(id)) ? this.progressSteps.length : undefined
-      const title = SlackCard.statusTitle({ workflowId: this.workflowId, phase: this.phase, ...(current ? { current } : {}), done,
+      const title = SlackCard.statusTitle({ workflowId: this.workflowId, phase: this.phase, ...(current ? { current: name(current) } : {}), done,
         ...(total ? { total } : {}), restored })
       return { text: title, blocks: [
         ...SlackCard.summaryBlocks(title, sourceLinks(this.identity) + (this.resultLink ? ` • ${link(this.resultLink.url, this.resultLink.label.replace(/^Open /, "").replace(/^preview$/, "Preview").replace(/^checked build$/, "Checked build"))}` : "")),
@@ -313,6 +329,11 @@ export class RunCard {
       const suffix = options.onlyStep ? duration ? ` · ${duration}` : "" : check.status === "complete" ? "" : ` — ${check.status}`
       return `${options.onlyStep ? "" : `${index + 1}. `}${restored && id === options.rollbackStep ? "↩️" : (options.onlyStep ? plainSymbols : symbols)[check.status]} ${id}${suffix}${check.optional ? " (optional)" : ""}${this.failures.has(id) ? `\n   > ${this.failures.get(id)}` : ""}`
     })
+    if (options.onlyStep) {
+      const answers = (this.answers.get(options.onlyStep) ?? []).map(({ title, decision, by }) => `${plainSymbols[decision]} ${title} · ${decision}${by}`.replace(/[\r\n]/g, " "))
+      // A question of the workflow itself is no step to anybody who reads this.
+      lines.splice(0, answers.length && SlackCard.isOwnQuestion(this.workflowId, options.onlyStep) ? lines.length : 0, ...answers)
+    }
     const blocks: Array<SlackBlock> = options.onlyStep ? [] : [
       { type: "header", text: { type: "plain_text", text: `${headline} · ${this.workflowId}`.slice(0, 150) } },
       { type: "context", elements: [{ type: "mrkdwn", text: sourceLinks(this.identity), verbatim: true }] },
@@ -335,6 +356,6 @@ export class RunCard {
     const review = shown.map(({ request }) => `\n${[request.title, request.summary].filter(Boolean).join("\n")}`).join("")
     const health = this.health ? `\nRelease ${this.health.phase}% · ${this.health.decision} · ${this.health.evidenceSource}` : ""
 
-    return { text: options.onlyStep ? `${lines.join("\n")}${commandFailure ? `\n${escape(commandFailure.text)}` : ""}${health}${review}` : `${headline} · ${this.workflowId}\n${lines.join("\n")}${health}${review}\nRun: ${this.identity.instanceId}`, blocks }
+    return { text: options.onlyStep ? `${escape(lines.join("\n"))}${commandFailure ? `\n${escape(commandFailure.text)}` : ""}${health}${escape(review)}` : `${headline} · ${this.workflowId}\n${lines.join("\n")}${health}${review}\nRun: ${this.identity.instanceId}`, blocks }
   }
 }

@@ -15,10 +15,12 @@ import {DurableObject} from "cloudflare:workers";
 import * as CI from "@effect-ci/ci";
 import {workflowEntrypoint} from "./index.ts";
 import {worker} from "./worker.ts";
-const messages = [];
+const messages = [], tries = []; let refusing = 0;
 globalThis.fetch = async (url, init) => {
   if (!String(url).startsWith("https://slack.com/api/chat.")) throw Error("Unexpected request");
   const body = JSON.parse(init.body);
+  tries.push(body.text);
+  if (refusing > 0) { refusing--; return Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": "0" } }); }
   if (body.ts) Object.assign(messages.find(({ts}) => ts === body.ts), body);
   else messages.push({...body, ts: "1." + (messages.length + 1)});
   return Response.json({ ok: true, ts: body.ts ?? messages.at(-1).ts });
@@ -30,8 +32,8 @@ export const Run = workflowEntrypoint(CI.workflow("release", function* () { yiel
 export default { async fetch(request, env, ctx) {
   const { pathname, searchParams } = new URL(request.url), id = searchParams.get("id");
   if (pathname === "/webhooks/slack") return worker({ workflow: () => ctx.exports.Run }).fetch(request, env, ctx);
-  if (pathname === "/start") { messages.length = 0; await ctx.exports.Run.create({ id, params: { trigger: "remote", repository: "https://github.com/acme/shop", ref: "refs/heads/main", revision: "a".repeat(40) } }); }
-  return Response.json({ messages, status: (await (await ctx.exports.Run.get(id)).status()).status });
+  if (pathname === "/start") { messages.length = tries.length = 0; refusing = Number(searchParams.get("refusing")); await ctx.exports.Run.create({ id, params: { trigger: "remote", repository: "https://github.com/acme/shop", ref: "refs/heads/main", revision: "a".repeat(40) } }); }
+  return Response.json({ messages, tries: tries.length, refusing, status: (await (await ctx.exports.Run.get(id)).status()).status });
 } };`
 
 test("Slack asks in the run's message while it waits; each button answers its own question, and the message ends without any", { timeout: 60_000 }, async t => {
@@ -44,7 +46,7 @@ test("Slack asks in the run's message while it waits; each button answers its ow
     env: { EFFECT_CI_PUBLIC_URL: text("https://ci.example"), EFFECT_CI_API_TOKEN: text("run-secret"), SLACK_BOT_TOKEN: text("fake"), SLACK_SIGNING_SECRET: text("slack-secret"),
       SLACK_APP_ID: text("A1"), SLACK_TEAM_ID: text("T1"), SLACK_CHANNEL_ID: text("C1"), SLACK_APPROVER_IDS: text("U1") } } }] })
   t.after(() => runtime.dispose())
-  type Seen = { status: string; messages: Array<{ text: string; thread_ts?: string; blocks: Array<any> }> }
+  type Seen = { status: string; tries: number; refusing: number; messages: Array<{ text: string; ts: string; thread_ts?: string; blocks: Array<any> }> }
   const see = async (path: string): Promise<Seen> => (await runtime.dispatchFetch(`https://ci.example${path}`)).json()
   const until = async (id: string, what: (seen: Seen) => boolean) => {
     for (let attempt = 0; attempt < 200; attempt++) {
@@ -81,8 +83,15 @@ test("Slack asks in the run's message while it waits; each button answers its ow
     assert.equal(done.status, last === "Approve" ? "complete" : "errored")
     noButtons(done.messages)
     assert.deepEqual(asked(done), [])
-    assert.match(done.messages[0]!.text, last === "Approve" ? /^✓ release/ : /^✗ release · api/)
+    assert.match(done.messages[0]!.text, last === "Approve" ? /^✓ release/ : /^✗ release · Ship api\?/)
     assert.equal(done.messages.filter(({ thread_ts }) => !thread_ts).length, 1)
-    assert.deepEqual(done.messages.slice(1).map(({ text }) => text.replace(/ · .*/, "")).sort(), last === "Approve" ? ["✓ api", "✓ web"] : ["✓ web", "✗ api"])
+    assert.deepEqual(done.messages.slice(1).map(({ text }) => text.replace(/ · \d+s$/, "")).sort(), ["✓ Ship web? · approved in Slack\n✓ web",
+      last === "Approve" ? "✓ Ship api? · approved in Slack\n✓ api" : "✗ Ship api? · rejected in Slack\n✗ api"].sort())
+    assert.ok(done.messages.slice(1).every(({ thread_ts }) => thread_ts === done.messages[0]!.ts))
   }
+
+  // Slack refuses the first message's three tries and the next event's only one: then it takes the run's message, once.
+  await see("/start?id=throttled&refusing=4")
+  const later = await until("throttled", seen => asked(seen).length === 2 && seen.messages[0]!.blocks.filter(({ type }) => type === "actions").length === 2)
+  assert.deepEqual([later.refusing, later.messages.filter(({ thread_ts }) => !thread_ts).length], [0, 1])
 })
