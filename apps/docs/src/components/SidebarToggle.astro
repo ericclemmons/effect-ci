@@ -19,11 +19,17 @@ import { Button } from "./ui/button";
     const selector = 'button[aria-controls="desktop-sidebar"]';
     const key = "docs-sidebar-collapsed";
 
+    // On the body too, for the CSS below (BaseLayout.astro says why it isn't a `:has()`).
+    function expand(button, open) {
+      button.ariaExpanded = String(open);
+      document.body.toggleAttribute("data-sidebar-collapsed", !open);
+    }
+
     function restore() {
       const button = document.querySelector(selector);
       if (!button) return;
       try {
-        button.ariaExpanded = String(localStorage.getItem(key) !== "true");
+        expand(button, localStorage.getItem(key) !== "true");
       } catch {
         // Storage may be disabled. The button still works on this page.
       }
@@ -32,7 +38,7 @@ import { Button } from "./ui/button";
         if (collapse && document.getElementById("desktop-sidebar")?.contains(document.activeElement)) {
           button.focus({ preventScroll: true });
         }
-        button.ariaExpanded = String(!collapse);
+        expand(button, !collapse);
         try {
           localStorage.setItem(key, String(collapse));
         } catch {}
@@ -58,7 +64,7 @@ import { Button } from "./ui/button";
 
 <style is:global>
   @media (min-width: 48rem) {
-    body:has(button[aria-controls="desktop-sidebar"][aria-expanded="false"]) {
+    body[data-sidebar-collapsed] {
       --nb-content-max: none;
 
       #desktop-sidebar {

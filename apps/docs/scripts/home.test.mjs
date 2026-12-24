@@ -242,6 +242,12 @@ test("the homepage is a landing page: prototype banner, then each value proposit
 // oidc-shared-app.json (NOWRANGLER-1, #703; scripts/cf-only.test.ts guards the rest of the repo).
 const wranglerPages = ["apps/effect-ci/index.html"]
 
+test("the homepage's animations stay cheap: no rule asks what is anywhere on the page", () => {
+  // `body:has(…)` makes browsers check all 16,000 elements again for each line that appears.
+  for (const [, href] of homepage.matchAll(/<link rel="stylesheet" href="([^"]+)"/g))
+    assert.doesNotMatch(readFileSync(resolve(output, `.${href}`), "utf8"), /(?:^|[\s,{}>])(?:html|body|:root)[^\s,{}>]*:has\(/, `${href}: give the body an attribute instead (BaseLayout.astro)`)
+})
+
 test("Wrangler is dead: never on the landing page, and no new docs page mentions it", () => {
   assert.doesNotMatch(homepage, /wrangler/i, "deploys use cf deploy")
   const allowed = new Set(wranglerPages)

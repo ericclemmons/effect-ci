@@ -125,6 +125,7 @@ const resolveSectionHref = (href: string): string =>
     </div>
   </div>
   {/* Phones: the tabs on a row of their own under the bar. */}
+  {showSections && <style is:inline>@media (max-width: 47.999rem) { :root { --nb-header-height: 6rem; } }</style>}
   {showSections && (
     <nav aria-label="Sections" data-nb-header-tabs class="md:hidden flex items-center gap-1 h-10 px-4 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {sections.map((section) => (

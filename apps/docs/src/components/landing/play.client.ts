@@ -180,6 +180,8 @@ const bind = () => {
   // nothing has played before it is seen. Out of sight it gets ready to start over; an answer the
   // reader gave stays.
   const waiting = new Set(roots), near = new Set<HTMLElement>()
+  // The observer reports every window once at the start; those out of sight already stand at their start.
+  const unseen = new Set(roots)
   const answered = (root: HTMLElement) => root.dataset.gate ? !!root.dataset.answered : root.dataset.byReader !== undefined
   const look = () => {
     for (const root of near) if (waiting.has(root) && !answered(root) && !root.closest("[hidden], [data-off]") && inView(root)) { waiting.delete(root); play(root) }
@@ -190,9 +192,10 @@ const bind = () => {
   addEventListener("resize", scrolled, { passive: true })
   const seen = new IntersectionObserver((entries) => {
     for (const entry of entries) {
-      const root = entry.target as HTMLElement
+      const root = entry.target as HTMLElement, first = unseen.delete(root)
       if (entry.isIntersecting) { near.add(root); continue }
       near.delete(root)
+      if (first) continue
       if (!answered(root)) { stop(root); if (root.dataset.press) answer(root); paint(root, 0); waiting.add(root) }
     }
     look()
