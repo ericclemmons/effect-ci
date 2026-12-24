@@ -247,7 +247,9 @@ export class BranchQueue implements MergeQueue {
       const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
       if (none) entry.lines.push(...answeredLines(`${short(head)} on ${branch}`, entry.answered ? none : { ...none, why: passedInQueue }, ` (${since(asked)})`, entry.lines));
-      finish(entry, { landed: head, ...(none ? { answered: true as const, ...(entry.answered ? { by: entry.answered } : {}) } : {}) });
+      // The push sums up every check that counts for it: main's own (a deploy) too, answered here.
+      const by = entry.answered && none ? { ...entry.answered, reused: [...entry.answered.reused ?? [], ...(none.reused ?? []).filter(({ check }) => !entry.answered!.reused?.some(said => said.check === check))] } : entry.answered;
+      finish(entry, { landed: head, ...(none ? { answered: true as const, ...(by ? { by } : {}) } : {}) });
     }
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.

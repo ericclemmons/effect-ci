@@ -6,6 +6,7 @@ import { inflateSync } from "node:zlib";
 import { firstError } from "./failure-lines.ts";
 import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, offerQuiet, type GitHost } from "./git-endpoint.ts";
 import { pushApprovalOf } from "./run-events.ts";
+import { callsHeader, callsLine } from "./timed-calls.ts";
 import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
@@ -165,12 +166,15 @@ const host = () => {
   let deletes: Promise<void> = Promise.resolve(), leaves = false;
   const left: Promise<unknown>[] = [];
   let answered: Answered | undefined, pollMs = 5, prepare: GitHost["prepare"];
+  /** Like `ci push`: ask for the host's own line about the push, with what each check did. */
+  let tell = false;
   let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
   const push = (ref: string, before: string, after: string, onLine?: (line: string) => void) => pushAll([[ref, before, after]], "quiet", onLine);
   const pushAll = async (updates: ReadonlyArray<readonly [ref: string, before: string, after: string]>, capability: "quiet" | "atomic", onLine?: (line: string) => void) => {
     const request = concat(...updates.map(([ref, before, after], n) =>
       pkt(`${before} ${after} ${ref}${n ? "" : `\0 report-status side-band-64k ${capability} object-format=sha1 agent=git/2.50`}\n`)), new TextEncoder().encode("0000PACK-bytes"));
-    const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
+    const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request, ...(tell ? { headers: { [callsHeader]: "1" } } : {}) }), {
+      ...(tell ? { calls: { time: (_where: string, _name: string, call: () => unknown) => call(), log: () => ({ received: 0, answered: 0, calls: [] }) } as unknown as NonNullable<GitHost["calls"]> } : {}),
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
       events: (id, cursor) => events(id, cursor), queue, pollMs, containerWaitMs: 100, ...(answered ? { answered } : {}), ...(prepare ? { prepare } : {}),
     });
@@ -204,7 +208,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, prepareWith: (next: GitHost["prepare"]) => { prepare = next; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, tellCalls: () => { tell = true; }, pollEvery: (ms: number) => { pollMs = ms; }, prepareWith: (next: GitHost["prepare"]) => { prepare = next; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -666,8 +670,9 @@ test("a branch's commit that no check would run for is answered in the push, wit
 });
 
 test("a commit for main that no check would run for lands in the push, with no run in the queue or on main", async t => {
-  const { created, push, answerWith, refs, restore } = host();
+  const { created, push, answerWith, refs, tellCalls, restore } = host();
   t.after(restore);
+  tellCalls();
   const reused = [{ check: "lint", commit: base, why: "only the commit id changed" }];
   answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, why: "reused from bbbbbbb: only the commit id changed", reused: queue ? reused : [...reused, { check: "docs", commit: base, why: "inputs unchanged" }] }));
   const { progress, report } = await push("refs/heads/main", base, fresh);
@@ -678,6 +683,9 @@ test("a commit for main that no check would run for lands in the push, with no r
     // Only what this push hasn't said yet.
     "effect-ci: ⚡ docs: reused from bbbbbbb: inputs unchanged", "effect-ci: ✓ 3333333 on main: checks passed (N s)"]);
   assert.deepEqual(created, []);
+  // What `ci push` sums up: also the check only main's run has, answered there (it said "reused 1" without docs).
+  const said = JSON.parse(progress.find(line => line.startsWith(`effect-ci: ${callsLine}`))!.slice(`effect-ci: ${callsLine}`.length));
+  assert.deepEqual(said.ran.steps.map(({ id, status, commit }: { id: string; status: string; commit?: string }) => `${id} ${status} ${commit}`), [`lint reused ${base}`, `docs reused ${base}`]);
 });
 
 test("a commit its queue run checked, with nothing left for main, says so and names no other commit", async t => {
