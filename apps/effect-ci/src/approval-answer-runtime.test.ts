@@ -9,6 +9,7 @@ const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
 const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
 
 // The host's approval route, over a real Workflow that asks as github-cloudflare's approval handler does.
+// Its own stream, but one that never says how a run ended, as Cloudflare's can for minutes after the end.
 const worker = `
   import { WorkflowEntrypoint } from "cloudflare:workers";
   import { worker, approvalEventType } from "@effect-ci/github-cloudflare/worker";
@@ -30,7 +31,16 @@ const worker = `
     const { pathname } = new URL(request.url);
     if (pathname === "/start") { await env.RUN.create({ id: "run-1" }); return new Response(); }
     if (pathname === "/status") return Response.json(await (await env.RUN.get("run-1")).status());
-    return host.fetch(request, env, context);
+    if (!pathname.startsWith("/late")) return host.fetch(request, env, context);
+    const url = new URL(request.url);
+    url.pathname = pathname.slice("/late".length);
+    return worker({ workflow: () => ({ get: async id => {
+      const run = await env.RUN.get(id);
+      return { status: () => run.status(), subscribe: async options => {
+        const events = await run.subscribe(options);
+        return { next: async () => { const event = await events.next(); return event.done || event.value.type === "workflow_completed" ? scheduler.wait(60_000) : event; }, [Symbol.dispose]: () => events[Symbol.dispose]() };
+      } };
+    } }) }).fetch(new Request(url, request), env, context);
   } };`;
 
 test("a second answer to a question gets a true reply while the run goes on, and never answers the next question", { timeout: 60_000 }, async t => {
@@ -59,4 +69,16 @@ test("a second answer to a question gets a true reply while the run goes on, and
   assert.deepEqual(await answer("announce", "rejected"), [200, "Release rejected. You can close this tab."]);
   while (!["complete", "errored"].includes((await status()).status)) await new Promise(resolve => setTimeout(resolve, 50));
   assert.deepEqual((await status()).output, ["approved", "rejected"]);
+
+  const events = async (path: string) => (await runtime.dispatchFetch(`https://ci.invalid${path}`, { headers: { authorization: "Bearer fixture" } })).body!.pipeThrough(new TextDecoderStream());
+  const lines = async (path: string) => (await new Response((await events(path)).pipeThrough(new TextEncoderStream())).text()).trim().split("\n").map(line => JSON.parse(line));
+  const all = await lines("/runs/run-1/events"), end = all.pop(), last = all.at(-1);
+  assert.equal(end.type, "workflow_completed");
+  // Some time after the run: the end the stream makes up has the run's time, not this one.
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.deepEqual(await lines("/late/runs/run-1/events"), [...all, { type: "workflow_completed", instanceId: "run-1", timestamp: last.timestamp, output: ["approved", "rejected"] }]);
+  // From the last event on it has nothing to send, so no time to give: it stays silent, longer than the 10 s it once waited.
+  const reader = (await events(`/late/runs/run-1/events?cursor=${last.eventId}`)).getReader();
+  assert.equal(await Promise.race([reader.read(), new Promise(resolve => setTimeout(resolve, 11_000, "silent"))]), "silent");
+  await reader.cancel();
 });
