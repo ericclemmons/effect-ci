@@ -502,10 +502,11 @@ remote: effect-ci: ⚡ lint: reused from 1de112c: same commit
 The queue runs a check again unless an earlier commit that landed passed it with the same inputs, or
 the branch whose files are landing passed it, and nothing it read changed since the commit it
 ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
-branch. When main moved, the files differ, and the check runs if anything it reads changed since it
-last passed on main.
+branch. When main moved, the queue rebases the commit, and a check runs only if main changed something it read.
+A deploy on main ships the files the build wrote on the branch or in the queue
+([what makes a build run again](../../packages/ci/ALWAYS.md#what-makes-a-build-run-again)).
 The price: the project's code runs beside the tracer, so someone who can push could fake a pass on a
-branch, and main would take it, even when
+branch, and main would take it, and ship the files of such a build, even when
 the commit that faked it is gone from the final diff. Later commits can keep reusing it until
 something makes the check run: `--force`, another command, image or dependencies, or a new
 effect-ci version.
@@ -892,7 +893,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results. No run uses it now: Vite+ would bring back files a build deleted (its source maps, say). Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
+| R2 bucket `<worker>-cache` | The files builds wrote, for the deploy that ships them. Containers can't read it. Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 

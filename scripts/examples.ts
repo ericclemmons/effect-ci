@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import { broughtPath } from "@effect-ci/ci/kept-build"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
 import * as Effect from "effect/Effect"
@@ -49,6 +50,8 @@ interface Then {
   readonly empty?: number
   /** Every check runs in the queue too. Pushed again as a user does, through the queue: an empty commit and a README change right after it run nothing. */
   readonly settles?: true
+  /** The queue runs it first, as for a push. */
+  readonly queued?: true
 }
 interface Example {
   readonly secrets?: Readonly<Record<string, string>>
@@ -63,6 +66,21 @@ interface Example {
   /** Why a rerun where nothing changed is only a note for it: a changed file must still run the check. */
   readonly reruns?: string
 }
+
+/** The queue builds. Main's deploy starts with the same build. */
+const deployOnMain = `import * as CI from "effect-ci"
+
+export const build = CI.step("build", function* () {
+  yield* (yield* CI.workspace).exec("pnpm run build")
+})
+
+export const deploy = CI.step("deploy", function* () {
+  yield* build
+  yield* (yield* CI.workspace).exec("test -f .cloudflare/output/v1/workers/default/bundle/index.js")
+})
+
+export default CI.on({ Push: ({ branch }) => branch === "main" ? deploy : build, MergeQueue: build })
+`
 
 /** The build, then a deploy that fails when the app isn't there, or a source map is. */
 const shipsWithoutMaps = `import * as CI from "effect-ci"
@@ -110,7 +128,9 @@ const examples: Readonly<Record<string, Example>> = {
   "zero-config": { life: "app/index.js", names: ["lint", "test", "build"] },
   "vite-react-cloudflare": { life: "src/main.tsx", names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true },
     { what: "the deploy never sees the source maps the build deleted", edit: ["package.json", "vp build", "vp build --sourcemap && find .cloudflare/output -name '*.map' -print -delete"], adds: { ".agents/ci.ts": shipsWithoutMaps }, prints: "index.js.map" },
-    { what: "nor when only the deploy changed", edit: [".agents", "bundle/index.js", "bundle/index.js -a -d .cloudflare/output"] }] },
+    { what: "nor when only the deploy changed", edit: [".agents", "bundle/index.js", "bundle/index.js -a -d .cloudflare/output"] },
+    { what: "main deploys the build that passed in the queue", adds: { ".agents/ci.ts": deployOnMain }, queued: true, checks: ["deploy"], prints: "same commit" },
+    { what: "and builds in the queue only when the app changed", edit: ["src/App.tsx", "", "// changed\n"], queued: true, checks: ["deploy"], prints: "same commit" }] },
   "turborepo-cache": {},
   "turbo-ci": { names: ["lint", "test", "build"], then: [{ what: "one source change reruns its one check, and prints each task", edit: ["packages/core/src/index.ts", "", "// changed\n"], checks: ["turbo run lint test build"], prints: "@turbo-ci/web#test", settles: true },
     { what: "a task finds Git, and reads the README itself", edit: ["packages/web/package.json", "oxlint src", "oxlint src && git rev-parse --show-toplevel && grep -c Turborepo ../../README.md"], checks: ["turbo run lint test build"] },
@@ -221,6 +241,8 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   const changes = async (from: string, to: string) => Supersede.commitChanges(origin, from, to)
   /** How main's last green run was planned, and what it asked: a landing it answers for starts no run. */
   let kept: KeptPlan | undefined
+  /** The host's store of what builds wrote. */
+  const builds = new Map<string, Buffer>(), keeping: Array<Promise<void>> = []
 
   const run = async (round: string, on: "branch" | "queue" | "main", { any, reuses, no, fails, checks, prints, neverPrints, asks: people, starts }: Partial<Then> & { readonly starts?: number; readonly reuses?: true; /** What runs is the example's own business. */ readonly any?: true } = {}): Promise<Round> => {
     const revision = git("rev-parse", "HEAD"), ref = on === "queue" ? `refs/effect-ci/queue/main/${revision}` : `refs/heads/${on === "main" ? "main" : "my-change"}`
@@ -240,13 +262,18 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       const path = (cwd: string, file: string) => (file.startsWith("/") ? file : join(cwd, file)).replace("/workspace", workspace)
       // A Container's paths and Linux's tools, in this folder.
       const execute = (command: string, given: Readonly<Record<string, string>> = {}) => new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
-        const text = command.replaceAll("/workspace", workspace).replaceAll("/opt/effect-ci/src/hosted.ts", cli).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")
+        const text = command.replaceAll(broughtPath, join(workspace, "brought")).replaceAll("/workspace", workspace).replaceAll("/opt/effect-ci/src/hosted.ts", cli).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")
           // On a Mac, pnpm runs macOS's xattr on what it puts in a new store, and nothing sees what that reads: this machine's store.
           .replaceAll(/ p?npm_config_store_dir=\S+/g, "")
         execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
           (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr }))
       })
-      return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
+      return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined,
+        files: { keep: (file: string, size: number, record: (kept: { readonly key: string; readonly hash: string; readonly size: number }) => Promise<void>) => {
+          const key = `${builds.size}`
+          builds.set(key, readFileSync(path(root, file)))
+          keeping.push(record({ key, size, hash: "" }))
+        }, bring: async ({ key }: { readonly key: string }) => { writeFileSync(join(workspace, "brought"), builds.get(key)!); return true } } }
     }
     const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start()).get(stepId)!
     const ran = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
@@ -281,12 +308,12 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           exists: ({ cwd }, file, stepId) => Effect.sync(() => existsSync(container(stepId).path(cwd, file))),
         },
         executor: { execute: ({ command, stepId, ...request }) => Effect.promise(async () => {
-          const { execute, readFile } = container(stepId), names = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? []
+          const { execute, readFile, files } = container(stepId), names = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? []
           const granted = Object.fromEntries(names.flatMap((name) => secrets[name] === undefined ? [] : [[name, secrets[name]]]))
           const isRun = /\$r run /.test(command), began = since()
           if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
           const result = command.includes(checkRunMarker)
-            ? await runSuperseded(options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, interrupt: async () => {} })
+            ? await runSuperseded(options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, files, interrupt: async () => {} })
             : await execute(command, granted)
           steps.push({ step: stepId, what: isRun ? "work" : /\b(npm ci|npm install|pnpm install|vp install|yarn)\b/.test(command) ? "install" : "machine", start: began, end: since() })
           if (isRun || result.exitCode) printed.push(result.stdout, result.stderr)
@@ -334,7 +361,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   writeFileSync(join(origin, "README.md"), "\nOne more line.\n", { flag: "a" })
   git("add", "README.md"); git("commit", "-qm", "readme")
   for (const on of ["branch", "queue", "main"] as const) await add(`readme, ${on}`, on, { any: true })
-  for (const { what, edit, adds = {}, settles, empty, ...expected } of example.then ?? []) {
+  for (const { what, edit, adds = {}, settles, queued, empty, ...expected } of example.then ?? []) {
     const change = (again = "") => {
       for (const [added, contents] of Object.entries(adds)) { mkdirSync(dirname(join(origin, added)), { recursive: true }); writeFileSync(join(origin, added), contents); git("add", added) }
       if (!edit) return void git("commit", "-q", "--allow-empty", "-m", what)
@@ -346,7 +373,8 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       git("commit", "-qam", what)
     }
     change()
-    landed.unshift(git("rev-parse", "HEAD"))
+    if (queued) await add(`${what}, queue`, "queue", { any: true })
+    else landed.unshift(git("rev-parse", "HEAD"))
     await add(what, "main", expected)
     if (empty !== undefined) {
       git("commit", "-q", "--allow-empty", "-m", "empty right after it")

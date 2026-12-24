@@ -330,6 +330,29 @@ const containerStopped = "Its Container stopped while it ran, and Cloudflare giv
 const withoutResult = (record: LaunchRecord | undefined, reason: string) => record?.begun === false
   ? { error: lostResult, reason: neverBegan, neverStarted: true as const } : { error: lostResult, reason }
 
+/** What builds wrote, in the host's `bucket`. The host itself reads the bytes from the Container, and knows them again by their hash. */
+const keepsFiles = (bucket: R2Bucket, container: () => Container, cwd: string, ready: () => Promise<unknown>, keeping: (stored: Promise<void>) => void): KeepsFiles => {
+  const hashed = () => {
+    const hash = createHash("sha256")
+    return { hash, through: new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, out) => { hash.update(bytes); out.enqueue(bytes) } }) }
+  }
+  return {
+    keep: (path, size, record) => keeping((async () => {
+      const key = `builds/${crypto.randomUUID()}`, { hash, through } = hashed(), { readable, writable } = new FixedLengthStream(size)
+      const { stdout } = await container().exec(["cat", "--", path], { cwd })
+      await Promise.all([bucket.put(key, readable), stdout!.pipeThrough(through).pipeTo(writable)])
+      await record({ key, size, hash: hash.digest("hex") })
+    })().catch(error => console.warn("[kept-build] not kept", String(error)))),
+    bring: async ({ key, hash }) => {
+      const stored = await bucket.get(key)
+      if (!stored) return false
+      await ready()
+      const seen = hashed(), run = await container().exec(["/bin/sh", "-c", 'cat > "$1"', "sh", broughtPath], { stdin: stored.body.pipeThrough(seen.through) })
+      return (await run.output()).exitCode === 0 && seen.hash.digest("hex") === hash
+    },
+  }
+}
+
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
   /** The capture directory of the launched check whose command runs next (launchCheck). */
@@ -587,7 +610,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
             if (!this.branchListeners.size) await branch.coordinator.unwatch(watcher)
           }
         } } satisfies SupersedeRun
-        const files = this.keepsFiles(cwd, () => this.materialize(stepId, revision, options))
+        const bucket = this.keptBuilds?.()
+        const files = bucket && keepsFiles(bucket, () => this.container(), cwd, () => this.materialize(stepId, revision, options), keeping => { this.keeping = keeping; this.ctx.waitUntil(keeping) })
         const result = checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
@@ -620,37 +644,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return this.spans.take()
   }
 
-  /** Where the host keeps what builds wrote, for a day. Undefined: every build is made again. No Container gets to it. */
-  protected keptBuilds(): R2Bucket | undefined { return undefined }
+  /** Where the host keeps what builds wrote, for a day. Without it, every build is made again. No Container gets to it. */
+  protected keptBuilds?(): R2Bucket | undefined
   /** What this Container's build wrote is on its way there. */
   private keeping: Promise<void> | undefined
-
-  private keepsFiles(cwd: string, ready: () => Promise<unknown>): KeepsFiles | undefined {
-    const bucket = this.keptBuilds()
-    if (!bucket) return undefined
-    const container = () => this.container()
-    return {
-      keep: (path, size, record) => {
-        this.keeping = (async () => {
-          const key = `builds/${crypto.randomUUID()}`, hash = createHash("sha256"), { readable, writable } = new FixedLengthStream(size)
-          const { stdout } = await container().exec(["cat", "--", path], { cwd })
-          const [stored] = await Promise.all([bucket.put(key, readable), stdout!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-            transform: (bytes, out) => { hash.update(bytes); out.enqueue(bytes) } })).pipeTo(writable)])
-          if (stored) await record({ key, size, hash: hash.digest("hex") })
-        })().catch(error => console.warn("[kept-build] not kept", String(error)))
-        this.ctx.waitUntil(this.keeping)
-      },
-      bring: async ({ key, hash }) => {
-        const stored = await bucket.get(key)
-        if (!stored) return false
-        await ready()
-        const seen = createHash("sha256")
-        const run = await container().exec(["/bin/sh", "-c", 'cat > "$1"', "sh", broughtPath], { stdin: stored.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-          transform: (bytes, out) => { seen.update(bytes); out.enqueue(bytes) } })) })
-        return (await run.output()).exitCode === 0 && seen.digest("hex") === hash
-      },
-    }
-  }
 
   private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
 

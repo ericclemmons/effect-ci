@@ -3,8 +3,8 @@
  * The host packs them in the build's own Container (`packBuild`, untraced, after it ended) and gives them to the deploy's, whose CLI
  * puts them back (`unpackBuild`) at the moment `deploy` asks for `build`.
  *
- * That Container had the commit, the install and this one step. So everything there that the commit doesn't have, or has differently, is
- * the build's work, hidden and git-ignored files too. What can't be packed whole isn't packed at all, and the next run builds.
+ * That Container had the commit, the install and this one step. So everything there that the commit doesn't have, or has differently, and
+ * that wasn't there before, is the build's work, hidden and git-ignored files too. What can't be packed whole isn't packed at all, and the next run builds.
  */
 import { execFileSync } from "node:child_process"
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs"
@@ -40,7 +40,8 @@ const inside = (root: string, path: string) => path === root || path.startsWith(
 /** Written there, it is no part of the build: the tools make it again themselves. */
 const madeAgain = (path: string) => notInstalledFile(path) || /(^|\/)node_modules\/\.(tmp|mf)(\/|$)/.test(path)
 
-export const packBuild = ({ root, commit, trace, returned, to }: { readonly root: string; readonly commit: string; readonly trace: RawTrace; readonly returned: string | undefined; readonly to: string }): { readonly size: number } | { readonly no: string } => {
+export const packBuild = ({ root, commit, trace, returned, before, to }: { readonly root: string; readonly commit: string; readonly trace: RawTrace; readonly returned: string | undefined;
+  /** What was there when it started and no commit has: files, and folders that end in a slash. */ readonly before: { readonly paths: ReadonlyArray<string>; readonly at: number }; readonly to: string }): { readonly size: number } | { readonly no: string } => {
   if (!returned) return { no: "what the build returned can't be kept" }
   if (trace.docker) return { no: "the build ran Docker" }
   const isFolder = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true
@@ -53,17 +54,27 @@ export const packBuild = ({ root, commit, trace, returned, to }: { readonly root
   }
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30 }).split("\0").filter(Boolean)
   const changed = new Set(git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", commit)), tracked = new Set(git("ls-tree", "-r", "-z", "--name-only", "--full-tree", commit))
+  /** Nothing in it was written, made or removed since the build started. */
+  const untouched = (path: string): boolean => {
+    const stat = lstatSync(path, { throwIfNoEntry: false })
+    return !!stat && stat.ctimeMs < before.at && (!stat.isDirectory() || readdirSync(path).every(name => own(name) || untouched(join(path, name))))
+  }
+  // The install made it, and the deploy's own install does. With the build's files among it, nobody can tell whose is whose.
+  const there = before.paths.map(path => path.replace(/\/$/, "")).filter(path => !path.split("/").some(own))
+  for (const path of there) if (!untouched(join(root, path))) return { no: `${path} was there before the build, which changed it` }
+  const installed = new Set(there)
   const files: Array<Pack["files"][number]> = [], empty: Array<string> = []
   let size = 0, no: string | undefined
   const visit = (folder: string): void => {
     const entries = readdirSync(join(root, folder), { withFileTypes: true })
     if (!entries.length && folder) empty.push(folder)
     for (const entry of entries) {
-      if (own(entry.name) || no) continue
       const name = folder ? `${folder}/${entry.name}` : entry.name
+      if (own(entry.name) || no || installed.has(name)) continue
       if (entry.isDirectory()) { visit(name); continue }
       if (tracked.has(name) && !changed.has(name)) continue
       const stat = lstatSync(join(root, name))
+      if (stat.ctimeMs < before.at && tracked.has(name)) no = `${name} wasn't as committed before the build`
       if (stat.isSymbolicLink()) {
         const target = readlinkSync(join(root, name)), at = resolve(root, dirname(name), target)
         let real = at
@@ -76,8 +87,8 @@ export const packBuild = ({ root, commit, trace, returned, to }: { readonly root
   }
   visit("")
   if (no) return { no }
-  const there = new Set(files.map(([name]) => name))
-  const head = Buffer.from(`${JSON.stringify({ version: 1, files, gone: [...changed].filter(name => tracked.has(name) && !there.has(name)), empty, returned } satisfies Pack)}\n`)
+  const packed = new Set(files.map(([name]) => name))
+  const head = Buffer.from(`${JSON.stringify({ version: 1, files, gone: [...changed].filter(name => tracked.has(name) && !packed.has(name)), empty, returned } satisfies Pack)}\n`)
   if (head.length + size > keptLimit) return { no: `the build is bigger than ${keptLimit / 1024 / 1024} MB` }
   const pack = openSync(to, "w", 0o600)
   try {
