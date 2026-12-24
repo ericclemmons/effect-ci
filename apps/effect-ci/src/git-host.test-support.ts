@@ -235,9 +235,11 @@ export const setup = async (options: StorageOptions = {}) => {
   const events = options.runs?.events ?? (async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
     if (options.eventsAfter) await new Promise(resolve => setTimeout(resolve, options.eventsAfter));
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
-    if (["waiting", "running"].includes(states.get(id)!) && cursor === undefined) {
+    if (cursor === undefined) {
       const send = (event: object) => { try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`)); } catch { /* Its reader left. */ } };
       asked(id).forEach(send);
+      // One that ended before its reader came says it all again, its end included.
+      if (asking.has(id) && ["complete", "errored"].includes(states.get(id)!)) send({ type: states.get(id) === "complete" ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
       listeners.set(id, (listeners.get(id) ?? new Set()).add(() => {
         asked(id).filter(event => (event as { type: string }).type === "wait_completed" || (event as { stepName?: string }).stepName?.startsWith("approval:answered:")).forEach(send);
         const passed = states.get(id) === "complete";
