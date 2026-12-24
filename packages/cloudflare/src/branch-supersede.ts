@@ -128,7 +128,8 @@ export interface BranchCoordinatorApi {
   push(commit: string, replaced?: string): Promise<string | undefined>
   head(): Promise<string | undefined>
   last(key: string): Promise<PackedReads | undefined>
-  latest(key: string, run: string): Promise<CheckAttempt | undefined>
+  /** The newest attempt at `key` by another run. `ended`: that passed or failed, as one that still runs or was stopped says nothing of the check. */
+  latest(key: string, run: string, ended?: boolean): Promise<CheckAttempt | undefined>
   attempt(id: string): Promise<CheckAttempt | undefined>
   /** The steps `run` left to a commit that landed later and passed them first, with that commit. */
   replaced(run: string): Promise<Readonly<Record<string, string>>>
@@ -308,12 +309,11 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     return this.storage.get<PackedReads>(`last:${key}`)
   }
 
-  /** The newest attempt at `key` by another run, if any. */
-  async latest(key: string, run: string): Promise<CheckAttempt | undefined> {
+  async latest(key: string, run: string, ended = false): Promise<CheckAttempt | undefined> {
     const ids = await this.storage.get<ReadonlyArray<string>>(`attempts:${key}`) ?? []
     for (const id of [...ids].reverse()) {
       const attempt = await this.storage.get<CheckAttempt>(`attempt:${id}`)
-      if (attempt && attempt.run !== run) return attempt
+      if (attempt && attempt.run !== run && !(ended && (attempt.state === "cancelled" || attempt.state === "running"))) return attempt
     }
     return undefined
   }
@@ -986,7 +986,8 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
   const pushed = await options.pushed()
-  const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run)
+  // An older push's run may come to this check after the last push's passed it, and is stopped then.
+  const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run, true)
   if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
   const changes = await changesFor(options, check, proven.commit, check.commit)
   if (changes.unknown) return undefined
