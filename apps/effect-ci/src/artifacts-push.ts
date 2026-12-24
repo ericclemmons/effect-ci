@@ -142,10 +142,14 @@ const answeredPush = async (environment: ArtifactsEnvironment, index: RunIndex |
   await Promise.all([index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined),
     ref === `refs/heads/${main}` ? undefined : pushedTree(index, repo, revision, treeOf(environment, repo, revision))]);
 };
+/** The run index key of the commit that was pushed, when the queue rebased it as this one. */
+const rebasedKey = (revision: string) => `rebased/${revision}`;
+/** The queue rebased `after` as `built`: `pushedRunsLike` finds `after`'s runs by it. Best effort, as `pushedTree`. */
+export const rebased = async (index: RunIndex, repo: string, after: string, built: string) => { if (built !== after) await index.setRunFor(repo, rebasedKey(built), after).catch(() => undefined); };
 /** `pushedRuns` of a commit in the queue, or, when it was never pushed to a branch (`ci merge` squashes one into a new commit), of the last one
- * with the very same files that was. This only finds a commit: its passes are held to the same rules (`pushedResult`). */
-export const pushedRunsLike = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string) => {
-  const own = await pushedRuns(index, repo, revision);
+ * with the very same files that was. Rebased, as main moved: of the commit it was before. This only finds a commit: its passes are held to the same rules (`pushedResult`). */
+export const pushedRunsLike = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, built: string) => {
+  const revision = await index.runFor(repo, rebasedKey(built)) ?? built, own = await pushedRuns(index, repo, revision);
   if (own) return own;
   const tree = await treeOf(environment, repo, revision), like = tree && await index.runFor(repo, pushedTreeKey(tree));
   return like ? await pushedRuns(index, repo, like) : undefined;

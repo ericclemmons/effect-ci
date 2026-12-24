@@ -38,6 +38,16 @@ export const unpackReads = (packed: unknown): CheckReads | undefined => {
   } catch { return undefined }
 }
 
+/** All that two records hold. Undefined when one is missing, or together they are too big. */
+export const withReads = (one: PackedReads | undefined, other: PackedReads | undefined): PackedReads | undefined => {
+  const [some, more] = [one, other].map(each => each && unpackReads(each))
+  if (!some || !more) return undefined
+  const { [Supersede.nothingMore]: nothing, ...answers } = { ...more.answers, ...some.answers }
+  // That nothing else was asked has to be true of both.
+  const neither = nothing !== undefined && [some, more].every(({ answers }) => answers?.[Supersede.nothingMore] !== undefined)
+  return packReads({ files: { ...some.files, ...more.files }, dirs: { ...some.dirs, ...more.dirs }, answers: { ...answers, ...(neither ? { [Supersede.nothingMore]: nothing } : {}) } })
+}
+
 /** The first thing the check read that `changes` changed. Only here is a record expanded, and dropped before
  * anything else runs: never two at once. One that can't be read counts as changed, even on the same commit. */
 export const changedRead = (packed: PackedReads | undefined, changes: Supersede.CommitChanges): string | undefined => {

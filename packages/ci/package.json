@@ -17,6 +17,7 @@
     "./source-schemas": "./src/source-schemas.ts",
     "./task-cache": "./src/task-cache.ts",
     "./trace": "./src/trace.ts",
+    "./kept-build": "./src/kept-build.ts",
     "./supersede": "./src/supersede.ts",
     "./paths": "./src/paths.ts",
     "./project-node": "./src/project-node.ts",

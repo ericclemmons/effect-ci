@@ -40,6 +40,32 @@ A deploy can be reused like any step. Pipe it through `CI.always` when it must r
 every time, or when its target isn't a traced input, such as a token or account in
 the environment that differs between a branch and main.
 
+## What makes a build run again
+
+A deploy that yields a build first ships the files that build already wrote, on its
+branch or in the merge queue. The output says which build, or why it ran:
+
+```
+build │ reused from 7b3e19d, built 2 hours ago: inputs unchanged
+build │ ran, src/app.ts changed
+```
+
+| It runs again when | |
+| --- | --- |
+| a file it read, its commands or its image changed | |
+| it read the commit id, a tag or the history, and there is a new commit | a version in the footer, `git describe` |
+| it was given a `CI.secret`, a `CI.env` value or a person's answer | declare what differs between staging and production |
+| the deploy did something before it | `cp .env.production .env`, then `yield* build` |
+| the deploy gives it something of its own | a service, a layer, or a variable of `ci.ts` that a function changes |
+| what it wrote can't be brought along whole | over 64 MB, a link that leads outside the project, files in `node_modules` |
+| the build is more than a day old | |
+
+- An undeclared variable is hidden from the build, and the output names it. Add `yield* CI.env("NAME")`.
+- The date, random numbers and fetched data aren't seen. Ask for what changed first, as below, or use `CI.always`.
+- What the deploy needs from the build belongs in the project folder. Files in your home folder or
+  `/tmp` don't come along, and only a deploy that fails says so: after `npm config set tag next` in the build, `npm publish`
+  in the deploy tags `latest`. Put it in the project's `.npmrc` or `publishConfig`, or run it in the deploy.
+
 ## Content from outside your repository
 
 A build that puts in content from a CMS gives something else when that content
