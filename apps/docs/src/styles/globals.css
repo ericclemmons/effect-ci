@@ -747,13 +747,6 @@ pre.astro-code .highlighted-word {
 	}
 }
 
-/* ---- Mobile sidebar toggle ---- */
-
-/* Hide hamburger on pages without a sidebar dialog. */
-body:not(:has([data-mobile-sidebar])) [data-menu-btn] {
-	display: none;
-}
-
 /* ---- View transitions ---- */
 
 /* Scoped to <main transition:name="nb-content"> only — chrome snap-swaps
@@ -788,13 +781,6 @@ body:not(:has([data-mobile-sidebar])) [data-menu-btn] {
 	::view-transition-old(root),
 	::view-transition-new(root) {
 		animation: none;
-	}
-}
-
-/* Phones: the section tabs sit on a second header row. */
-@media (max-width: 47.999rem) {
-	:root:has([data-nb-header-tabs]) {
-		--nb-header-height: 6rem;
 	}
 }
 

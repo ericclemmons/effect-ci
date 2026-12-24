@@ -98,7 +98,7 @@ const socialImage = home?.image ?? entry.data.socialImage ?? ogImageUrl;
   /* The banner and the footer go edge to edge; the rest keeps its column. */
   .landing { padding-bottom: 0; overflow-x: clip; }
   /* A terminal that scrolls under the site's header would show through as a grey smear above the navigation. */
-  body:has(.landing) header.sticky { background: var(--nb-card); backdrop-filter: none; }
+  body[data-home] header.sticky { background: var(--nb-card); backdrop-filter: none; }
   /* A link to any part opens with its heading in sight, below the sticky bars; a part without its own shows its theme's. */
   .landing [id] { scroll-margin-top: calc(var(--nb-header-height) + 3.25rem + 1.25rem); }
   .landing .chapter + .feature { scroll-margin-top: calc(var(--nb-header-height) + 3.25rem + 9rem); }
