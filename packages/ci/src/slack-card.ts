@@ -1,7 +1,7 @@
 // The Slack run card both Slack integrations draw: the run's progress and where
-// it came from, and any approval buttons. Both keep one message in the channel and the steps
-// in its thread. `effect-ci/slack` has the buttons in the channel message; the hosted GitHub
-// app (packages/github-cloudflare/src/run-card.ts) has them in the thread.
+// it came from, and any approval buttons: `effect-ci/slack` and the hosted GitHub app
+// (packages/github-cloudflare/src/run-card.ts). Both keep one message in the channel, with a
+// question and its buttons while it waits, and the steps in its thread.
 
 export type SlackBlock = Readonly<Record<string, unknown>>
 export type CardPhase = "running" | "waiting" | "success" | "failure"

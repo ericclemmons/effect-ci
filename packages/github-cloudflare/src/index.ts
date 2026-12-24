@@ -222,7 +222,7 @@ const approvalHandler = (
   environment: Environment,
   instanceId: string,
   step: WorkflowStep,
-  notify: (requestId: string, url: string) => Promise<void>,
+  notify: (request: { readonly requestId: string; readonly stepId: string }, url: string) => Promise<void>,
   details?: string,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
@@ -250,7 +250,7 @@ const approvalHandler = (
       }))
 
       if (hasNotificationChannels(environment) && url) {
-        await notify(request.requestId, url)
+        await notify(request, url)
       }
 
       let held = (request as { readonly [CIInternal.heldApproval]?: CIInternal.HeldApproval })[CIInternal.heldApproval]
@@ -600,12 +600,12 @@ export const workflowEntrypoint = <A>(
       // The host posts its own durable run card instead.
       const result = await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(CI.workflow(definition.id, definition.effect), {
         ...(rerun ? { rerun } : {}),
-        approval: approvalHandler(this.env, event.instanceId, step, (requestId, url) =>
+        approval: approvalHandler(this.env, event.instanceId, step, ({ requestId, stepId }, url) =>
           notify(`${requestId}:review`, () => {
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
+          }, undefined, false, stepId), workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,

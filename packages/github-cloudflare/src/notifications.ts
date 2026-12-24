@@ -129,7 +129,8 @@ export const sendNotification = async (
       }
       // Only definite invalid_blocks rejection of a known message's private
       // image frame permits retry. The serialized body stays byte-identical.
-      // Never retry a root post, HTTP/network error, lost ACK or other API error.
+      // Never retry a root post, HTTP/network error, lost ACK or other API error,
+      // except "too many requests", which Slack surely did not take.
       const imageUpdate = options.privateImageValidation && entry.provider === "slack-bot" && Boolean(slackMessageTs) &&
         blocks?.some(block => block.type === "image" && block.slack_file)
       let response: Response
@@ -137,6 +138,13 @@ export const sendNotification = async (
       for (let attempt = 0; ; attempt++) {
         response = await transport(url, { ...request, signal: AbortSignal.timeout(10_000) })
         if (entry.provider !== "slack-bot") break
+        // Asked too often, Slack took nothing: the same is sent again, soon and at most twice.
+        const seconds = Number(response.headers.get("retry-after") ?? 1)
+        if (response.status === 429 && seconds <= 5 && attempt < 2) {
+          await response.body?.cancel()
+          await (options.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms))))(seconds * 1000)
+          continue
+        }
         if (!response.ok) { await response.body?.cancel(); slackFailure = "http"; return false }
         slackBody = await response.json()
         if (slackBody?.ok === false && slackBody.error === "invalid_blocks" && imageUpdate && attempt < 3) {
