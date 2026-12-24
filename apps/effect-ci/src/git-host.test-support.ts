@@ -219,13 +219,14 @@ export const setup = async (options: StorageOptions = {}) => {
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
-  const questionsOf = options.questions ?? (() => [["deploy", "Ship it?"]] as const), asking = new Set<string>(), answers = new Map<string, number>();
+  const questionsOf = options.questions ?? (() => [["deploy", "Ship it?"]] as const), asking = new Set<string>(), answers = new Map<string, { readonly at: number; readonly decision: string }>();
   const asked = (id: string): object[] => {
     if (states.get(id) === "waiting") asking.add(id);
     return !asking.has(id) ? [] : questionsOf(id).flatMap(([step, title], n) => [
       { eventId: 2 * n + 1, type: "step_completed", timestamp: Date.now(), stepName: `approval:request:${step}${n || ""}-1`, output: { approval: { requestId: `${step}${n || ""}-request`, stepId: step, title, summary: "Lint and build passed.", path: `runs/${id}/approvals/${step}${n || ""}-request` } } },
       { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}${n || ""}-1` },
-      ...(answers.has(`${id} ${step}${n || ""}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}${n || ""}`), stepName: `approval:${step}${n || ""}-1` }] : []),
+      ...(answers.has(`${id} ${step}${n || ""}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}${n || ""}`)!.at, stepName: `approval:${step}${n || ""}-1` },
+        { type: "step_completed", timestamp: Date.now(), stepName: `approval:answered:${step}${n || ""}-1`, output: { answered: { requestId: `${step}${n || ""}-request`, decision: answers.get(`${id} ${step}${n || ""}`)!.decision, actor: "ada@example.com" } } }] : []),
     ]).concat([...new Set(questionsOf(id).map(([step]) => step))].filter(step => states.get(id) !== "running" && questionsOf(id).every(([other], n) => other !== step || answers.has(`${id} ${step}${n || ""}`)))
       .map(step => ({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } })) as never);
   };
@@ -238,7 +239,7 @@ export const setup = async (options: StorageOptions = {}) => {
       const send = (event: object) => { try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`)); } catch { /* Its reader left. */ } };
       asked(id).forEach(send);
       listeners.set(id, (listeners.get(id) ?? new Set()).add(() => {
-        asked(id).filter(event => (event as { type: string }).type === "wait_completed").forEach(send);
+        asked(id).filter(event => (event as { type: string }).type === "wait_completed" || (event as { stepName?: string }).stepName?.startsWith("approval:answered:")).forEach(send);
         const passed = states.get(id) === "complete";
         if (passed) for (const step of new Set(questionsOf(id).map(([step]) => step))) send({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } });
         if (["complete", "errored"].includes(states.get(id)!)) send({ type: passed ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
@@ -258,7 +259,7 @@ export const setup = async (options: StorageOptions = {}) => {
       decisions.push({ path: request.url!, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}), body: decision });
       const [, id, step] = approval as unknown as [string, string, string], tell = () => listeners.get(id)?.forEach(listener => listener());
       const take = () => {
-        answers.set(`${id} ${step}`, Date.now());
+        answers.set(`${id} ${step}`, { at: Date.now(), decision: decision.decision });
         if (decision.decision !== "rejected" && !questionsOf(id).every(([step], n) => answers.has(`${id} ${step}${n || ""}`))) return tell();
         const end = () => { states.set(id, decision.decision === "approved" ? "complete" : "errored"); tell(); };
         if (!options.worksFor) return end();

@@ -215,6 +215,10 @@ export const undoVariable = "EFFECT_CI_UNDO"
 /** The `git push` progress line a host writes when the pushed run waits for
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
+/** The host's line that one of those was answered: its `url`, and what to say (`answeredLine`). */
+export const pushAnsweredMarker = "::effect-ci-push-answered::"
+/** A yes, and who gave it. A no needs no line: its step's own says `rejected by <who>`. */
+export const answeredLine = (title: string, actor: string): string => `Approved by ${actor}: ${title}`.replace(/[\r\n]+/g, " ")
 
 const shellWord = (value: string) => /^[A-Za-z0-9_][\w./:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
 

@@ -267,6 +267,16 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
     ...(value.asked ? { asked: value.asked as CIInternal.Asked } : {}), ...(value.left === true ? { left: true } : {}) }
 }
 
+/** The host's line that a request was answered, and by whom when it was a yes. */
+export const pushAnsweredOf = (line: string): { readonly url: string; readonly said?: string } | undefined => {
+  if (!line.startsWith(CIInternal.pushAnsweredMarker)) return undefined
+  try {
+    const value: Record<string, unknown> = JSON.parse(line.slice(CIInternal.pushAnsweredMarker.length))
+    const url = optional(value.url), said = optional(value.said)
+    return url ? { url, ...(said ? { said } : {}) } : undefined
+  } catch { return undefined }
+}
+
 /** A pushed run's request and where to see and answer it, as the host's Git output shows them. */
 export const pushApprovalText = (approval: PushApproval): string =>
   `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}` +
@@ -284,6 +294,8 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly signal: AbortSignal
   /** Other output came after the lines that introduced it: name it again, with its run. */
   readonly waited?: boolean
+  /** Told as soon as the person typed an answer, before the host has it. */
+  readonly typed?: () => void
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch
 }): Promise<CI.ApprovalDecision | undefined> => {
@@ -300,6 +312,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   const decision = await ask(approval, options.signal).catch(() => undefined)
   if (options.signal.aborted) return undefined
   if (!decision) { console.log("  Left waiting; answer it from the link above."); return undefined }
+  options.typed?.()
   const { ok, late, status } = await sendDecision(route, decision, options)
   console.log(ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
     : late ? `  ${late}`

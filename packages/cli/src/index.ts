@@ -291,9 +291,9 @@ const pushThroughHost = async (options: {
   const began = Date.now()
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
   // The run's approvals: asked here while Git keeps following the run.
-  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal, waited) => answerPushApproval(approval, {
+  const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal, waited, typed) => answerPushApproval(approval, {
     format: format === "json" ? "json" : "text", interactive,
-    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
+    origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited, typed,
     // The result of a job in GitHub Actions is the run's, so that push follows it to the end.
   }), interactive || process.env.GITHUB_ACTIONS === "true"))
   await reportPush(options, result, began)

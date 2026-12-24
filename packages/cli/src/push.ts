@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { parseEnv } from "node:util"
-import { pushApprovalOf, type PushApproval } from "./approvals.ts"
+import { pushAnsweredOf, pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 import { traceGit, type GitTrace } from "./git-trace.ts"
 import { callsHeader, callsLine, PushClock, type PushedChecks, type PushTimes } from "./push-times.ts"
@@ -152,13 +152,15 @@ export const clonedDefaultBranch = (root: string) => git(root, "symbolic-ref", "
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
 export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
   /** Other output came after the lines that introduced it: another request's prompt, or another run's lines. */
-  waited: boolean) => Promise<unknown>
+  waited: boolean,
+  /** The person typed an answer here. */
+  typed: () => void) => Promise<unknown>
 
 /** Reads the host's lines as they come, in place of the terminal. Its signal stops the push. */
 export interface PushReader { readonly line: (line: string) => void; readonly signal: AbortSignal }
 
 /** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
- * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking.
+ * The host's approval lines go to `onApproval`, one at a time; an answer from elsewhere aborts its own, and Git's exit the one asking.
  * One that isn't `watched` ends once its run only waits for a person, as a plain `git push` without a terminal does. */
 export const gitPush = async (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
   show: boolean, onApproval?: OnPushApproval, watched = true, reader?: PushReader): Promise<PushResult> => {
@@ -182,6 +184,13 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()
+  /** Each request this terminal may answer: `typed` once it did, `said` once the host told of an answer. */
+  const asking = new Map<string, { readonly ends: AbortController; typed?: true; said?: string }>()
+  const say = (line: string) => {
+    if (show) process.stderr.write(`remote: effect-ci: ${line}\n`)
+    shown++
+    lines.push(line)
+  }
   let answering: Promise<unknown> = Promise.resolve()
   let unanswered = 0
   let shown = 0
@@ -195,6 +204,17 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     }
     const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
     if (line?.startsWith(callsLine)) return clock.host(line.slice(callsLine.length))
+    const answered = line === undefined ? undefined : pushAnsweredOf(line)
+    if (answered) {
+      const here = asking.get(answered.url)
+      here?.ends.abort()
+      if (!answered.said) return
+      // Its own answer, which it says itself: unless the host then refuses it, as somebody else was first.
+      if (here?.typed) here.said = answered.said
+      // `ci approve` says what it answered.
+      else if (!reader) say(answered.said)
+      return
+    }
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
       // The waterfall says it (index.ts).
@@ -210,8 +230,16 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     if (!onApproval || approval.left) return
     const waited = unanswered++ > 0
     const introduced = shown
-    answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited || shown > introduced))
-      .catch(() => undefined).finally(() => { unanswered-- })
+    const here: { readonly ends: AbortController; typed?: true; said?: string } = { ends: new AbortController() }
+    const signal = AbortSignal.any([stop.signal, here.ends.signal])
+    asking.set(approval.url, here)
+    answering = answering.then(() => signal.aborted ? undefined : onApproval(approval, signal, waited || shown > introduced, () => { here.typed = true }))
+      .catch(() => undefined).then(decision => {
+        unanswered--
+        if (decision) return
+        delete here.typed
+        if (here.said) say(here.said)
+      })
   }
   child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
   // Decoded across chunks, so a character split between two reads stays whole.

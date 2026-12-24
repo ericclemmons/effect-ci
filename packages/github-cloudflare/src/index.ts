@@ -270,6 +270,8 @@ const approvalHandler = (
         const answer = event && approvalAnswer(event.payload)
         if (answer) {
           if (held && answer.decision === "approved") await here(held)
+          // On the run's event stream, as the request is: whoever still asks it stops, and can say who answered.
+          await step.do(`approval:answered:${name}`, async () => ({ answered: { requestId: request.requestId, ...answer } })).catch(() => undefined)
           return answer
         }
         if (held) {

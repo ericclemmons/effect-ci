@@ -650,6 +650,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   context.ran?.follow(instanceId);
   let cursor: number | undefined;
   const asked = new Set<string>();
+  /** The requests nobody answered yet, by id. */
+  const requests = new Map<string, PushApproval>();
   /** With `leave`: each step's last request, shown at the end if nobody answered it. */
   const open = new Map<string, PushApproval>();
   const askedOf = (approval: PushApproval): CIInternal.Asked => ({ commit: of.commit, ...(of.protected ? {} : { branch: of.branch }), code: CIInternal.questionCode(instanceId, approval.requestId) });
@@ -739,9 +741,17 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
           if (text.includes(CIInternal.tracerCannotStart)) { if (shown.has(CIInternal.tracerCannotStart)) continue; shown.add(CIInternal.tracerCannotStart); }
           progress(text);
         }
-        const approval = pushApprovalOf(event, context.runUrl(instanceId));
+        const approval = pushApprovalOf(event, context.runUrl(instanceId)), answered = answeredOf(event), request = answered && requests.get(answered.requestId);
+        if (request) {
+          requests.delete(request.requestId);
+          const said = answered.decision === "approved" ? CIInternal.answeredLine(request.title, answered.actor) : undefined;
+          // `ci push` closes its prompt, and says it unless its own terminal gave the answer.
+          if (context.tellCalls) progress(`${CIInternal.pushAnsweredMarker}${JSON.stringify({ url: request.url, ...(said ? { said } : {}) })}`);
+          else if (said) progress(said);
+        }
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
+          requests.set(approval.requestId, approval);
           if (leave) open.set(approval.stepId, approval);
           else for (const text of approvalLines(approval, askedOf(approval), context.tellCalls)) progress(text);
         }
@@ -901,6 +911,16 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
     ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl,
     ...(detailsUrl ? { detailsUrl } : {}) };
+};
+
+/** The answer a run got to one of its requests (github-cloudflare's approval handler). */
+export const answeredOf = (event: RunEvent): { readonly requestId: string; readonly decision: string; readonly actor: string } | undefined => {
+  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !event.stepName.includes("approval:answered:")) return undefined;
+  let value = event.output;
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
+  const answered = (value as { answered?: Record<string, unknown> } | undefined)?.answered;
+  const [requestId, decision, actor] = [answered?.requestId, answered?.decision, answered?.actor].map(text);
+  return requestId && decision && actor ? { requestId, decision, actor } : undefined;
 };
 
 /** What the pusher reads: the request and where to see and answer it, then the line `effect-ci push` answers it from.

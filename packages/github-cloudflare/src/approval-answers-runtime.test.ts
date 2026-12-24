@@ -103,6 +103,9 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const second = waits(next)[2]!
   assert.notEqual(second, first)
   assert.deepEqual(open(next).map(([, waits]) => waits), [false, true])
+  // Once, with who gave it: what a push says about an answer from elsewhere.
+  assert.deepEqual(next.events.flatMap(({ type, stepName, output }) => type === "step_completed" && stepName!.startsWith("approval:answered:") ? [(output as { answered: { decision: string; actor: string } }).answered] : [])
+    .map(({ decision, actor }) => [decision, actor]), [["approved", "someone signed in to Cloudflare"]])
   await call({ op: "send", id: "yes", type: second, payload: { decision: "approved", actor: "ada" } })
   const done = await until("yes", seen => seen.status.status === "complete")
   assert.match(JSON.stringify(done.status.output), /"title":"Ship it\?","summary":"","after":0,"status":"approved".*"title":"Announce it\?","summary":"","after":0,"status":"approved"/)
