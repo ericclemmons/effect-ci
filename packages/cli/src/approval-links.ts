@@ -107,7 +107,7 @@ export const startApprovalLinks = async (environment: NodeJS.ProcessEnv): Promis
           reject(new Error("its approval links expired"))
         }, entry.expires - Date.now())
         signal.addEventListener("abort", () => clearTimeout(expired), { once: true })
-        entry.answered.then((result) => {
+        void entry.answered.then((result) => {
           clearTimeout(expired)
           resolve(result)
         })

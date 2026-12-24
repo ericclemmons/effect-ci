@@ -137,7 +137,6 @@ const internalEnvironment = {
   EFFECT_CI_TRACED: "marks commands already under the file tracer",
   EFFECT_CI_PLAN_CHECK: "marks the host command that plans in a Container: traced like a check, and never answered from an earlier run (internal.ts)",
   EFFECT_CI_UNTRACED_CHECK: "marks a host check whose command runs untraced (trace: false)",
-  EFFECT_CI_ALWAYS_CHECK: "marks a host check that runs a CI.always step",
   EFFECT_CI_ALWAYS_WHY: "in the command of such a check: which step makes it run every time, for people",
   EFFECT_CI_ANSWER: "set by the host in a question's own command: the file it reads the CI.always step's answer from",
   EFFECT_CI_ANSWERS: "set by the host in a check's command: the file with what the run's CI.always questions answered",

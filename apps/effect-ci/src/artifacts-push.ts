@@ -542,7 +542,7 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
   const { remote } = known ?? await repositoryAt(environment.ARTIFACTS!, repo, ref);
   const earlier = await answered?.({ repository: remote, ref, revision });
   if (earlier && "run" in earlier) {
-    pinBase(remote, repo, revision);
+    void pinBase(remote, repo, revision);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   try {
@@ -550,7 +550,7 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
     await index?.startPlan?.(repo, ref, id);
     await createRun(workflow, { id, params }, earlier);
     console.info("[artifacts-run] landed", { id, branch, revision });
-    pinBase(remote, repo, revision);
+    void pinBase(remote, repo, revision);
     retireInstalledSnapshots();
     return { instanceId: id, started: true };
   } catch (error) {
@@ -709,7 +709,7 @@ export const landPendingMerge = async (environment: ArtifactsEnvironment, index:
   workflow: Workflow<WorkflowParameters> | undefined, run: { readonly queue?: unknown }, answered?: Answered) => {
   if (!run.queue || !environment.ARTIFACTS) return null;
   // Read before anything moves: once the branch did, its own run (the deploy) starts without asking storage again.
-  const known = await (async () => { using artifacts = await environment.ARTIFACTS!.get(repo); return artifacts.info(); })();
+  const known = await (async () => { using artifacts = await environment.ARTIFACTS!.get(repo); return await artifacts.info(); })();
   const pending = await index.takePendingMerge?.(repo, revision);
   if (!pending) return null;
   const land = async () => {
@@ -718,7 +718,7 @@ export const landPendingMerge = async (environment: ArtifactsEnvironment, index:
     const head = await branchHead(environment, repo, pending.branch);
     using artifacts = await environment.ARTIFACTS!.get(repo);
     if (head === zero || head === revision || !await descends(artifacts, revision, head).catch(error => { console.warn("[artifacts-gate] not landed", { repo, revision, error: String(error) }); return false; })) return moved;
-    return landGated(environment, index, repo, pending.branch, head, revision);
+    return await landGated(environment, index, repo, pending.branch, head, revision);
   };
   // It still waits to land then: the step's next try finds it.
   const moved = await land().catch(async (error: unknown) => { await index.setPendingMerge?.(repo, revision, pending); throw error; });

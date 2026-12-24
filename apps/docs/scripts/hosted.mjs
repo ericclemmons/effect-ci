@@ -38,7 +38,7 @@ async function reusePublished() {
     const response = await fetch(published, { redirect: "error", signal: AbortSignal.timeout(15_000) })
     // A build without credentials publishes `null`; that is no snapshot either.
     const snapshot = response.ok ? await response.json() : null
-    if (snapshot) return write(snapshot)
+    if (snapshot) return await write(snapshot)
     console.log(`Hosted: published snapshot unavailable (${response.ok ? "empty" : response.status}); no hosted evidence`)
   } catch (error) {
     console.log(`Hosted: published snapshot unavailable (${error.message}); no hosted evidence`)
