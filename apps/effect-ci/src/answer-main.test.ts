@@ -114,7 +114,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
     /** Its run on the branch, made and not started yet. */
     made: (revision: string) => started(startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision, answered)),
     /** Artifacts tells the host of a push, some time after it. */
-    told: (revision: string, before: string) => dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: "refs/heads/feature", before, after: revision } }, environment, workflow, index, answered),
+    told: (revision: string, before: string, name = "feature") => dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, before, after: revision } }, environment, workflow, index, answered),
     byHand: async (revision: string, more: object = { force: true }) => execute({ id: `by-hand-${count++}`, params: { trigger: "remote", repository: url, ref: main, revision, ...more } as never }),
     hold: (revision: string, step = "ship") => { let reached = () => {}, release = (_fails = false) => {}; const at = new Promise<void>(resolve => { reached = resolve; }); holds.set(`${step} ${revision}`, { reached, until: new Promise(resolve => { release = (fails = false) => resolve(fails); }) }); return { reached: at, release }; },
     landRaw: async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision)); } };
@@ -393,6 +393,30 @@ test("a push that needed no run gets none when Artifacts tells of it after the n
   assert.equal(await queue(commit(three)), "answered");
   assert.ok("skipped" in late, JSON.stringify(late));
   assert.equal(created.length, runs, "no run for a push that was answered");
+});
+
+test("a push that needed no run on one branch is asked about again on another, which may have a step of its own", async () => {
+  const { commit, push, branch, told, created } = host({ shared: true }), first = commit({ "app.txt": "v2" }), readme = commit({ "app.txt": "v2", "README.md": "2" });
+  await push(commit());
+  await branch(first);
+  assert.equal(await branch(readme), "answered");
+  // Only Artifacts tells of this one.
+  assert.ok("instanceId" in await told(readme, first, "release"));
+  assert.equal(created.at(-1)!.params.revision, readme);
+});
+
+test("a push that needed no run on two branches gets none on either when Artifacts tells of them", async () => {
+  const { commit, push, branch, told, created } = host({ shared: true }), first = commit({ "app.txt": "v2" }), readme = commit({ "app.txt": "v2", "README.md": "2" });
+  await push(commit());
+  for (const name of ["feature", "release"]) {
+    await branch(name === "feature" ? first : commit({ "app.txt": "v2", "README.md": name }), name);
+    assert.equal(await branch(readme, name), "answered");
+  }
+  // The next push of each is there first.
+  for (const name of ["feature", "release"]) await branch(commit({ "app.txt": `v3 ${name}` }), name);
+  const runs = created.length;
+  for (const name of ["feature", "release"]) assert.ok("skipped" in await told(readme, first, name), name);
+  assert.equal(created.length, runs);
 });
 
 test("the queue takes a branch's pass past an older push's run that came to that check later: stopped, or still at it. One that failed counts", async t => {
