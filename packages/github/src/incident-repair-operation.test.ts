@@ -51,7 +51,8 @@ test("new incident identity persists before acknowledgement; old pilot digest ca
 test("concurrent claims allow one writer; uncertain completion retains completed receipt", async () => {
   const h = harness();
   const settled = await Promise.allSettled(Array.from({ length: 8 }, () => runIncidentRepair(h.store, h.read, h.propose)));
-  assert.equal(settled.filter(x => x.status === "fulfilled").length, 1);
+  // One that comes after the writer ended gets its result: a replay, not a second writer.
+  assert.equal(settled.filter(x => x.status === "fulfilled" && !x.value.replay).length, 1);
   assert.equal(h.counts().writes, 1);
   const lost = harness(undefined, true);
   await assert.rejects(runIncidentRepair(lost.store, lost.read, lost.propose));
