@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list" | "ci"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "cached" | "lost image" | "other">; stopAfter?: string; project?: import("../host-project.ts").HostProject; computer?: string; fail?: string;
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list" | "ci"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "earlier rule" | "cached" | "lost image" | "other">; stopAfter?: string; project?: import("../host-project.ts").HostProject; computer?: string; fail?: string;
   /** The project's files from now on, as its commit; how many runs are in progress, and the step that one waiting for approval did. */
   files?: Record<string, string>; running?: number | "unreadable"; waiting?: string;
   /** The projects that have pushed to the host. */
@@ -78,6 +78,8 @@ const theirs = {
   images: () => { kept.registry[`${account}/${name}-ci-images`] = ["latest"]; },
   // What this host's runs leave behind.
   runs: () => { kept.registry[`${account}/${name}-ci-images`] = ["built"]; const [{ id }] = listAt(`${A}/containers/applications`)!; add(`${A}/containers/snapshots`, { id: newId(), application_id: id }); },
+  // Its setup was from before the bucket's rule named the host.
+  "earlier rule": () => { for (const rule of kept[`${A}/r2/buckets/${name}-cache/lifecycle`].rules) rule.id = "expire-1-day"; },
   // The host's checks filled its task cache.
   cached: () => { kept[`${A}/r2/buckets/${name}-cache/objects`] = [{ key: "ns/a" }, { key: "ns/b" }]; },
   // An earlier version of the host's Worker started Containers from the first: its record lost it. Nothing says whose the second is.

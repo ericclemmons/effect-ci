@@ -56,8 +56,7 @@ export const hostThings = async (login: Login, host: string, record: HostRecord,
     // A binding is a name: someone may have made another bucket by it since. It counts only where the state has nothing better.
     if (!record.bucketRules.length && !record.tearingDown && workerIsOurs && worker!.bindings!.some(binding => binding.type === "r2_bucket" && binding.bucket_name === `${host}-cache`)) return true
     if (record.tearingDown?.bucket !== undefined && record.tearingDown.bucket === bucket?.creation_date) return true
-    const { rules = [] } = await get<{ rules?: ReadonlyArray<{ id?: string }> }>(`/r2/buckets/${host}-cache/lifecycle`) ?? {}
-    return rules.some(({ id }) => id !== undefined && [...record.bucketRules, ...record.ids.map(bucketRule)].includes(id))
+    return (await rulesOf(get, host)).some(id => [...record.bucketRules, ...record.ids.map(bucketRule)].includes(id))
   }
   // The host's runs push these, and only its Worker says so. A repository without images is as good as none.
   const images = registry(login.accountId, host), runImagesAreOurs = workerIsOurs || record.tearingDown !== undefined
@@ -87,6 +86,11 @@ export const workerContainers = async (login: Login, host: string): Promise<Host
   const own = new Set(namespaces.filter(({ script }) => script === host).map(({ id }) => id))
   return applications.filter(({ durable_objects }) => own.has(durable_objects?.namespace_id ?? "")).map(({ id, name }) => ({ id, name }))
 }
+
+const rulesOf = async (get: ReturnType<typeof reader>, host: string): Promise<ReadonlyArray<string>> =>
+  ((await get<{ rules?: ReadonlyArray<{ id?: string }> }>(`/r2/buckets/${host}-cache/lifecycle`))?.rules ?? []).flatMap(({ id }) => id === undefined ? [] : [id])
+/** The ids of the lifecycle rules the task cache's bucket has now. */
+export const cacheRules = (login: Login, host: string) => rulesOf(reader(login, `Could not look at the bucket ${host}-cache. ${nothingChanged("teardown")}`), host)
 
 /** The host's images that its record has lost: an earlier version of its Worker started Containers from them. Only for a Worker shown
  * to be the host's. The name alone is no proof: an image that no version names is left, and said to be. */

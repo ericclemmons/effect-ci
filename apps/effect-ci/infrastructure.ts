@@ -31,7 +31,7 @@ import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, mayEmptyBucket, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, workerImages, type App } from "./host-ownership.ts"
+import { appChanged, cacheRules, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, workerImages, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { secretForm, secretPrefix } from "./src/stored-secrets.ts"
@@ -558,7 +558,7 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
   const repositories = await images(), snapshots = await snapshotsOf(target, ids)
   const program = Effect.gen(function* () {
     const destroyPlan = Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" }), first = yield* destroyPlan
-    const plan = options.confirm && (yield* mayEmptyBucket(first, `${host}-cache`)) ? yield* destroyPlan : first
+    const plan = options.confirm && (yield* mayEmptyBucket(first, `${host}-cache`, () => cacheRules(login, host))) ? yield* destroyPlan : first
     // Actions (lookups, the agent env file) have nothing to delete: destroy only forgets their record.
     const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
       ...plan.actions.map(action => ({ action: "forget", resource: action.fqn })),
