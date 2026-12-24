@@ -130,14 +130,14 @@ history or notification records.
 
 `slackLayout: "status-thread"` keeps one parent summary: the workflow title,
 rotating current status/step, linked source/details and latest health graph.
-The final result retains that graph. No checklist or approval capability appears
-on the parent. The owned demo opts into this layout;
+The final result retains that graph. While a question waits, the parent
+also has it, with Approve and Reject; the answer or the end of the run takes both away. No
+checklist appears on the parent. The owned demo opts into this layout;
 other hosts keep their existing presentation unless they opt in.
 
-The first reply is a maintained Status/Step table with glyph-only status cells
-and full status text in its accessible fallback. Routine step updates do not
-create duplicate replies. Failures, warnings, approval controls and host evidence
-retain dedicated replies; table links appear when a reply exists.
+The thread gets one reply per finished step, with its time and how its question was
+answered. A host without Slack approvals configured asks in the step's reply instead.
+A host continuation's own controls stay in its reply.
 Dashboard and Preview stay beside the source link on the parent.
 Declared progress shows one segment per step and keeps the last completed step.
 
@@ -149,7 +149,7 @@ Durable Object records upload intent before allocation; lost acknowledgements
 never allocate another file. Unavailable snippets retain the inline fallback.
 No public file URL, new Slack scope or project-side credential is required.
 
-Each running step gets one maintained, non-broadcast reply containing only that
+Each reply is non-broadcast and contains only that
 step's status and evidence—no numbering or repeated workflow/source/details header.
 Host continuations
 can use `publish(key, presentation, threadKey)` to keep a review's graph,

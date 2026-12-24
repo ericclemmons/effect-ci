@@ -390,15 +390,20 @@ export const workflowEntrypoint = <A>(
     // Unknown checkpoint/POST acknowledgements must not post another root.
     // Additional providers still receive subsequent semantic snapshots.
     let presentationBlocked = false
+    // Slack kept refusing: nothing waits for it, until it takes a message again.
+    let slackRefusing = false
     const threadMessages = new Map<string, string>()
     const blockedThreads = new Set<string>()
     let latestThread: string | undefined
     const channels = options.notificationChannels?.(this.env, event.payload) ?? this.env
+    const slackAnswers = Boolean(this.env.SLACK_SIGNING_SECRET && this.env.SLACK_APP_ID && this.env.SLACK_TEAM_ID && this.env.SLACK_APPROVER_IDS && this.env.SLACK_CHANNEL_ID)
+    /** Whether a question is in the channel message, with its buttons. Otherwise its step's reply has it. */
+    const asksInChannel = slackAnswers && Boolean(this.env.EFFECT_CI_PUBLIC_URL && this.env.EFFECT_CI_API_TOKEN)
     const card = new RunCard({
       instanceId: event.instanceId,
       repository: github?.repositoryName ?? event.payload.repository,
       revision: event.payload.revision,
-      slackApprovalsEnabled: Boolean(this.env.SLACK_SIGNING_SECRET && this.env.SLACK_APP_ID && this.env.SLACK_TEAM_ID && this.env.SLACK_APPROVER_IDS && this.env.SLACK_CHANNEL_ID),
+      slackApprovalsEnabled: slackAnswers,
       ...(workflowDetailsUrl ? { detailsUrl: workflowDetailsUrl } : {}),
     }, { ...(options.slackCommandOutput === "failed" ? { failedCommandOutput: {
       redactValues: Object.values(this.env).filter((value): value is string => typeof value === "string"),
@@ -408,7 +413,7 @@ export const workflowEntrypoint = <A>(
       step.do(`notification-provider:${provider}:${key}`, {
         retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds",
       }, deliver))
-    const notify = (key: string, update: () => boolean, override?: { readonly text: string; readonly blocks: ReadonlyArray<SlackBlock> }, required = false, threadKey?: string): Promise<void> => {
+    const notify = (key: string, update: () => boolean, override?: { readonly text: string; readonly blocks: ReadonlyArray<SlackBlock> }, required = false, threadKey?: string, last = false): Promise<void> => {
       const delivery = notificationQueue.then(async () => {
         if (!update()) return
         const deliveries = await Effect.runPromise(Effect.gen(function*() {
@@ -425,7 +430,11 @@ export const workflowEntrypoint = <A>(
         }
         const policy = { retries: { limit: 0, delay: "1 second" }, timeout: "20 seconds" } as const
         const deliveryStep = async (name: string, deliver: () => Promise<NotificationResult>, observational = false): Promise<NotificationResult | undefined> => {
-          try { return await step.do(name, policy, deliver) }
+          try {
+            const result = await step.do(name, policy, deliver)
+            slackRefusing = result.slackThrottled ?? (result.slackMessageTs ? false : slackRefusing)
+            return result
+          }
           catch (error) {
             if (!observational) presentationBlocked = true
             if (required && !observational) throw new NotificationDeliveryUnavailable()
@@ -449,7 +458,7 @@ export const workflowEntrypoint = <A>(
           slackMessageTs,
           presentation.blocks,
           discordMessageId,
-          { privateImageValidation: required },
+          { privateImageValidation: required, once: slackRefusing && !last },
         )
         const result = await deliveryStep(`notification:${key}`, deliver)
         if (!result) return
@@ -461,8 +470,8 @@ export const workflowEntrypoint = <A>(
 
         if (result.failed && required) throw new NotificationDeliveryUnavailable()
         if (result.failed) {
-          // A root with no acknowledged identity is not safe to recreate later.
-          if ((channels.SLACK_BOT_TOKEN && !slackMessageTs) ||
+          // A root with no acknowledged identity is not safe to recreate later, unless Slack surely took none.
+          if ((channels.SLACK_BOT_TOKEN && !slackMessageTs && !result.slackThrottled) ||
               (channels.DISCORD_WEBHOOK_URL && !discordMessageId)) presentationBlocked = true
           console.warn("CI notification delivery failed; execution continues")
         }
@@ -471,7 +480,7 @@ export const workflowEntrypoint = <A>(
           const failed = () => { blockedThreads.add(threadKey); if (required) throw new NotificationDeliveryUnavailable() }
           if (blockedThreads.has(threadKey)) { failed(); return }
           const slack = { SLACK_BOT_TOKEN: channels.SLACK_BOT_TOKEN!, SLACK_CHANNEL_ID: channels.SLACK_CHANNEL_ID! }
-          let ts = threadMessages.get(threadKey)
+          let ts = threadMessages.get(threadKey), shown: string | undefined
           if (!ts) {
             // Establish a known reply before uploading an image frame or exposing a capability.
             // A lost post ACK blocks this step permanently; never repost it on a later update.
@@ -479,12 +488,14 @@ export const workflowEntrypoint = <A>(
               override ?? card.render({ onlyStep: threadKey })
             const posted = await deliveryStep(`notification:${key}:thread-post`, () => sendNotification(slack,
               initial.text, fetch, undefined, initial.blocks,
-              undefined, { slackThreadTs: slackMessageTs! }))
+              undefined, { slackThreadTs: slackMessageTs!, once: slackRefusing }))
+            if (posted?.slackThrottled && !required) return
             if (posted?.slackMessageTs === slackMessageTs && required)
               throw new Error("Host finalization thread identity mismatch")
             if (!posted || posted.failed || !posted.slackMessageTs || posted.slackMessageTs === slackMessageTs) { failed(); return }
             ts = posted.slackMessageTs
             threadMessages.set(threadKey, ts)
+            shown = JSON.stringify(initial)
           }
           const log = !override && card.commandLog(threadKey)
           if (log && options.slackCommandLog) {
@@ -496,8 +507,10 @@ export const workflowEntrypoint = <A>(
             } catch { /* journaled uncertainty retains inline output, never blocks the run */ }
           }
           const detail = override ?? card.render({ onlyStep: threadKey })
+          if (JSON.stringify(detail) === shown) return
           const updated = await deliveryStep(`notification:${key}:thread-update`, () => sendNotification(slack,
-            detail.text, fetch, ts, detail.blocks, undefined, { privateImageValidation: required }))
+            detail.text, fetch, ts, detail.blocks, undefined, { privateImageValidation: required, once: slackRefusing }))
+          if (updated?.slackThrottled && !required) return
           if (updated && !updated.failed && updated.slackMessageTs !== ts && required)
             throw new Error("Host finalization thread identity mismatch")
           if (!updated || updated.failed || updated.slackMessageTs !== ts) failed()
@@ -605,7 +618,7 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
+          }, undefined), workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,
@@ -629,12 +642,12 @@ export const workflowEntrypoint = <A>(
                 : runtimeEvent.type
           // Rebuild checklist state on replay and serialize concurrent edits.
           const threadKey = runtimeEvent.type === "step.command.failed" || runtimeEvent.type === "step.command.unavailable" ? runtimeEvent.stepId :
-            // Publish actual work, not the forecast. Subsequent status changes
-            // edit the same checkpointed reply rather than appending messages.
-            runtimeEvent.type === "step.status" && (!["planned", "queued", "skipped"].includes(runtimeEvent.status) || threadMessages.has(runtimeEvent.stepId)) ? runtimeEvent.stepId :
-            runtimeEvent.type === "approval.requested" || runtimeEvent.type === "approval.resolved" ? runtimeEvent.stepId : undefined
+            // One reply per step, once it has ended. What changes later edits it.
+            runtimeEvent.type === "step.status" && (["complete", "reused", "verified", "warning", "failed"].includes(runtimeEvent.status) || threadMessages.has(runtimeEvent.stepId)) ||
+            runtimeEvent.type === "approval.requested" && !asksInChannel ||
+            runtimeEvent.type === "approval.resolved" && threadMessages.has(runtimeEvent.stepId) ? runtimeEvent.stepId : undefined
           await notify(key, () => card.update(runtimeEvent), undefined, false,
-            threadKey ?? (runtimeEvent.type === "workflow.completed" ? latestThread : undefined))
+            threadKey, runtimeEvent.type === "workflow.completed")
         },
         output: "silent",
         ...(event.payload.trigger === "remote" && event.payload.force ? { force: true } : {}),
@@ -692,7 +705,7 @@ export const workflowEntrypoint = <A>(
       if (deferredCompletion) {
         if (!reporter?.isComplete) await reporter?.report(deferredCompletion)
         const completion = deferredCompletion
-        await notify("host-finalize:completed", () => card.update(completion))
+        await notify("host-finalize:completed", () => card.update(completion), undefined, false, undefined, true)
       }
       return options.executionEvidence ? { ...result.plan, evidence } : result.plan
     } catch (error) {
@@ -716,7 +729,7 @@ export const workflowEntrypoint = <A>(
         notificationQueue = notificationQueue.catch(() => undefined)
         // A distinct terminal update to a known message is safe; never re-create an unacknowledged root.
         if (slackMessageTs || discordMessageId) {
-          try { await notify("host-finalize:failed", () => card.update(failure), undefined, true, latestThread) } catch { /* retain original */ }
+          try { await notify("host-finalize:failed", () => card.update(failure), undefined, true, latestThread, true) } catch { /* retain original */ }
         }
       }
       if (deferredCompletion) {

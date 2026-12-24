@@ -18,10 +18,6 @@ export type StepAhead =
   /** An approval's title. It comes before the step that asks it. */
   | { readonly question: string }
 
-/** Whether a step is only a question that the workflow itself asks. */
-export const isOwnQuestion = (workflow: string, step: string): boolean =>
-  step.startsWith(`${workflow} approval`) && /^( \d+)?$/.test(step.slice(workflow.length + 9))
-
 /** What a notifier sees during a run. Read it with `RunEvent.$match` or `RunEvent.$is`. */
 export type RunEvent = Data.TaggedEnum<{
   Started: {

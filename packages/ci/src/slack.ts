@@ -2,7 +2,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
-import { isOwnQuestion, Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, type NotifierLayer } from "./notify.ts"
+import { Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, type NotifierLayer } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"
 
 /**
@@ -36,14 +36,22 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
     return result
   }
 
+  /** Whether Slack kept refusing: then nothing waits for it, until it takes a message again. */
+  let refusing = false
   /** Asked too often, Slack took nothing: the same is sent again, at most 3 times. A lost answer isn't, as that could double a message. */
   const send = async (...request: Parameters<typeof call>) => {
     for (let tries = 0; ; tries++) {
       try {
-        return await call(...request)
+        const taken = await call(...request)
+        refusing = false
+        return taken
       } catch (error) {
         const wait = throttled(error)
-        if (wait === undefined || wait > 5000 || tries === 3) throw error
+        if (wait === undefined) throw error
+        if (refusing || wait > 5000 || tries === 3) {
+          refusing = true
+          throw error
+        }
         await new Promise(resolve => setTimeout(resolve, wait))
       }
     }
@@ -84,6 +92,8 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
       card.add(event)
       const line = endedLine(event)
       if (line) ended.push(SlackCard.escape(line.slice(0, 500)))
+      // No later event makes up for the last one.
+      if (RunEvent.$is("Finished")(event)) refusing = false
       try {
         await show()
       } catch (error) {
@@ -116,7 +126,7 @@ const time = (ms: number): string => {
 const endedLine = (event: RunEvent): string | undefined => {
   if (RunEvent.$is("ApprovalResolved")(event))
     return `${SlackCard.plainSymbols[event.decision]} ${event.title} · ${event.decision}${event.actor ? ` by ${event.actor}` : ""}`
-  if (!RunEvent.$is("StepFinished")(event) || event.status === "skipped" || isOwnQuestion(event.workflow, event.step)) return undefined
+  if (!RunEvent.$is("StepFinished")(event) || event.status === "skipped" || SlackCard.isOwnQuestion(event.workflow, event.step)) return undefined
   const took = event.status === "replayed" ? "cached" : event.durationMs === undefined ? "" : time(event.durationMs)
   return `${SlackCard.plainSymbols[event.status === "failed" ? "failed" : "complete"]} ${event.step}${took ? ` · ${took}` : ""}`
 }
@@ -165,10 +175,10 @@ const runCard = () => {
             : { id: ahead.step, label: ahead.step, status: ahead.skipped ? "skipped" : "planned" }))
         },
         StepStarted: ({ step }) => {
-          if (!isOwnQuestion(workflow, step)) show(step, step, "running")
+          if (!SlackCard.isOwnQuestion(workflow, step)) show(step, step, "running")
         },
         StepFinished: ({ step, status }) => {
-          if (isOwnQuestion(workflow, step)) return
+          if (SlackCard.isOwnQuestion(workflow, step)) return
           show(step, step, status === "passed" ? "complete" : status === "replayed" ? "reused" : status)
           if (status !== "skipped") last = step
         },

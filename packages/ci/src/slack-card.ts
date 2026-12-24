@@ -1,7 +1,7 @@
 // The Slack run card both Slack integrations draw: the run's progress and where
-// it came from, and any approval buttons. Both keep one message in the channel and the steps
-// in its thread. `effect-ci/slack` has the buttons in the channel message; the hosted GitHub
-// app (packages/github-cloudflare/src/run-card.ts) has them in the thread.
+// it came from, and any approval buttons: `effect-ci/slack` and the hosted GitHub app
+// (packages/github-cloudflare/src/run-card.ts). Both keep one message in the channel, with a
+// question and its buttons while it waits, and the steps in its thread.
 
 export type SlackBlock = Readonly<Record<string, unknown>>
 export type CardPhase = "running" | "waiting" | "success" | "failure"
@@ -19,6 +19,10 @@ export const plainSymbols: Record<CardStatus, string> = { planned: "∗", queued
 export const finished: ReadonlySet<string> = new Set(["complete", "reused", "verified", "warning", "failed", "skipped", "approved", "rejected"])
 
 export const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+
+/** Whether a step is only a question that the workflow itself asks. */
+export const isOwnQuestion = (workflow: string, step: string): boolean =>
+  step.startsWith(`${workflow} approval`) && /^( \d+)?$/.test(step.slice(workflow.length + 9))
 
 /** Only https links without credentials; anything else stays plain text. */
 export const safeUrl = (value: string | undefined): string | undefined => {
