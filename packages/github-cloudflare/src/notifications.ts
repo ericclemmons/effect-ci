@@ -16,6 +16,10 @@ export interface NotificationResult {
   readonly delivered: number
   readonly failed: number
   readonly slackMessageTs?: string
+  /** Its channel's id, which a change of the message needs: Slack takes a name only for a new one. */
+  readonly slackChannel?: string
+  /** Slack's own code for a refusal, such as `not_in_channel`. */
+  readonly slackError?: string
   readonly discordMessageId?: string
   /** Host-only bounded metadata, never upstream error text. */
   readonly slackFailure?: "invalid_blocks" | "rejected" | "http" | "transport" | "invalid-ack"
@@ -96,6 +100,8 @@ export const sendNotification = async (
       : undefined },
   ] as const
   let messageTs: string | undefined
+  let messageChannel: string | undefined
+  let slackError: string | undefined
   let messageId: string | undefined
   let slackFailure: NotificationResult["slackFailure"]
   let imageRetries = 0
@@ -139,7 +145,7 @@ export const sendNotification = async (
       const imageUpdate = options.privateImageValidation && entry.provider === "slack-bot" && Boolean(slackMessageTs) &&
         blocks?.some(block => block.type === "image" && block.slack_file)
       let response: Response
-      let slackBody: { ok?: boolean; ts?: string; error?: string } | undefined
+      let slackBody: { ok?: boolean; ts?: string; channel?: string; error?: string } | undefined
       for (let attempt = 0; ; attempt++) {
         throttled = false
         response = await transport(url, { ...request, signal: AbortSignal.timeout(10_000) })
@@ -164,9 +170,11 @@ export const sendNotification = async (
       if (entry.provider === "slack-bot") {
         if (slackBody?.ok !== true || typeof slackBody.ts !== "string") {
           slackFailure = slackBody?.ok === false ? slackBody.error === "invalid_blocks" ? "invalid_blocks" : "rejected" : "invalid-ack"
+          if (typeof slackBody?.error === "string" && /^[a-z_]{1,60}$/.test(slackBody.error)) slackError = slackBody.error
           return false
         }
         messageTs = slackBody.ts
+        if (typeof slackBody.channel === "string") messageChannel = slackBody.channel
 
         return true
       }
@@ -191,6 +199,8 @@ export const sendNotification = async (
     delivered: results.filter(Boolean).length,
     failed: results.filter((ok) => !ok).length,
     ...(messageTs ? { slackMessageTs: messageTs } : {}),
+    ...(messageChannel ? { slackChannel: messageChannel } : {}),
+    ...(slackError ? { slackError } : {}),
     ...(messageId ? { discordMessageId: messageId } : {}),
     ...(options.privateImageValidation && slackFailure ? { slackFailure } : {}),
     ...(throttled ? { slackThrottled: true as const } : {}),

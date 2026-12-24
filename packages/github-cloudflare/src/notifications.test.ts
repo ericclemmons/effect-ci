@@ -68,7 +68,7 @@ test("Slack asked too often gets the same again, at most twice, and never after 
 test("Slack HTTP 200 with an API error is not reported as delivered", async () => {
   const transport = (async () => Response.json({ ok: false, error: "not_in_channel" })) as typeof fetch
   const result = await sendNotification({ SLACK_BOT_TOKEN: "test-token", SLACK_CHANNEL_ID: "C123" }, "deploy", transport)
-  assert.deepEqual(result, { delivered: 0, failed: 1 })
+  assert.deepEqual(result, { delivered: 0, failed: 1, slackError: "not_in_channel" })
   assert.equal(hasNotificationChannels({ SLACK_BOT_TOKEN: "test-token" }), false)
 })
 

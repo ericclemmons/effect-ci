@@ -387,9 +387,9 @@ test("effect-ci push in a terminal: an answer from elsewhere closes its prompt a
       cliNode, bin, "push", "--format=text"], { command: "python3", env, onOutput: (output, child) => {
       const prompts = output.split("[y/n, Enter to answer later]").length - 1, url = output.match(/Run: (\S+)/)?.[1];
       // Both questions are out before the first one is answered.
-      if (prompts === 1 && !elsewhere && url && output.includes("Tell them?")) {
+      if (prompts === 1 && !elsewhere && url) {
         elsewhere = true;
-        void fetch(`${url}/approvals/deploy-request`, { method: "POST", body: JSON.stringify({ decision }) });
+        setTimeout(() => void fetch(`${url}/approvals/deploy-request`, { method: "POST", body: JSON.stringify({ decision }) }), 500);
       }
       // A yes to the first question, just after its prompt closed: it never answers the second one.
       if (!late && output.includes("Approved by ada")) { late = true; setTimeout(() => child.stdin.write("y\n"), 150); }
@@ -406,7 +406,8 @@ test("effect-ci push in a terminal: an answer from elsewhere closes its prompt a
       assert.deepEqual(decisions.map(({ path }) => path.split("/").at(-1)), ["deploy-request", "announce1-request"]);
       assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }, { decision: "rejected" }]);
     } else {
-      assert.match(shown, /Tell them\?[^]*Enter to answer later\] \nremote: effect-ci: [^]*✗ release \w{7}: checks failed/, shown);
+      assert.doesNotMatch(shown, /Tell them/, "the run ended, so nobody can answer it any more");
+      assert.match(shown, /Enter to answer later\] \nremote: effect-ci: [^]*✗ release \w{7}: checks failed/, shown);
       assert.doesNotMatch(shown, /Approved by/, shown);
     }
   }

@@ -55,7 +55,7 @@ import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { before, commandPrinted, givenAnswers, grantedSecrets, uncached } from "./uncached.ts"
+import { before, commandPrinted, givenAnswers, grantedSecrets, slackChannel, uncached } from "./uncached.ts"
 import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
 import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
@@ -1000,7 +1000,9 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
     const store = yield* SecretStore, absent = store.absent?.(name)
     // The host's own, beside its deploy token: no secret, so compared like the host's other names.
     if (name === "CLOUDFLARE_ACCOUNT_ID" && ownAccount(store)) return yield* bindInput(scope, name)
-    if (absent === "withheld") return yield* Effect.fail(new SecretError(name, `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
+    if (absent === "withheld") return yield* Effect.fail(new SecretError(name, name === "SLACK_BOT_TOKEN"
+      ? "SLACK_BOT_TOKEN is the host's own: it posts the run's questions to Slack with it, and no step gets it."
+      : `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
     if (mayBeUnset) runtime.readEvent(scope.stepId, `${EventInputs.whetherSet}${name}`)
     if (absent === "unset") return mayBeUnset ? undefined
       : yield* Effect.fail(new SecretError(name, `${notSet(name)}, or write CI.optional(CI.env("${name}")) if the step works without it.`))
@@ -4436,7 +4438,7 @@ const interpret = <A>(
     const report = makeEventEmitter(options.onEvent, options.observers)
     // Notifiers are presentation: planning never posts, and delivery follows required reporting.
     const notifiers = mode === "execute"
-      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope, {
+      ? yield* makeNotifiers(notifiersOf(workflowDefinition).filter(layer => !onHost() || !(slackChannel in layer)), { resolve: secrets.resolve }, yield* Effect.scope, {
         ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
         ...(event.sha ? { revision: event.sha } : {}),
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),

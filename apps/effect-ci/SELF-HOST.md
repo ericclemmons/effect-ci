@@ -731,6 +731,44 @@ Two more Worker secrets are for the host itself, not for steps. Setup keeps them
 | `EFFECT_CI_EVENTS_SECRET` | Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Set by `ci setup` when it is in its environment. The host puts it in requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
+## Set up Slack
+
+Each question a run asks becomes one message in your channel:
+
+```text
+Ship to production?
+3 commits since the last deploy
+[Review]
+shop · main · 99e6ae4
+```
+
+**Review** opens the run's page on your host, where a person approves or rejects. The message then says
+`Approved by ada@example.com`, wherever the answer came from.
+
+1. [Create a Slack app](https://api.slack.com/apps) **From scratch**. Under **OAuth & Permissions**, add the bot scope
+   `chat:write` and install the app.
+2. Invite it to the channel: `/invite @your-app`.
+3. Give your host the bot token, which starts with `xoxb-`:
+
+   ```sh
+   ci secrets set SLACK_BOT_TOKEN --host slack.com
+   ```
+
+4. Name the channel in `.agents/ci.ts`:
+
+   ```ts
+   import * as Slack from "effect-ci/slack"
+
+   export default CI.workflow("ci", function* () {
+     // …
+   }).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))
+   ```
+
+- Nobody can answer in Slack itself. The run's page asks for a sign-in to your host.
+- If Slack takes no message, the run still waits, and the push says why, such as `not_in_channel`.
+- The token is for the host: a step that asks for `SLACK_BOT_TOKEN` gets nothing. Only a deploy step whose
+  Cloudflare token may change Workers could reach it, like every secret of the host.
+
 ## The workspace image
 
 Runs use [`cloudflare/debian-trixie`](https://developers.cloudflare.com/containers/guides/image-management/#use-the-cloudflare-managed-image),

@@ -13,6 +13,9 @@ export const before: unique symbol = Symbol("effect-ci/before")
 /** What a command a host program runs printed, once it passed: a host reads its own commands' words there. */
 export const commandPrinted: unique symbol = Symbol("effect-ci/commandPrinted")
 
+/** On a `Slack.layer`, and on an approval request the host asks for it: the channel. By name, as a project may load its layer from another copy. */
+export const slackChannel: unique symbol = Symbol.for("effect-ci/slackChannel")
+
 /** On an approval request: the machine that asked is kept for a while, so a quick answer goes on in it. */
 export const heldApproval: unique symbol = Symbol("effect-ci/heldApproval")
 export interface HeldApproval {

@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import { Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, type NotifierLayer } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"
+import { slackChannel } from "./uncached.ts"
 
 /**
  * Posts each run to a Slack channel as one message that updates in place: the
@@ -12,8 +13,9 @@ import * as SlackCard from "./slack-card.ts"
  * finishes, with its time.
  * Reads the bot token from the secret `SLACK_BOT_TOKEN`; the bot needs
  * `chat:write` and must be in the channel.
+ * A push to your own host posts one message for each question instead, with a button to the run's page.
  */
-export const layer = (options: { readonly channel: string }): NotifierLayer => Layer.effect(Notifier, Effect.gen(function* () {
+export const layer = (options: { readonly channel: string }): NotifierLayer => Object.assign(Layer.effect(Notifier, Effect.gen(function* () {
   const secrets = yield* NotifierSecrets
   const token = yield* secrets.resolve("SLACK_BOT_TOKEN").pipe(
     Effect.filterOrFail((value) => Redacted.value(value) !== ""),
@@ -104,7 +106,7 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
       if (RunEvent.$is("Finished")(event)) await replying
     }),
   }
-}))
+})), { [slackChannel]: options.channel })
 
 class SlackRefused extends Data.TaggedError("SlackRefused")<{
   readonly message: string

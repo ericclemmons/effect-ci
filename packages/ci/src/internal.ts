@@ -21,12 +21,13 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { before, commandPrinted, givenAnswers, grantedSecrets, heldApproval, uncached, type HeldApproval } from "./uncached.ts"
+export { before, commandPrinted, givenAnswers, grantedSecrets, heldApproval, slackChannel, uncached, type HeldApproval } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics, namesFailure, ownExitCode, plainText, unprefixed } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
 export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"
+import { slackChannel } from "./uncached.ts"
 /** The Slack run card the hosted GitHub app and effect-ci/slack share. */
 export { SlackCard }
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
@@ -526,6 +527,9 @@ export const workflowDefinitions = new WeakSet<object>()
 /** The notifier layers each workflow was given with `CI.provide`. */
 export const workflowNotifiers = new WeakMap<object, ReadonlyArray<NotifierLayer>>()
 
+/** The channel of a workflow's `Slack.layer`. A host posts its questions there itself: its steps have no token. */
+export const slackChannelOf = (workflow: Workflow<unknown>): string | undefined =>
+  notifiersOf(workflow).map(layer => (layer as NotifierLayer & { readonly [slackChannel]?: string })[slackChannel]).find(Boolean)
 export const notifiersOf = (workflow: Workflow<unknown>): ReadonlyArray<NotifierLayer> =>
   workflowNotifiers.get(workflow) ?? []
 

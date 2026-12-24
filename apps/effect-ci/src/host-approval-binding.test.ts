@@ -33,4 +33,5 @@ test("F4: only a request with its key is asked; an unbound request or bare error
   assert.equal(approvalRequestOf(failure("[CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy")), undefined, "bare error");
   assert.deepEqual(approvalRequestOf(failure(line({ stepId: "deploy", title: "Deploy?", summary: "s", key: shown.key }))),
     { stepId: "deploy", title: "Deploy?", summary: "s", key: shown.key });
+  assert.equal(approvalRequestOf(failure(line({ stepId: "deploy", title: "Deploy?", key: shown.key, slack: "#deploys" })))?.slack, "#deploys");
 });

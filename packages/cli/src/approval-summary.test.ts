@@ -51,6 +51,23 @@ test("a hosted run reports its request for the host to ask, with no CI_APPROVAL_
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test("a hosted run names the channel its workflow's Slack.layer posts to, for the host to ask there, and doesn't ask for the token", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-approval-slack-"))
+  try {
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)}
+      import * as Slack from ${JSON.stringify(fileURLToPath(new URL("../../ci/src/slack.ts", import.meta.url)))}
+      const ship = CI.step("ship", function* () { yield* (yield* CI.Approval).request({ title: "Ship it?" }) })
+      export default CI.workflow("ship", function* () { yield* ship }).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`)
+    const hosted = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts"), "--format=text"],
+      { cwd: root, encoding: "utf8", timeout: 30000, env: { ...process.env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", SLACK_BOT_TOKEN: "",
+        EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_HOST_WORKSPACE: "1" } })
+    assert.equal(hosted.status, 4, hosted.stderr)
+    const line = hosted.stderr.split("\n").find(line => line.startsWith(CIInternal.approvalRequestMarker))!
+    assert.equal(JSON.parse(line.slice(CIInternal.approvalRequestMarker.length)).slack, "#deploys")
+    assert.doesNotMatch(hosted.stderr + hosted.stdout, /SLACK_BOT_TOKEN/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test("the agent hint, a pushed run's prompt and its answer line need no summary", () => {
   assert.equal(agentApprovalHint({ stepId: "deploy", title: "Ship it?", summary: "" }, "ci run").split("\n")[1]?.startsWith("🤖"), true)
   const line = `${CIInternal.pushApprovalMarker}${JSON.stringify({ requestId: "r1", stepId: "deploy", title: "Ship it?", summary: "",

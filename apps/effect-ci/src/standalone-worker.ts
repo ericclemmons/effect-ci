@@ -28,7 +28,7 @@ import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, rep
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
-import { handedSecrets, hostSecrets } from "./host-secrets.ts";
+import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
 import { SshAsk, sshKey, sshOf, sshRunId, sshStep, type SshStarted } from "./ssh.ts";
 import { storedSecrets } from "./stored-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
@@ -982,6 +982,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
+    slackToken: environment => slackToken(environment),
     // Whoever asked for a `ci ssh` run follows it; nobody else needs to hear of it.
     notificationChannels: (environment, parameters) => sshOf(parameters) ? {} : environment,
     slackCommandOutput: "failed",

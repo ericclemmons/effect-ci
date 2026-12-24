@@ -191,6 +191,12 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     shown++
     lines.push(line)
   }
+  /** A question's lines, until the marker after them: the prompt of an earlier question may be open. */
+  let question: string[] | undefined
+  const showQuestion = () => {
+    for (const segment of question ?? []) { if (show) process.stderr.write(segment); shown++ }
+    question = undefined
+  }
   let answering: Promise<unknown> = Promise.resolve()
   let unanswered = 0
   let shown = 0
@@ -217,6 +223,13 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     }
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
+      if (line?.startsWith("⏸ Approval requested: ")) { showQuestion(); question = [] }
+      if (question && line !== undefined && /^(?:⏸| {2})/.test(line)) {
+        question.push(segment)
+        lines.push(line)
+        return reader?.line(line)
+      }
+      showQuestion()
       // The waterfall says it (index.ts).
       if (show && !(line?.startsWith("CI ") && clock.checks())) process.stderr.write(segment)
       shown++
@@ -225,9 +238,12 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     }
     // By its route, which names the run: a request id names only the workflow and step, so a branch's
     // run and main's run of the same step share it.
-    if (approvals.some(({ url }) => url === approval.url)) return
+    if (approvals.some(({ url }) => url === approval.url)) return showQuestion()
     approvals.push(approval)
-    if (!onApproval || approval.left) return
+    if (!onApproval || approval.left) return showQuestion()
+    // One question at a time: `onApproval` shows a waiting one at its turn, never on another's open prompt.
+    if (unanswered) question = undefined
+    else showQuestion()
     const waited = unanswered++ > 0
     const introduced = shown
     const here: { readonly ends: AbortController; typed?: true; said?: string } = { ends: new AbortController() }
@@ -257,6 +273,7 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
   child.on("error", error => { void trace?.close(); reject(error) })
   child.on("close", async status => {
     if (buffer) read(buffer)
+    showQuestion()
     stop.abort()
     await trace?.close()
     const times = clock.times(before), checks = clock.checks()

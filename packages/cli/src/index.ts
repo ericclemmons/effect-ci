@@ -1230,7 +1230,7 @@ const localCheckout = (root: string): { readonly ref?: string; readonly sha?: st
 /** Someone said what started this: the plan is of that event alone. */
 const eventGiven = () => { const started = CIInternal.startedWith(); return !!(started.EFFECT_CI_EVENT ?? started.GITHUB_EVENT_NAME ?? started.GITHUB_REF) }
 
-const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boolean, source: CI.SourceService = {
+const defaultLocalOptions = (root: string, format: OutputFormat, notified: CI.Workflow<unknown>, source: CI.SourceService = {
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
@@ -1254,7 +1254,7 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
   let links: Promise<LocalApprovalLinks> | undefined
   const approval = environmentApprovalHandler(started, prompt,
     ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "),
-    notifies && (prompt || started.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(started) : undefined)
+    CIInternal.notifiersOf(notified).length > 0 && (prompt || started.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(started) : undefined, CIInternal.slackChannelOf(notified))
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
@@ -1530,7 +1530,7 @@ export const main = async (
       : typeof program.local === "function"
       ? program.local({ root, workflowPath })
       : program.local ?? {}
-    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
+    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, selected, overrides.source), ...overrides }
     if (invocation.command === "run" && CIInternal.onHost())
       only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(CIInternal.pipedStep(program.steps?.[invocation.targets[0]!]) ?? program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
     // Before any step's code runs, also to find the step by its id.
