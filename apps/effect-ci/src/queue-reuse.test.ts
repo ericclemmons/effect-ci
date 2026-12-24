@@ -1150,6 +1150,23 @@ export default CI.on({ MergeQueue: checks, Push: function* ({ branch }) { yield*
   assert.deepEqual(await land(squash), ["deploy"]);
 });
 
+// A Container's size is no input: what passed in one counts in another. Any other layer is.
+const layered = (each: string) => `import * as Effect from "effect/Effect"\nimport * as Layer from "effect/Layer"\nimport * as Context from "effect/Context"
+const Target = Context.Reference("t", { defaultValue: () => "none" }), size = Effect.provide(CI.container({ memory: "8 GiB" }))
+const build = CI.step("build", function* () { yield* (yield* CI.workspace).exec("echo " + (yield* Target)) })\n${each}\n`;
+for (const [how, each, again] of [
+  ["around a step", "export default CI.on({ Push: () => build.pipe(size), MergeQueue: () => build.pipe(size) })", false],
+  ["around an exported step", "export const sized = build.pipe(size)\nexport default CI.on({ Push: () => sized, MergeQueue: () => sized })", false],
+  ["around a group", "export default CI.on({ Push: () => CI.all([build]).pipe(size), MergeQueue: () => CI.all([build]).pipe(size) })", false],
+  ["in the queue only", "export default CI.on({ Push: () => build, MergeQueue: () => build.pipe(size) })", false],
+  ["beside a layer the step uses", "const live = Effect.provide(Layer.succeed(Target, 'live'))\nexport default CI.on({ Push: () => build.pipe(size, live), MergeQueue: () => build.pipe(size, live) })", true],
+] as const) test(`a Container's size ${how}: the queue ${again ? "runs the check, for the layer" : "and main take the branch's pass"}`, async t => {
+  const { commit, push, queue, land } = realProject(t, layered(each)), landed = commit(tree);
+  assert.deepEqual(await push("feature", commit(tree)), ["build"]);
+  assert.deepEqual(await queue(landed), again ? ["build"] : []);
+  if (!again) assert.deepEqual(await land(landed), []);
+});
+
 test("what the handler hands to a step counts: the queue runs it again, with its own value", async t => {
   const { commit, push, queue, said } = realProject(t, `let target = "none"
 const choose = (branch: string) => { target = branch }

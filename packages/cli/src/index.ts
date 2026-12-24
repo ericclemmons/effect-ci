@@ -112,7 +112,8 @@ type Target = Effect.Effect<unknown, unknown, any> | CI.Workflow<unknown>
 const runTargets = (steps: Program["steps"]): Readonly<Record<string, Target>> =>
   Object.fromEntries(
     Object.entries(steps ?? {}).flatMap(([name, value]): Array<[string, Target]> =>
-      CIInternal.isStep(value) || (name !== "default" && CIInternal.isWorkflow(value)) ? [[name, value]] : []),
+      CIInternal.isStep(value) || (name !== "default" && CIInternal.isWorkflow(value)) ? [[name, value]] :
+        CIInternal.pipedStep(value) ? [[name, value as Target]] : []),
   )
 
 const agentEnvironment = await determineAgent().catch(() => ({ isAgent: false }))
@@ -1499,7 +1500,7 @@ export const main = async (
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
     if (invocation.command === "run" && CIInternal.onHost())
-      only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
+      only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(CIInternal.pipedStep(program.steps?.[invocation.targets[0]!]) ?? program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
     // Before any step's code runs, also to find the step by its id.
     const brought = invocation.command === "run" && CIInternal.onHost() ? broughtStep(cacheRoot(root), CIInternal.startedWith()) : undefined
     const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, invocation.loaded, workflowPath, configured)
@@ -1515,7 +1516,7 @@ export const main = async (
     // On a host each check is a run of its own, and the push says how all of them went.
     const onHost = CIInternal.onHost(), followed = invocation.command === "run" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
     if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost,
-      Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(step ?? {}); return id ? [[name, id]] : [] })))
+      Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(CIInternal.pipedStep(step) ?? step ?? {}); return id ? [[name, id]] : [] })))
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, CIInternal.startsBody(workflow.effect).pipe(
       Effect.provideService(ProjectChecks, isolate.service),

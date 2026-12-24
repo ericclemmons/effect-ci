@@ -379,7 +379,7 @@ export class ArtifactsPushWorkflow extends WorkflowEntrypoint<Environment, unkno
   }
 }
 
-/** 4 vCPU (GitHub `ubuntu-latest` parity), 4 GiB, 10 GB; a step's `memory` raises it. */
+/** 4 vCPU (GitHub `ubuntu-latest` parity), 4 GiB, 10 GB; `CI.container` around a step changes it. */
 export const hostInstance: Cloudflare.ContainerInstance = { vcpu: 4, memoryMib: 4096, diskMb: 10_000 };
 const instance = (environment: Environment): Cloudflare.ContainerInstance =>
   instanceTypes.includes(environment.EFFECT_CI_INSTANCE_TYPE as InstanceType)
@@ -754,8 +754,8 @@ const startAhead = async (environment: Environment, exports: unknown, parameters
   const free = (await Promise.all(checks.map(async check => await budget.acquireAhead(instanceId, check.stepId, aheadMs).catch(failed(check.stepId)) ? [check] : []))).flat();
   for (const { stepId } of checks) if (!free.some(check => check.stepId === stepId)) console.info("[phase] started ahead", { run: instanceId, check: stepId, slot: false, ms: Date.now() - started });
   if (!free.length) return;
-  const starts = free.map(({ stepId, memory }) => {
-    const ahead = Cloudflare.checkAhead(workspaces(exports), { workspaceId, repository: parameters.repository, revision: parameters.revision, stepId, container, keepMs: aheadMs, ...(memory ? { memory } : {}) });
+  const starts = free.map(({ stepId, container: size }) => {
+    const ahead = Cloudflare.checkAhead(workspaces(exports), { workspaceId, repository: parameters.repository, revision: parameters.revision, stepId, container, keepMs: aheadMs, ...(size ? { size } : {}) });
     return { ...ahead, stepId, up: ahead.start().then(() => true, error => { failed(stepId)(error); return false; }) };
   });
   const checkOut = (token: string | undefined) => Promise.all(starts.map(async ({ stepId, up, checkout }) => {

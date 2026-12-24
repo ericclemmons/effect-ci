@@ -46,6 +46,8 @@ export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, 
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 export { givenSteps, startsBody } from "./given-services.ts"
 
+/** What came of piping a step (`deploy.pipe(Effect.provide(…))`), with that step and what it was piped through. */
+export const pipedSteps = new WeakMap<object, { readonly step: object; readonly through: ReadonlyArray<(self: unknown) => unknown> }>()
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
 /** `inline`: the workflow makes it while it runs, so it may hold what an earlier step returned. */
@@ -71,6 +73,9 @@ export const checkExit = { own: 105, needed: 106, prerequisite: 107 } as const
 /** How long a host lets the workflow's code take to plan. */
 export const PlanLimit = Context.Reference<number>("@effect-ci/PlanLimit", { defaultValue: () => 60_000 })
 export const StepsNeeded = Context.Reference<{ readonly ids: ReadonlyArray<string>; readonly failed: () => void }>("@effect-ci/StepsNeeded", { defaultValue: () => ({ ids: [], failed: () => {} }) })
+/** The step an export pipes through something. */
+export const pipedStep = (value: unknown): Effect.Effect<unknown, unknown, any> | undefined =>
+  typeof value === "object" && value !== null ? pipedSteps.get(value)?.step as Effect.Effect<unknown, unknown, any> | undefined : undefined
 /** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
 export const exportNames = new WeakMap<object, string>()
 /** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */
@@ -738,12 +743,11 @@ export const formatPlan = (plan: WorkflowPlan): string => {
   return lines.join("\n")
 }
 
-/** Smallest and largest `memory` a step may ask for, in MiB. */
+/** Smallest and largest memory a Container may be asked for with, in MiB. */
 export const memoryLimits = { min: 1024, max: 12288 } as const
 
-/** A step's `memory` in MiB, within `memoryLimits`; undefined when it asks for none. */
-export const memoryMib = (memory: `${number} GiB` | undefined): number | undefined => {
-  if (memory === undefined) return undefined
+/** `memory` in MiB, within `memoryLimits`. */
+export const memoryMib = (memory: `${number} GiB`): number => {
   const match = /^(\d+(?:\.\d+)?) GiB$/.exec(memory)
   if (!match) throw new Error(`memory must look like "4 GiB", not ${JSON.stringify(memory)}`)
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))
