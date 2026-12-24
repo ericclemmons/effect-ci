@@ -96,6 +96,7 @@ failed one `× <step>  <time>  failed`.
   Other reasons for it: `same-commit`, `commit-id-only`, `previously-approved`.
   No `steps` at all: the host didn't say what its checks did.
 - `checkout`: the step only checked the code out. It isn't among the steps that `ran` in the summary, and never the `longest`, however long it took.
+- `image`: no step of the project's. The host built the project's own image (`CI.image`) first, and `ci profile` has its stages in `calls`.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,

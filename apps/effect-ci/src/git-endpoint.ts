@@ -21,6 +21,7 @@ import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
+import { imageProgress } from "./image-build.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
 const zero = "0".repeat(40);
@@ -187,6 +188,8 @@ export interface GitHost {
   readonly containerWaitMs?: number;
   /** What this push's runs did, as it follows them. */
   readonly ran?: RunSteps;
+  /** What the runs a push follows do right now, for when there is nothing new to say. */
+  readonly doing?: Set<() => string | undefined>;
   /** The pusher is a `ci push` that wants to know what this push did here. */
   readonly tellCalls?: boolean;
   /** Nobody watches this push in a terminal, as when an agent pushes: Git asks for `quiet` then. Its reader may see
@@ -417,7 +420,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
 }): Promise<Response> {
   const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
-  const ran = new RunSteps(), context = { ...given, ran, unwatched: capabilities.includes("quiet"), last: [] as string[] };
+  const ran = new RunSteps(), doing = new Set<() => string | undefined>(), context = { ...given, ran, doing, unwatched: capabilities.includes("quiet"), last: [] as string[] };
   const { repo, defaultBranch } = context;
   if (!updates.length) return receivedNothing();
   const protectedRef = `refs/heads/${defaultBranch}`;
@@ -564,7 +567,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   }
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const quiet = keepalive(line => controller.enqueue(band(2, encoder.encode(`effect-ci: ${line}\n`), sideBand)));
+      const quiet = keepalive(line => controller.enqueue(band(2, encoder.encode(`effect-ci: ${line}\n`), sideBand)), keepaliveEvery, () => Date.now(), () => [...doing].map(what => what()).find(Boolean));
       try { await finish(quiet.progress); }
       finally {
         quiet.stop();
@@ -581,14 +584,14 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
 export const keepaliveEvery = 30_000;
 
 /** Progress that says "still running" whenever nothing else was said for `every` ms. */
-export const keepalive = (write: (line: string) => void, every = keepaliveEvery, now = () => Date.now()) => {
+export const keepalive = (write: (line: string) => void, every = keepaliveEvery, now = () => Date.now(), doing: () => string | undefined = () => undefined) => {
   const started = now();
   let last = started;
   const progress = (line: string) => { last = now(); write(line); };
   const timer = setInterval(() => {
     if (now() - last < every) return;
     const seconds = Math.round((now() - started) / 1000);
-    progress(`still running (${seconds >= 60 ? `${Math.floor(seconds / 60)}m${seconds % 60 ? `${seconds % 60}s` : ""}` : `${seconds}s`})`);
+    progress(doing() ?? `still running (${seconds >= 60 ? `${Math.floor(seconds / 60)}m${seconds % 60 ? `${seconds % 60}s` : ""}` : `${seconds}s`})`);
   }, Math.max(1, Math.floor(every / 3)));
   return { progress, stop: () => clearInterval(timer) };
 };
@@ -698,6 +701,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   // Asked once each time the run goes quiet after an event, not on a timer.
   let news = true;
   using waits = containerWaits(progress, context.containerWaitMs);
+  using image = imageProgress(progress, context.containerWaitMs);
+  context.doing?.add(image.still);
   /** How the run ended, once its events say so. */
   let ended: RunEvent | undefined;
   /** Its questions, and their answers. */
@@ -749,6 +754,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
         waits.saw(event);
+        image.saw(event as Parameters<typeof image.saw>[0]);
         context.ran?.saw(instanceId, event);
         if (/^workflow_(completed|errored|terminated)$/.test(event.type ?? "")) ended = event;
         if (typeof event.stepName === "string" && event.stepName.startsWith("approval:")) questions.push(event);
@@ -794,6 +800,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     if (signal?.aborted || silent > 5) break;
     if (outcome !== "running") {
       waits.stop();
+      image.stop();
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
       // Right after a run's end, its first event can take more than 2 s.

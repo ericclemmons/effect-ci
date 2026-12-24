@@ -2,6 +2,7 @@
  * (`/runs/<id>/events`). One row per phase: the checkout, the plan, and each
  * check, split into its preparation (every command before its last: the
  * Container's start, clone and install) and its own command (the last). */
+import { ImageBuilds, imageStageOf, newImage } from "@effect-ci/app/image-build"
 import { installEnd } from "@effect-ci/app/run-steps"
 
 export interface RunEvent {
@@ -196,8 +197,12 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
     const at = (type: string) => events.find(event => event.type === type)?.timestamp
     const queued = at("workflow_queued"), begun = at("workflow_running") ?? at("workflow_started")
     if (queued !== undefined && begun !== undefined) steps.push({ runId, lane: "run", where: "workflow", name: "workflow.create → started", startMs: queued - t0, endMs: begun - t0 })
+    // The project's own image, by its stages: the many steps in them say no more.
+    const images = new ImageBuilds()
+    for (const event of events) images.saw(event)
+    for (const { stage, name, start, end = to } of images.take()?.stages ?? []) steps.push({ runId, lane: newImage, where: stage === "ready" ? "step.do" : "exec", name, startMs: start - t0, endMs: end - t0 })
     for (const { type, stepName, timestamp, output } of events) {
-      if (!stepName) continue
+      if (!stepName || imageStageOf(stepName)) continue
       if (/^(step|wait|sleep)_started$/.test(type)) { if (!started.has(stepName)) started.set(stepName, timestamp) }
       else if (/^(step|wait|sleep)_(completed|failed|errored|timed_out)$/.test(type)) {
         const step = stepOf(stepName, lines), spans = field(output, "spans")

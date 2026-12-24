@@ -32,6 +32,8 @@ export interface StepView {
   readonly error?: string;
   readonly errorAt?: number;
   readonly notes: ReadonlyArray<string>;
+  /** No check of the project's: nothing runs it here. */
+  readonly image?: true;
   /** What runs it here: `ci run build`. */
   readonly command: string;
 }
@@ -147,6 +149,8 @@ const tasksOf = (end: CheckEnd | undefined) => (end?.spans ?? []).flatMap(({ tas
   .map(({ id, result, took }) => `${{ passed: "✓", failed: "✗", reused: "⚡", "not run": "–" }[result]} ${id} ${result === "not run" ? "not run" : result === "reused" ? "reused" : `${(took / 1000).toFixed(1)} s`}`);
 
 const stepView = (step: HostStep, end: CheckEnd | undefined, until: number, asked: Parameters<typeof partsOf>[3]): StepView => {
+  if (step.image) return { id: step.id, status: step.status, image: true, start: step.start!, ...(step.end === undefined ? {} : { end: step.end }), tasks: [], notes: [], command: "",
+    parts: step.image.stages.map(({ name, start, end = until }, index, all) => ({ name, start, end, ...(step.status === "failed" && index === all.length - 1 ? { failed: true as const } : {}) })) };
   const notes = end?.notes ?? [], ran = step.because && step.status !== "reused" ? whyRan(step.because) : undefined;
   const why = step.status === "reused" ? reusedWhy(end?.why)
     : step.status === "skipped" ? `${step.waitsFor} failed`
@@ -206,7 +210,7 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
   const until = last?.timestamp ?? (waits ? newest : Math.max(now, newest));
   const steps = folded.take().steps.map(step => stepView(step, ends.get(step.id), until,
     [...questions.values()].flatMap(({ stepId, askedAt, answeredAt }) => stepId === step.id ? [{ start: askedAt, ...(answeredAt === undefined ? {} : { end: answeredAt }) }] : [])));
-  const failed = steps.filter(step => step.status === "failed" && !step.optional);
+  const failed = steps.filter(step => step.status === "failed" && !step.optional && !step.image), noImage = steps.some(step => step.image && step.status === "failed");
   // The run's own word on each check, as the lists read it (commit-checks.ts).
   const nodes = (last?.output as { readonly nodes?: ReadonlyArray<{ readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown; readonly replacedBy?: { readonly commit?: string } }> } | undefined)?.nodes ?? [];
   const names = failed.length ? failed.map(({ id }) => id)
@@ -225,12 +229,12 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
     questions.set(name, { ...open, closed: true });
   }
   const waiting = [...questions.values()].filter(({ answeredAt }) => answeredAt === undefined);
-  const reused = steps.filter(({ status }) => status === "reused").length;
+  const checks = steps.filter(({ image }) => !image), reused = checks.filter(({ status }) => status === "reused").length;
   const rejected = failed.length > 0 && failed.every(({ id }) => ends.get(id)?.rejected);
-  const title = state === "failed" ? names.length ? `${list(names)} ${rejected ? "rejected" : "failed"}` : message?.includes(hostUpdated) ? "Ended: the host was updated" : "The run failed"
+  const title = state === "failed" ? names.length ? `${list(names)} ${rejected ? "rejected" : "failed"}` : message?.includes(hostUpdated) ? "Ended: the host was updated" : noImage ? "The new image wasn't built" : "The run failed"
     : state === "stopped" ? "Stopped" : state === "superseded" ? "A newer commit took over"
     : state === "waiting" ? `Waiting: ${waiting[0]?.title ?? "for a person"}`
-    : state === "passed" ? steps.length && reused === steps.length ? "Passed, all of it reused" : reused * 2 > steps.length ? "Passed, mostly reused" : "Passed"
+    : state === "passed" ? checks.length && reused === checks.length ? "Passed, all of it reused" : reused * 2 > checks.length ? "Passed, mostly reused" : "Passed"
     : state === "running" ? "Running" : "Starting";
   const errors: ReadonlyArray<RunError> = failed.length ? failed.flatMap(({ id, error, output, why }) => error ? [{ steps: [id], ...placed(error, output) }] : why ? [{ steps: [id], message: why }] : [])
     : broke && message && !message.includes(hostUpdated) ? [{ steps: [], ...placed(runError(message)) }] : [];
