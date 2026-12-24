@@ -91,6 +91,11 @@ export const folderFiles = (options: { readonly root: string; readonly look: Loo
     starts: update,
     /** Its own code may have written, though it ran no command. */
     wrote: (id: string): Promise<void> => { wrote ??= id; return update() },
+    /** The first file that isn't as the commit and the install left it, since this process started. Undefined: none, and no step ran yet. */
+    touched: async (): Promise<string | undefined> => {
+      if (earlier || wrote !== undefined || ran.size) return "what another step did"
+      return (await look({ root, touched: true, since: performance.timeOrigin }))[0]?.[0]
+    },
     /** Before step `id` runs a command. `around`: the steps it is part of. Why it can't, if it can't. */
     command: async (id: string, around: ReadonlyArray<string>, uses: string = id): Promise<string | undefined> => {
       await begin()

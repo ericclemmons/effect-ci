@@ -126,6 +126,8 @@ export class WorkspaceContainer extends Base {
     return WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never }, calls);
   }
 
+  protected override keptBuilds() { return (this.env as HostSecretsEnvironment).TASK_CACHE; }
+
   /** What `supersedeWith` will read of a commit (standalone-worker.ts). */
   static prepareWith: ((environment: unknown, repository: string, revision: string) => Promise<void>) | undefined;
 

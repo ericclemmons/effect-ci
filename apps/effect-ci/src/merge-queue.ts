@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { answeredLines, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
+import { answeredLines, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, rebased, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { contains, rebase, writePack } from "./rebase.ts";
 import type { Calls } from "./timed-calls.ts";
@@ -283,7 +283,9 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { landed: head });
         continue;
       }
-      const asked = Date.now(), run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered, known);
+      const asked = Date.now();
+      if (index) await rebased(index, repo, entry.after, result.built);
+      const run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered, known);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
       delete entry.answered;

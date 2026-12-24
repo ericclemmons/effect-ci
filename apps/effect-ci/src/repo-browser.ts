@@ -61,10 +61,10 @@ export const repoBrowser = async (request: Request, binding: Artifacts, namespac
   return repoBrowserPage(namespace);
 };
 
-/** The app's page. It also draws a run at /runs/<id> for a browser (run-page.tsx). */
-export const repoBrowserPage = (namespace: string) => {
+/** The app's page. It also draws a run at /runs/<id> for a browser (run-page.tsx). `details`: a run's page in Cloudflare's dashboard, with `{id}`. */
+export const repoBrowserPage = (namespace: string, details = "") => {
   page ??= JSON.parse(built) as NonNullable<typeof page>;
-  return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", escape(namespace)), {
+  return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", () => escape(namespace)).replace("__EFFECT_CI_DETAILS_URL__", () => escape(details)), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 };

@@ -34,10 +34,11 @@ import { pipeArguments, type Pipeable } from "effect/Pipeable"
 import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import { isOwnQuestion } from "./slack-card.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
+import { given as ownService, Given, givenSteps, startsBody } from "./given-services.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,
@@ -2431,7 +2432,9 @@ const runStep = <A>(
     if (replay?.touched && !installs) replay.later.add(id)
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
-    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = given ? withServices(alone, given, runtime.provided.before) : alone
+    const service = (yield* ownService) ?? given?.keys().next().value
+    if (service !== undefined && runtime.mode === "execute" && parent === "$workflow") givenSteps.add(id)
+    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = (given ? withServices(alone, given, runtime.provided.before) : alone).pipe(Effect.provideService(Given, service))
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
     const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition) && !ownInstalls.has(definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
@@ -3228,11 +3231,41 @@ const makeRuntime = (
       })
     }
 
+    /** What the host brought instead of a step it starts with (kept-build.ts), and what is true of the process before that. */
+    const brings = mode === "execute" && !rerun ? yield* Brought : undefined
+    let returned: ReadonlyMap<string, unknown> | undefined
+    const useBrought = (id: string) => Effect.gen(function* () {
+      if (!brings || (id !== brings.id && !returned?.has(id))) return undefined
+      const say = (text: string) => Effect.sync(() => { if (render) render.output(id, "stdout", text); else if (output === "inherit") process.stdout.write(text) }).pipe(
+        Effect.andThen(emitEvent({ type: "step.output", workflowId, stepId: id, stream: "stdout", text, timestamp: new Date().toISOString() })))
+      if (id === brings.id) {
+        const files = (yield* FolderTurns)?.run.files
+        // What this step did first, the step's own run on the branch didn't have.
+        const service = yield* Given
+        // Its code holds the code of the steps it uses. A local run asks the same before it reuses a step.
+        const source = definitions.get(id)?.source, changes = !brings.open ? undefined : source === undefined ? "its body is an Effect, which can't be told from another; write it as function* () { … }" : (yield* ChangedVariable)(source)
+        const touched = !brings.open ? undefined : service !== undefined ? `it is given its own ${service}` : changes ?? (!files ? "the checkout can't be looked at" : !brings.sameVariables?.() ? "a variable was set before it"
+          : yield* Effect.promise(() => files.touched().then((file) => file && `${file} was changed before it`, () => "the checkout can't be looked at")))
+        yield* say(`${touched ? `ran, ${touched}` : brings.said}\n`)
+        if (!brings.open || touched) return undefined
+        // Half of it there is no build: it fails then.
+        returned = yield* Effect.sync(brings.open)
+        // Without an answer here, the next command asks again, and fails without one.
+        yield* Effect.promise(() => files!.wrote(id).catch(() => {}))
+      }
+      const node = nodes.get(id)
+      nodes.set(id, { id, artifacts: [], commands: [], approvals: [], secrets: new Set(), executedCommands: 0, verifiedCommands: 0, otherCommands: 0, ...node, status: "reused" })
+      outputs.set(id, returned!.get(id))
+      yield* emitEvent({ type: "step.status", workflowId, stepId: id, status: "reused", optional: optionalSteps.has(id), timestamp: new Date().toISOString() })
+      return { value: returned!.get(id) }
+    })
     const cache = yield* Cache.make<string, unknown, unknown, Runtime, "lookup">({
       capacity: 1_000,
       timeToLive: Duration.infinity,
       requireServicesAt: "lookup",
-      lookup: (id) => {
+      lookup: (id) => Effect.flatMap(useBrought(id), (found) => found ? Effect.succeed(found.value) : runs(id)),
+    })
+    const runs = (id: string): Effect.Effect<unknown, unknown, Runtime> => {
         const definition = definitions.get(id)
         if (!definition) return Effect.fail(new WorkflowOperationError(`Unknown CI step: ${id}`))
 
@@ -3430,7 +3463,7 @@ const makeRuntime = (
             stepReads.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
             const looked = (key: string) => { runtime.provided.looked.set(id, (runtime.provided.looked.get(id) ?? new Set()).add(key)) }
-            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(effect, () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(startsBody(effect), () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(runtime, id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
@@ -3623,9 +3656,7 @@ const makeRuntime = (
           }),
           Effect.ensuring(Effect.flatMap(Waiting, (waits) => waits ? waits.ends(id) : Effect.void)),
         )
-      },
-    })
-
+    }
     // Every node before this approval, as replay sees it: what the step depends on or
     // follows (transitively), the step's own work so far, and its earlier approvals.
     const upstreamOf = (stepId: string, node: RuntimeNode, suffix: string | number): ApprovalReplayInput["upstream"] => {
@@ -4532,7 +4563,13 @@ const interpret = <A>(
     for (const id of questions) if (found!.checks.some((check) => check.id !== id && check.runs.includes(id)) &&
       Exit.isFailure(yield* Effect.exit(planAgain(workflowDefinition, { ...options, output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
         Effect.provideService(Fails, id), Effect.provideService(ChecksAsked, undefined))))) separate.push(id)
-    const next = found && withQuestions(found, separate, (check, id) => asksFirst(check, id, separate))
+    /** The one step `from` starts with, whatever happens: nothing it did before can have changed what that step does. */
+    const startsWith = (from: string): { readonly opens?: string } => {
+      const demand = (runtime.bodies.get(from) ?? []).find(({ ask, id }) => ask.live && !installs.includes(id))
+      return demand && !demand.beside && !demand.ask.conditions.length && !demand.ask.optional && demand.behind?.every((other) => installs.includes(other)) ? { opens: demand.id } : {}
+    }
+    const every = found && withQuestions(found, separate, (check, id) => asksFirst(check, id, separate))
+    const next = every && { ...every, checks: every.checks.map((check) => ({ ...check, ...startsWith(check.id) })) }
 
     // A step gave the workflow what it got from the network: only a run knows that, and what the workflow does with it.
     if (blind) for (const id of runtime.guess.called) runtime.guess.unsure.add(id)

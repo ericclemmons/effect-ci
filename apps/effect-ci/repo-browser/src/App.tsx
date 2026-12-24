@@ -47,6 +47,7 @@ function Repos() {
 }
 
 export function App() {
+  if (run) return <RunPage id={run} namespace={namespace} />;
   return (
     <div className="flex min-h-dvh flex-col bg-kumo-canvas">
       <header className="flex items-center gap-3 border-b border-kumo-hairline px-6 py-3">
@@ -57,19 +58,15 @@ export function App() {
         <a href="/repos" className="text-sm text-kumo-link hover:underline">Repositories</a>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
-        {run ? (
-          <RunPage id={run} />
-        ) : (
-          <ArtifactsProvider baseUrl="/api/artifacts" namespace={namespace}>
-            <ArtifactsSlotsContext.Provider value={effectCISlots}>
-              <LabelsContext.Provider value={labels}>
-                <FilePreviews.Provider value={allPreviews}>
-                  <Repos />
-                </FilePreviews.Provider>
-              </LabelsContext.Provider>
-            </ArtifactsSlotsContext.Provider>
-          </ArtifactsProvider>
-        )}
+        <ArtifactsProvider baseUrl="/api/artifacts" namespace={namespace}>
+          <ArtifactsSlotsContext.Provider value={effectCISlots}>
+            <LabelsContext.Provider value={labels}>
+              <FilePreviews.Provider value={allPreviews}>
+                <Repos />
+              </FilePreviews.Provider>
+            </LabelsContext.Provider>
+          </ArtifactsSlotsContext.Provider>
+        </ArtifactsProvider>
       </main>
     </div>
   );

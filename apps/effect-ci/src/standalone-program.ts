@@ -8,7 +8,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
-import { checkFailure, type CheckFailure } from "./check-failure.ts";
+import { checkFailure } from "./check-failure.ts";
+import type { CheckEnd } from "./run-events.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
@@ -321,10 +322,14 @@ export interface PlannedCheck {
   readonly secrets: ReadonlyArray<string>;
   /** The most `memory` any of its steps asks for, prerequisites included: its Container's size. */
   readonly memory?: CI.StepOptions["memory"];
+  /** What it does, by hash, when a check that starts with it may use the files it wrote (`keptWork`). */
+  readonly work?: string;
+  /** The check it starts with, as a run that has it as a check of its own gives it. Its files may be brought instead of made again. */
+  readonly brings?: PlannedCheck;
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "loaded" | "followed" | "needs" | "approval" | "answers" | "asks" | "given" | "why" | "noReceipts">> & {
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "loaded" | "followed" | "needs" | "approval" | "answers" | "asks" | "given" | "why" | "noReceipts" | "work" | "brings">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
   /** The checks that wait for it, maybe through others; undefined when what comes next can change. */
@@ -345,6 +350,8 @@ interface PlanNodeShape {
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
+  readonly dependencies?: ReadonlyArray<string>;
+  readonly artifacts?: ReadonlyArray<unknown>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
   readonly options?: { readonly memory?: unknown };
@@ -592,7 +599,20 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     return { ...(always.some(node => node !== id) ? { noReceipts: true as const } : {}), ...(always.some(node => !asks.includes(node)) ? { always: true as const } : {}),
       ...(other && !byId.get(id)?.always ? { why: usesAlways(other, byId.get(other)?.commands?.length ? CIInternal.askedByCommand : undefined) } : {}) };
   };
-  const checks = next.map(({ id, after, runs, recovers, looks, needs, answers, asks }): PlannedCheck => ({
+  /** The commands `id` and all it uses run, by hash. Only when those say all it depends on that its trace doesn't: ci.ts made each as it
+   * loaded, once, and none asks a person or always runs. */
+  const keptWork = (id: string, runs: ReadonlyArray<string>): { readonly work?: string } => {
+    const nodes = runs.map(each => byId.get(each));
+    if ([...byId.values()].some(({ rollbackFor }) => rollbackFor && runs.includes(rollbackFor))) return {};
+    return nodes.some(node => node?.commands?.length) && nodes.every(node => node && (targetOf(node.id) || node.loaded) && !node.inline && !node.always && !node.unsure && !node.sets && !node.condition &&
+      !node.approvals?.length && !node.artifacts?.length && !node.rollbackFor && !node.commands?.some(({ trace }) => trace === false))
+      ? { work: createHash("sha256").update(JSON.stringify([id, [...runs].sort().map(each => [each, byId.get(each)!.commands])])).digest("hex") } : {};
+  };
+  const used = (id: string, all = new Set([id])): ReadonlyArray<string> => {
+    for (const other of byId.get(id)?.dependencies ?? []) if (!all.has(other)) { all.add(other); used(other, all); }
+    return [...all];
+  };
+  const checkOf = ({ id, after, runs, recovers, looks, needs, answers, asks, opens }: CIInternal.PlanChecks["checks"][number]): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
     target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const, ...([id, ...needs ?? []].every(each => targetOf(each) || byId.get(each)?.loaded) ? { loaded: true as const } : {}) }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
@@ -600,7 +620,9 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
     ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
-    ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
+    ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}),
+    ...(!needs && !asks ? keptWork(id, runs) : {}), ...(opens && keptWork(opens, used(opens)).work ? { brings: checkOf({ id: opens, after: [], runs: used(opens) }) } : {}) });
+  const checks = next.map(checkOf);
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
   for (let count = -1; count !== asking.size;) { count = asking.size; for (const check of checks) if (check.after.some(id => asking.has(id))) asking.add(check.stepId); }
   return { passes, asked: asked.map(hostStep), checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}) })) };
@@ -707,33 +729,6 @@ export const checkoutDirectory = "/workspace/repository";
 const maxLost = 2;
 /** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
 const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
-
-/** How one check ended, as the host saw it. For people only: nothing is decided from it. */
-export interface CheckEnd {
-  readonly check: string;
-  /** `cancelled`: a newer commit has it, or a check it follows failed. */
-  readonly result: "passed" | "failed" | "reused" | "cancelled";
-  /** A failure that doesn't fail the run (`CI.optional`). */
-  readonly optional?: true;
-  /** Its Container had the project's dependencies, or installed them. */
-  readonly dependencies?: "ready" | "installed";
-  /** Why it was cancelled, reused, or why it installed. */
-  readonly why?: string;
-  /** The commit whose run a reused check's pass is. */
-  readonly commit?: string;
-  /** Failed as the answer to its approval was no: `rejected by <who>`. */
-  readonly rejected?: string;
-  /** How it failed, and the target that runs it (`ci run <target>`). */
-  readonly failure?: CheckFailure & { readonly target: string };
-  /** The checks it waited for. */
-  readonly after?: ReadonlyArray<string>;
-  /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
-  readonly because?: HostStep["because"];
-  /** Files it wrote that hold a secret's placeholder (standalone-worker.ts adds it). */
-  readonly notes?: ReadonlyArray<string>;
-  /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
-  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number; readonly task?: CIInternal.CallTask }> | undefined;
-}
 
 /** The project's folder, and the command that installs what it needs. */
 interface Installed { readonly workspace: CI.Workspace; readonly first?: CI.CommandBefore }
@@ -860,9 +855,13 @@ export const checkCommands = ({ root, targets = [], workflow, verbose, force, re
   // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
   // A check's first line names it: the branch coordinator labels its decisions with it.
   const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
-    marks: CheckMarks = {}) =>
+    marks: CheckMarks = {}): string =>
     // A step without an export runs by its id, out of what this run was asked for.
-    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
+    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []),
+      // For its Container's Object, and no part of what a pass is looked up by (branch-supersede.ts `checkKey`).
+      ...(check && marks.work ? [`${CIInternal.keptWorkMark}${marks.work}\n`] : []),
+      ...(check && marks.brings && !approved.length && !force ? [`${CIInternal.broughtMark}${JSON.stringify({ id: marks.brings.id, stepId: marks.brings.stepId, command: goalsCommand([marks.brings.target], true, trusted, [], marks.brings) })}\n`] : []),
+      ...cli,
       // In another image than the host chose, nothing is reused and nothing it proves is recorded.
       `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
       // An approval of a scheduled run never counts for a push: the step may do something else there.

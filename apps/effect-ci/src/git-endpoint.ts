@@ -17,8 +17,8 @@ import { answeredLines, noteLines, reusedLine, branchHead, queueRef, descends, d
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
-import { failureLines, firstError, installChatter } from "./check-failure.ts";
-import type { CheckEnd } from "./standalone-program.ts";
+import { errorLines, firstError, installChatter } from "./failure-lines.ts";
+import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
@@ -666,7 +666,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   /** What broke first in each: said again at the end, as an agent often reads only a push's last lines. */
   const first = new Map<string, string>();
   const failedLines = () => [...first].slice(0, 10).map(([check, line]) => `  ${check}: ${line}`);
-  const errorLines = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
+  const errorsOf = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
   const quietMs = context.pollMs ?? 2000;
   // Asked once each time the run goes quiet after an event, not on a timer.
   let news = true;
@@ -736,7 +736,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         }
         // How a run failed comes at its end, unless its checks said it.
         if (event === ended) continue;
-        for (const text of event.error ? errorLines(event) : eventLines(event)) {
+        for (const text of event.error ? errorsOf(event) : eventLines(event)) {
           // Each check runs in a Container of its own and says it there: once is enough for a push.
           if (text.includes(CIInternal.tracerCannotStart)) { if (shown.has(CIInternal.tracerCannotStart)) continue; shown.add(CIInternal.tracerCannotStart); }
           progress(text);
@@ -784,7 +784,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
         superseded = supersededBy(message);
         const said = failures.size > 0 && [...failures].every(check => explained.has(check));
-        if (typeof message === "string" && !said) for (const line of errorLines({ error: { message } })) progress(line);
+        if (typeof message === "string" && !said) for (const line of errorsOf({ error: { message } })) progress(line);
       }
       const newer = outcome === "passed" ? replacedBy(ended?.output ?? await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
       progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : superseded ? `↷ ${label}: superseded by ${superseded}` : outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
@@ -844,19 +844,8 @@ export const containerWaits = (progress: (line: string) => void, ms = 2000) => {
   };
 };
 
-interface RunEvent { readonly type?: string; readonly stepName?: unknown; readonly output?: unknown; readonly error?: { readonly message?: unknown } }
-
 /** The host's step that says how a check ended (standalone-worker.ts). */
 export const checkEndStep = (check: string) => `check:${JSON.stringify(check)}`;
-
-/** `check:"<check>"-1`, after `<image>:` in a project's own image. */
-export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
-  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !/^(?:[^:["]+:)?check:"/.test(event.stepName)) return undefined;
-  let value = event.output;
-  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
-  const end = value as Partial<CheckEnd> | null | undefined;
-  return typeof end?.check === "string" && ["passed", "failed", "reused", "cancelled"].includes(end.result!) ? end as CheckEnd : undefined;
-};
 
 /** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
 export const checkEndLines = (end: CheckEnd): ReadonlyArray<string> => {
@@ -879,48 +868,6 @@ const endLines = ({ check, result, optional, dependencies, why, commit, failure,
   return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}${ran ? `, ${ran}` : ""}`),
     ...(failure ? [...(failure.lines.length ? failure.lines : ["It printed nothing."]), `Everything it prints: ci run ${failure.target}`] : []),
     ...(about ? [about] : [])].map((line, index) => index ? `  ${one(line)}` : line);
-};
-
-/** A request the run published (github-cloudflare's approval handler), with where to answer it. */
-export interface PushApproval {
-  readonly requestId: string;
-  readonly stepId: string;
-  readonly title: string;
-  readonly summary: string;
-  readonly approveLabel?: string;
-  readonly rejectLabel?: string;
-  /** The host's approval route: POST {"decision":"approved"|"rejected"}. */
-  readonly url: string;
-  readonly runUrl: string;
-  /** The run's page in Cloudflare's dashboard, where a person can answer too. */
-  readonly detailsUrl?: string;
-}
-
-const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
-
-export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | undefined => {
-  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !event.stepName.includes("approval:request:")) return undefined;
-  let value = event.output;
-  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
-  const approval = (value as { approval?: Record<string, unknown> } | undefined)?.approval;
-  const [requestId, stepId, title, path] = [approval?.requestId, approval?.stepId, approval?.title, approval?.path].map(text);
-  // The summary is optional: without one, the prompt shows the title alone.
-  const summary = text(approval?.summary) ?? "";
-  if (!approval || !requestId || !stepId || !title || !path || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) return undefined;
-  const [approveLabel, rejectLabel, detailsUrl] = [approval.approveLabel, approval.rejectLabel, approval.detailsUrl].map(text);
-  return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
-    ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl,
-    ...(detailsUrl ? { detailsUrl } : {}) };
-};
-
-/** The answer a run got to one of its requests (github-cloudflare's approval handler). */
-export const answeredOf = (event: RunEvent): { readonly requestId: string; readonly decision: string; readonly actor: string } | undefined => {
-  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !event.stepName.includes("approval:answered:")) return undefined;
-  let value = event.output;
-  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
-  const answered = (value as { answered?: Record<string, unknown> } | undefined)?.answered;
-  const [requestId, decision, actor] = [answered?.requestId, answered?.decision, answered?.actor].map(text);
-  return requestId && decision && actor ? { requestId, decision, actor } : undefined;
 };
 
 /** What the pusher reads: the request and where to see and answer it, then the line `effect-ci push` answers it from.
@@ -949,20 +896,7 @@ export const eventLines = (event: RunEvent): string[] => {
     // A step that stopped to report an approval request: the host asks it next, so it is no failure.
     // The run's own error (no event type) still shows, should the host fail to ask.
     if (event.type && event.error.message.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker))) return [];
-    // A failed command's error is a JSON line (stepId, command, output): show its output, not the JSON.
-    // Before that line comes the command's own text (the host's install is a 20-line script) and its stderr again.
-    const failed = event.error.message.trim(), encoded = failed.indexOf("[effect-ci-command-error-v1]{");
-    const message = (failed.startsWith("Command failed (") && encoded > 0 ? failed.slice(encoded) : failed).split("\n").map(line => {
-      const json = line.match(/\[effect-ci-command-error-v1\](\{.*\})\s*$/)?.[1];
-      if (!json) return line;
-      try {
-        const error = JSON.parse(json) as { stepId?: string; exitCode?: number; output?: { stdout?: string; stderr?: string } };
-        const text = [error.output?.stderr ?? "", error.output?.stdout ?? ""].join("\n");
-        return [`${error.stepId ?? "step"} failed (exit ${error.exitCode ?? "?"})`,
-          ...(text.split("\n").length <= 30 ? [text] : failureLines({ stdout: error.output?.stdout ?? "", stderr: error.output?.stderr ?? "" }))].join("\n");
-      } catch { return line; }
-    }).join("\n");
-    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(CIInternal.unprefixed(line)) && !installChatter(line)).slice(-70);
+    return errorLines(event.error.message);
   }
   if (event.type !== "step_completed") return [];
   let value = event.output;

@@ -35,6 +35,8 @@ import type { FailedCheck } from "./plan-checks.ts"
 import type { Services } from "./provided.ts"
 export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
+import { answerCommand, type Asked } from "./answer-command.ts"
+export { answerCommand, type Asked } from "./answer-command.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 import { onHost } from "./step-environment.ts"
@@ -44,6 +46,7 @@ export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
 export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
+export { givenSteps, startsBody } from "./given-services.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
@@ -220,22 +223,9 @@ export const pushAnsweredMarker = "::effect-ci-push-answered::"
 /** A yes, and who gave it. A no needs no line: its step's own says `rejected by <who>`. */
 export const answeredLine = (title: string, actor: string): string => `Approved by ${actor}: ${title}`.replace(/[\r\n]+/g, " ")
 
-const shellWord = (value: string) => /^[A-Za-z0-9_][\w./:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-
 /** The one question a command answers: this request, of this run. Another run of the same commit may ask the same, or something else. */
 export const questionCode = (run: string, requestId: string): string => createHash("sha256").update(`${run}\n${requestId}`).digest("hex").slice(0, 6)
 
-/** What `ci approve` answers a waiting question by. */
-export interface Asked {
-  readonly commit: string
-  /** Unless it is the protected branch, where `ci approve` looks first. */
-  readonly branch?: string
-  /** Its `questionCode`. */
-  readonly code: string
-}
-/** The command that passes on a person's answer. It is there to be copied into a shell. */
-export const answerCommand = (answer: "approve" | "reject", { commit, branch, code }: Asked): string =>
-  `ci ${answer} ${commit.slice(0, 7)}.${code}${branch === undefined ? "" : ` --branch ${shellWord(branch)}`}`
 /** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their answer. */
 export const answerLines = (asked: Asked): ReadonlyArray<string> => [
   "🤖 A person decides: ask them, and don't answer for them.",
@@ -371,6 +361,11 @@ export const WorkflowModule = Context.Reference<() => string | undefined>(
 /** What a run will do and ask, as far as it is known without running any of its code, for its notifiers. The CLI, which can parse the workflow's files, provides it. */
 export const ReadStepsAhead = Context.Reference<(event: Event) => ReadonlyArray<StepAhead> | undefined>("@effect-ci/ReadStepsAhead", { defaultValue: () => () => undefined })
 
+/** A step whose files a host keeps from an earlier run (kept-build.ts). `open` puts them in the checkout and returns what it and the steps it
+ * used returned. Without `open` it runs. `sameVariables`: no code but the loading of ci.ts set one. `said`: which of the two, and why. The CLI provides it. */
+export interface BroughtStep { readonly id: string; readonly said: string; readonly open?: () => ReadonlyMap<string, unknown>; readonly sameVariables?: () => boolean }
+export const Brought = Context.Reference<BroughtStep | undefined>("@effect-ci/Brought", { defaultValue: () => undefined })
+
 /**
  * Why a step can't be reused for a variable: its source uses one the workflow's code changes while it runs,
  * such as one another step sets. The step isn't reused: what it would hold isn't known, and a reused step sets nothing.
@@ -498,6 +493,13 @@ export const alwaysCheckWhy = "EFFECT_CI_ALWAYS_WHY="
 export const answersVariable = "EFFECT_CI_ANSWERS"
 /** In a question's own command: the file its host reads the step's answer from (`Answer`). */
 export const answerVariable = "EFFECT_CI_ANSWER"
+
+/** Lines of a host check's command for its Container's Object: a hash of all its commands, when a later run may use the files it writes,
+ * and the check it starts with, whose files may be brought (`brought`). */
+export const keptWorkMark = "# effect-ci keeps "
+export const broughtMark = "# effect-ci brings "
+/** What the CLI is told of that step, as JSON: `path`, the packed files, and `said`, where they come from; or `no`, why it runs. */
+export const broughtVariable = "EFFECT_CI_BROUGHT"
 
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */

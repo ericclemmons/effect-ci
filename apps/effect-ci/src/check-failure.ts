@@ -1,59 +1,8 @@
-/**
- * What a push shows of a check that failed: how it ended, and the lines of its output that say why. Its
- * whole output can be megabytes, most of it passing tests and what the code under test printed.
- */
+/** What a push shows of a check that failed: how it ended, and why (failure-lines.ts). */
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
-
-/** How a failed check ended, and why, for people. */
-export interface CheckFailure {
-  /** The command's exit code. Absent: it never gave one. */
-  readonly exitCode?: number;
-  readonly lines: ReadonlyArray<string>;
-}
-
-const maxLines = 60, maxLineLength = 300, maxCharacters = 8000;
-
-/** pnpm's progress: redrawn counters and the bar of `+`s. What it installed, and its errors, stay. */
-export const installChatter = (line: string) =>
-  /^(Progress: resolved \d+|Packages: [+-]\d+|[+-]{8,}\s*$)/.test(line.split("\r").at(-1)!.trim()) || /^Progress: resolved \d+/.test(line);
-
-/** A stream's lines as text: no colors, no redrawn progress, no `  test web │ ` before each, no passed tests. */
-const linesOf = (stream: string): ReadonlyArray<string> => CIInternal.plainText(stream).split("\n")
-  .map(line => CIInternal.unprefixed(line.replace(/\r+$/, "").split("\r").at(-1)!).trimEnd())
-  .filter(line => line.trim() && !/^npm (warn|notice)/.test(line) && !installChatter(line) && !/^\s*[✓√] /.test(line)
-    // How the CLI in the Container drew the step itself.
-    && !/^[×●○] .* {2}(failed|canceled)$/.test(line));
-
-/** The lines that say what failed: each line that names a failure with what follows it, and the end. */
-const picked = (lines: ReadonlyArray<string>, end: number, room: number): ReadonlyArray<string> => {
-  const keep = new Set<number>(), names = lines.flatMap((line, at) => CIInternal.namesFailure(line) ? [at] : []);
-  const last = Math.min(end, room);
-  for (let at = Math.max(0, lines.length - last); at < lines.length; at++) keep.add(at);
-  // The first failures in full; of the others, their names, as long as there is room.
-  for (const at of names) for (let line = at; line < Math.min(at + 15, lines.length) && keep.size < room - 10; line++) keep.add(line);
-  for (const at of names) if (keep.size < room) keep.add(at);
-  const shown = [...keep].sort((a, b) => a - b);
-  return shown.flatMap((at, index) => index > 0 && shown[index - 1]! < at - 1 ? ["…", lines[at]!] : [lines[at]!]);
-};
-
-/** The lines of a failed command's output that say why it failed: errors first, then its normal output. */
-export const failureLines = (output: { readonly stdout: string; readonly stderr: string }): ReadonlyArray<string> => {
-  const streams = [linesOf(output.stderr), linesOf(output.stdout)];
-  if (streams[0]!.length + streams[1]!.length <= 20) return streams.flat().map(line => line.slice(0, maxLineLength));
-  const naming = streams.map(lines => lines.some(line => CIInternal.namesFailure(line)));
-  let left = maxCharacters;
-  return streams.flatMap((lines, index) => picked(lines, naming[index] ? 12 : naming[1 - index] ? 8 : 20, maxLines / 2))
-    .map(line => line.slice(0, maxLineLength)).filter(line => (left -= line.length + 1) >= 0);
-};
-
-/** The one line that says most about a failure: the first that names one, or how its command ended. */
-export const firstError = (lines: ReadonlyArray<string>): string | undefined => {
-  const ended = (line: string) => /^Error \[CI_\w+\]: Command failed/.test(line);
-  // npm says that a workspace's script failed before that script's own output. A plain `Error:` is what `throw new Error()` prints.
-  const names = (line: string) => CIInternal.namesFailure(line) && !/^npm error Lifecycle script/.test(line) || /^\s*Error: \S/.test(line);
-  return (lines.find(line => names(line) && !ended(line)) ?? lines.find(ended))?.trim().slice(0, 200);
-};
+import { failureLines } from "./failure-lines.ts";
+import type { CheckFailure } from "./run-events.ts";
 
 /** Why an image's build failed, in one line: the last one its own commands printed that names a failure, or npm's first
  * (it ends with where its log is). What Docker says after it names only the command. Every check that installs shows
