@@ -190,10 +190,8 @@ These are not automatic enrollment for a fresh copy of the tutorial.
 [Notification setup](./DEMO-HOST.md#store-credentials) is optional and separate from
 approval authority. Host policy selects which runs notify. The root CI/CD workflow
 has no human gate. The [notifications example](../../examples/notifications/README.md)
-shows an explicit approval action; [demo release evidence](./DEMO-RELEASE.md) retains
-the earlier release integration. The [human walkthrough handoff](./HUMAN-REVIEW.md)
-separates that signed, delegated execution from the independent human evidence
-still required by issue #141. Do not replay a release to refresh old documentation.
+shows an explicit approval action. The demo host's releases from October and November 2026,
+with their approvals, are in [the history](https://github.com/ericclemmons/effect-ci/blob/eb1b5735364dd7782ba1486ac9bd7f6afdd59a79/apps/effect-ci/DEMO-RELEASE.md).
 
 ### Separate health-mediated approval lab
 
