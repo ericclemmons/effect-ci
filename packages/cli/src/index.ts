@@ -21,7 +21,9 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import { nodeRequest, nodeSatisfies } from "@effect-ci/ci/project-node"
 import { nodeFolders } from "@effect-ci/ci/project-node-install"
 import * as Cause from "effect/Cause"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import type { Logger } from "effect/Logger"
 import { CurrentLogAnnotations, CurrentLoggers, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
@@ -1375,16 +1377,26 @@ const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: R
     const { loadedSteps } = CIInternal, step = loadedSteps.get(id), others = needs.map((other) => loadedSteps.get(other))
     if (step && others.every((other) => other !== undefined) && handedValues(workflowPath) === undefined) return oneStep(workflow, id, step, others)
   }
-  const asked = new Map<string, CIInternal.AskedStep>()
-  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
+  const asked = new Map<string, CIInternal.AskedStep>(), reached = Deferred.makeUnsafe<void>(), over = Deferred.makeUnsafe<void>()
+  const plan = Effect.runFork(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
-  }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()))).catch((error: unknown) => { if (!asked.has(id)) throw error })
+  }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()),
+    Effect.provideService(CIInternal.StepReached, { id, ready: () => needs.every((other) => asked.has(other)), over: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(over)) })))
+  await Effect.runPromise(Effect.raceFirst(Fiber.join(plan), Deferred.await(reached))).catch((error: unknown) => { if (!asked.has(id)) throw error })
   const found = asked.get(id)
   if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
   // Planned, it holds what an earlier step returns in a plan, not what it really returned.
   if (found.inline)
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
-  return oneStep(workflow, id, found.step, needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] }))
+  const one = oneStep(workflow, id, found.step, needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] }))
+  const given = new Map([...asked].map(([other, { services }]) => [other, services] as const))
+  if (![...asked.values()].some(({ provided }) => provided)) return one
+  // What the workflow's code used of the event may be what it provides: the step's input too.
+  return CI.workflow(one.id, Effect.gen(function* () {
+    const event = yield* CI.WorkflowEvent
+    for (const field of found.used) if (field === "*") Object.keys(event); else Reflect.get(event, field)
+    return yield* one.effect.pipe(Effect.provideService(CIInternal.StepServices, given))
+  }).pipe(Effect.ensuring(Effect.andThen(Deferred.succeed(over, undefined), Fiber.interrupt(plan))))).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
 }
 
 const oneStep = (workflow: CI.Workflow<unknown>, id: string, step: CIInternal.AskedStep["step"], others: ReadonlyArray<CIInternal.AskedStep["step"]>): CI.Workflow<unknown> =>

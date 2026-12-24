@@ -70,7 +70,7 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   const asks = error instanceof AggregateError ? error.errors : [error];
   const imaged = message === undefined || !asks.every(ask => ask instanceof CIInternal.ImageRequiredError && ask.step !== undefined) ? undefined
     : (await Promise.all([...steps].map(async ([id, { step }]) =>
-      await planOf(CI.workflow(id, step), cwd, event).then(planned => planned.error !== undefined, () => true) ? [id] : []))).flat();
+      await planOf(CI.workflow(id, step.pipe(Effect.provideService(CIInternal.StepServices, new Map([...steps].map(([other, { services }]) => [other, services] as const))))), cwd, event).then(planned => planned.error !== undefined, () => true) ? [id] : []))).flat();
   // Which events each exported workflow handles (EVENTS-1 routing): its CI.on keys, or every event.
   const on = Object.fromEntries(Object.entries(module).flatMap(([name, value]) => CIInternal.isWorkflow(value)
     ? [[name, CIInternal.routesOf(value as CI.Workflow<unknown>).length ? [...CIInternal.routesOf(value as CI.Workflow<unknown>)] : "all"] as const] : []));

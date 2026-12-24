@@ -36,7 +36,7 @@ import { isOwnQuestion } from "./slack-card.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
@@ -45,6 +45,7 @@ import {
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
+import { differ, notesLooked, onlySome, servicesIn, withServices, type Provided, type Services } from "./provided.ts"
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
@@ -264,6 +265,8 @@ export interface PlanNode {
   readonly target?: string
   /** Without an export: the very step ci.ts made as it loaded. The workflow added nothing, such as a rollback. */
   readonly loaded?: true
+  /** The workflow's code provides Effect services to it: it runs by its id, found in that code. So neither of the two above. */
+  readonly provided?: true
   /** The workflow makes it while it runs, so it may hold what an earlier step returned. */
   readonly inline?: true
   /** The workflow asks for it after a step gave it a value only a run knows, so a run may do without it, or do more. Or it gives that value. */
@@ -475,6 +478,10 @@ export interface RuntimeShape {
   readonly guess: { readonly absent: Set<string>; readonly given: Set<string>; readonly unsure: Set<string>
     /** The steps that made a network call, which a plan answers itself (`emptyAnswer`). */
     readonly called: Set<string> }
+  /** What is around the workflow's code, and what that provides to each step: where it is first asked for, and by which step each time. */
+  readonly provided: { before: Services; readonly to: Map<string, Array<Provided>>; readonly looked: Map<string, Set<string>> }
+  /** The fields of the event the workflow's own code used so far. */
+  readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
     primaryId: string,
@@ -2311,6 +2318,17 @@ const asLoaded = (id: string, definition: StepDefinition | undefined): boolean =
   return !!step && !!definition && actionDefinitions.get(step) === definition
 }
 
+/** `CI.workspace`, or an install: Effect CI's own work, which uses no service of the project. */
+const isInstall = (definition: StepDefinition): boolean => definition === actionDefinitions.get(workspace as object) || ownInstalls.has(definition)
+
+/** The workflow provides something to step `id`, or `id` to a step in it that was asked for elsewhere first: only the workflow's code says what each gets. */
+const isProvided = (runtime: RuntimeShape, id: string): boolean => {
+  const { to } = runtime.provided, inside = new Set([id])
+  for (const from of inside) for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live) inside.add(demand.id)
+  return (to.get(id) ?? []).some(({ parent, services }) => parent === "$workflow" && services.size > 0) ||
+    [...inside].some((each) => each !== id && (to.get(each) ?? []).some(({ parent, services }) => inside.has(parent) && differ(services, to.get(each)![0]!.services)))
+}
+
 const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): void => {
   const existing = runtime.definitions.get(definition.id)
   if (existing && existing !== definition &&
@@ -2389,9 +2407,16 @@ const runStep = <A>(
     // Asked for again by another evaluation of the same workflow, which makes a step in its body anew.
     if (gate && runtime.nodes.has(id)) return (yield* gated(gate, id, Cache.get(runtime.cache, id))) as A
     registerDefinition(runtime, definition)
+    const to = runtime.provided.to, given = (yield* StepServices).get(id)
+    const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
+    to.set(id, [...to.get(id) ?? [], { parent, services }])
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
-      if (!(yield* Instead)) (yield* StepsAsked)?.set(id, { step: effect, inline: madeInRun(definition) })
+      if (!(yield* Instead)) {
+        const steps = yield* StepsAsked, reached = yield* StepReached
+        steps?.set(id, { step: effect, inline: madeInRun(definition), services: to.get(id)![0]!.services, provided: to.get(id)!.some((each) => each.services.size > 0), used: runtime.usedByWorkflow() })
+        if (reached?.id === id && parent === "$workflow" && !gate && services.size && reached.ready()) yield* reached.over
+      }
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
@@ -2406,12 +2431,14 @@ const runStep = <A>(
     if (replay?.touched && !installs) replay.later.add(id)
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
-    const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
+    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = given ? withServices(alone, given, runtime.provided.before) : alone
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
     const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition) && !ownInstalls.has(definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     if (runtime.mode === "plan" && (yield* Fails) === id) return yield* Effect.fail(new Error(`${id} failed`))
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
+    const some = onlySome(id, to, runtime.provided.looked)
+    if (some !== undefined) return yield* Effect.fail(new WorkflowPlanError(some))
     const value = instead?.id === id ? instead.value as A : own
     // An install does what these files say; what the step's commands read of it is recorded as ever.
     if (replay?.touched && value instanceof Workspace && installs)
@@ -3402,7 +3429,8 @@ const makeRuntime = (
             work.delete(id)
             stepReads.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
-            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, effect), WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const looked = (key: string) => { runtime.provided.looked.set(id, (runtime.provided.looked.get(id) ?? new Set()).add(key)) }
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(effect, () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(runtime, id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
@@ -3676,6 +3704,8 @@ const makeRuntime = (
       root: order.root,
       settleApprovals: Effect.suspend(() => Effect.forEach(approvals, approval => approval.did?.(approval, workAfter(approval)) ?? Effect.void, { discard: true })),
       guess,
+      provided: { before: new Map(), to: new Map(), looked: new Map() },
+      usedByWorkflow: () => [...usedFields.get("$workflow") ?? []],
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
       },
@@ -4251,7 +4281,7 @@ const toPlan = (
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),
       optional: isOptional(node.id),
-      ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : asLoaded(node.id, runtime.definitions.get(node.id)) ? { loaded: true as const } : {}),
+      ...(isProvided(runtime, node.id) ? { provided: true as const } : exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : asLoaded(node.id, runtime.definitions.get(node.id)) ? { loaded: true as const } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
       ...setBy(runtime.definitions.get(node.id)),
@@ -4440,7 +4470,9 @@ const interpret = <A>(
       Fiber.join(fiber).pipe(
         Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail(new WorkflowPlanError(`its code didn't end in ${limit / 1000} s. A plan runs no command, so ci.ts waits for something else: do that inside a command`)) }),
         Effect.ensuring(Effect.sync(() => { fiber.interruptUnsafe() }))))
-    const ended = !ends.length ? limited(workflowDefinition.effect) : Effect.forkDetach(workflowDefinition.effect).pipe(
+    /** The workflow's code, noting what is around it. */
+    const own = Effect.contextWith((around: Context.Context<never>) => { runtime.provided.before = new Map(around.mapUnsafe); return workflowDefinition.effect })
+    const ended = !ends.length ? limited(own) : Effect.forkDetach(own).pipe(
       Effect.flatMap((fiber) => Effect.raceAllFirst([Fiber.join(fiber), ...ends.map((end) => Deferred.await(end))]).pipe(
         // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
         Effect.ensuring(Effect.suspend(() => needed?.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber))))),
@@ -4483,7 +4515,7 @@ const interpret = <A>(
     const found = failed && (yield* planChecks(failed, first,
       { // Every Container installs before anything else, so nothing has to wait for the install by itself.
         opens: (from, id, earlier) => installs.includes(id) || opens(from, id, earlier), runs: (id) => below(id) },
-      (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(workflowDefinition.effect.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
+      (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(own.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
         Effect.ensuring(Effect.sync(() => { runningWorkflows-- })))))
 
     /** `from` does nothing before it asks `id`, but install and ask others like it. */
