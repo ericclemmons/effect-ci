@@ -42,7 +42,7 @@ export interface QueueEntry {
 }
 
 /** Landed (as `landed`, maybe another commit than the one pushed), or refused and why. */
-export type QueueOutcome = { readonly landed: string; /** The branch has no run of it: an earlier one answers. */ readonly answered?: true; /** Which one, when no check ran in the queue either. */ readonly by?: AnsweredBy } | { readonly error: string; readonly runId?: string };
+export type QueueOutcome = { readonly landed: string; /** The branch has no run of it: an earlier one answers. */ readonly answered?: true; /** What answered it: the queue's earlier pass and main's, or main's alone after a queue run. */ readonly by?: AnsweredBy } | { readonly error: string; readonly runId?: string };
 
 export interface QueueState { readonly entries: QueueEntry[]; readonly done: QueueEntry[] }
 
@@ -247,8 +247,9 @@ export class BranchQueue implements MergeQueue {
       const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
       if (none) entry.lines.push(...answeredLines(`${short(head)} on ${branch}`, entry.answered ? none : { ...none, why: passedInQueue }, ` (${since(asked)})`, entry.lines));
-      // The push sums up every check that counts for it: main's own (a deploy) too, answered here.
-      const by = entry.answered && none ? { ...entry.answered, reused: [...entry.answered.reused ?? [], ...(none.reused ?? []).filter(({ check }) => !entry.answered!.reused?.some(said => said.check === check))] } : entry.answered;
+      // The push sums up every check that counts for it: main's own (a deploy) too, answered here. After a queue run
+      // that ran checks, main's answer alone: the push already shows the ones that ran, and keeps them as ran.
+      const by = entry.answered && none ? { ...entry.answered, reused: [...entry.answered.reused ?? [], ...(none.reused ?? []).filter(({ check }) => !entry.answered!.reused?.some(said => said.check === check))] } : entry.answered ?? none;
       finish(entry, { landed: head, ...(none ? { answered: true as const, ...(by ? { by } : {}) } : {}) });
     }
 
