@@ -49,7 +49,7 @@ requires both a standalone GitHub Actions workflow and `.agents/ci.ts`.
 New recipes appear in Examples by default. Put API demonstrations in Reference
 and composition or performance guides in Why Effect CI via `src/repository.mjs`.
 
-Expand a task to see both implementations and the evidence for each host. The
+Expand a task to see both implementations and the GitHub checks that ran for it. The
 commit link and UTC capture time identify the evidence. The browser makes no
 GitHub or readiness API requests, and the matrix works without JavaScript.
 
@@ -66,12 +66,11 @@ The existing Cloudflare authentication action obtains and revokes a short-lived
 OIDC deployment token after the static build passes.
 
 Green means the mapped check passed; red means a recorded failure, timeout
-or required action. Missing, skipped, cancelled and neutral checks show a gray
-em dash (—), because they do not establish success or failure. Inapplicable
-hosts are omitted. Local Cloudflare runtime checks count as Effect CI (local).
-Hosted counts only recipe runs on the Effect CI
-host (`/hosted.json`, below), not GitHub checks. The page does not infer readiness
-from historical coverage ticks. Each snapshot reports evidence for one commit, not
+or required action. Skipped, cancelled and neutral checks show a gray em dash
+(—), because they do not establish success or failure. Inapplicable hosts, and
+checks that didn't run on the commit, are omitted. Local Cloudflare
+runtime checks count as Effect CI (local). The page does not infer readiness from
+historical coverage ticks. Each snapshot reports evidence for one commit, not
 whether a recipe is supported. Checks labeled `GitHub Actions / <recipe>` do not
 establish Cloudflare execution, even when the Effect CI App publishes them.
 
@@ -101,26 +100,15 @@ Queued or running checks are rejected.
 
 The docs Worker serves static assets only and has no service bindings or secrets.
 The `Publish documentation` job in `.github/workflows/docs.yml` publishes `main`
-after its checks complete: it collects `/readiness.json`, runs every recipe on the
-Effect CI host for Hosted results (`/hosted.json`), builds and deploys to the
-personal account. With `skip_recipes`, as every release dispatches it, it does
-neither and keeps both published results. `/commit.json` names the commit the docs were
-built from; a publish never replaces a newer one. It needs the repository variable `EFFECT_CI_REMOTE_URL` and the
-secrets `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (an Access service token
-for the host, which it also pushes with) and `DOCS_CLOUDFLARE_API_TOKEN` (deploys
-`effect-ci-docs`). Other builds reuse the last published snapshots.
-
-Hosted evidence comes from the host, not from GitHub checks: main's tree is
-pushed once to the host's Git endpoint, and each recipe runs from
-`examples/<recipe>` through the host's project selection. A run that fails, times
-out or cannot start is red; a recipe without a run reads "not run". These results
-are no links: the host's run pages need a login.
+after its checks complete: it collects `/readiness.json`, builds and deploys to the
+personal account. With `keep_checks`, as every release dispatches it, it keeps the
+published check results. `/commit.json` names the commit the docs were built from; a
+publish never replaces a newer one. It needs the secret `DOCS_CLOUDFLARE_API_TOKEN`
+(deploys `effect-ci-docs`). Other builds reuse the last published snapshot.
 
 [Continuous deployment settings](./builds.json "source")
 
 [Snapshot collection](./scripts/snapshot.mjs "source")
-
-[Hosted recipe runs](./scripts/hosted.mjs "source")
 
 [Deployment configuration](./cloudflare.config.ts "source")
 

@@ -50,7 +50,7 @@ export const markReused = <A>(output: A, ends: ReadonlyArray<CheckEnd>): A => {
 export const replacedBy = (output: unknown): ReplacedBy | undefined =>
   (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes?.find(node => node.replacedBy)?.replacedBy;
 
-/** A finished run passes only when every required check passed or was skipped (as hosted.mjs reads it). */
+/** A finished run passes only when every required check passed or was skipped. */
 export const commitChecks = (run: string, instance: { readonly status: string; readonly output?: unknown; readonly error?: { readonly message?: unknown } | null }): CommitChecks => {
   const nodes = ((instance.output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes ?? [])
     .filter((node): node is RunNode & { readonly id: string } => typeof node.id === "string" && node.id !== "checkout");

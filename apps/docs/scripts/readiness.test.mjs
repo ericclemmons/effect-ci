@@ -5,23 +5,24 @@ import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { forward, cellResult, complete, hostedConclusion, hostedResult, validateHosted, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
+import { checkNames, environments, exampleFiles, features } from "../src/compatibility.mjs"
+import { root } from "../src/repository.mjs"
+import { forward, cellResult, complete, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
 
 test("the built features page contains the completed snapshot without browser requests", async () => {
   const snapshot = await loadReadiness()
   const html = await readFile(new URL("../dist/examples/features/index.html", import.meta.url), "utf8")
-  assert.ok(html.includes(`/commit/${snapshot.sha}`))
-  assert.ok(html.includes(`${snapshot.total_count} completed checks`))
-  assert.ok(html.includes(`datetime="${snapshot.fetchedAt}"`))
+  const names = features(await readFile(new URL("../../../examples/COVERAGE.md", import.meta.url), "utf8"), exampleFiles(root)).flatMap(group => group.rows)
+    .flatMap(row => environments.slice(0, 3).flatMap((environment, index) => row.cells[index] ? checkNames(row.recipe, environment) : []))
+  const ran = snapshot.check_runs.some(check => check.app.slug === "github-actions" && names.includes(check.name))
+  assert.equal(html.includes(`${snapshot.total_count} completed checks`), ran, "the commit is named only when an example ran on it")
+  assert.equal(html.includes(`datetime="${snapshot.fetchedAt}"`), ran)
+  assert.doesNotMatch(html, /not run on this commit|Hosted ·|Hosted:|[🟢🔴—] Hosted/u)
   const shell = html.match(/<details [^>]*data-recipe="system-package"[\s\S]*?<\/details>/)?.[0]
   assert.ok(shell.includes("Run shell commands"))
   const [summary, evidence] = shell.split("</summary>")
   assert.doesNotMatch(summary, /Hosted|Local|On GitHub Actions/)
-  for (const label of ["Local", "On GitHub Actions", "Hosted", "GitHub Actions"]) assert.ok(evidence.includes(label), label)
-  const hosted = JSON.parse(await readFile(new URL("../.cloudflare/state/hosted.json", import.meta.url), "utf8"))
-  const run = hosted?.runs.find(run => run.recipe === "system-package")
-  if (run?.conclusion === "success") assert.match(evidence, /<span title="[^"]*: success"[^>]*>\s*🟢 Hosted/, "a host run needs a login, so it is no link")
-  if (run) assert.ok(evidence.includes(`datetime="${hosted.fetchedAt}"`), "Hosted results show the date of their run")
+  for (const label of ["Effect CI", "GitHub Actions", "examples/system-package"]) assert.ok(evidence.includes(label), label)
   assert.doesNotMatch(html, /⏳|data-pending|data-refresh|\/api\/readiness|Loading checks from main|Refreshes every/)
 })
 
@@ -97,34 +98,6 @@ test("snapshot collection paginates, rejects pending latest checks and retains f
   assert.equal(missing.state, "not run on this commit")
   assert.throws(() => validateSnapshot({ ...finished, sha: "b".repeat(40) }), /complete snapshot/)
   assert.equal(complete({ check_runs: [] }), false)
-})
-
-test("hosted cells come from host runs and never hide a missing or failed run", () => {
-  const run = (recipe, conclusion) => ({ recipe, conclusion, instanceId: `artifacts-r-${recipe}` })
-  const hosted = validateHosted({ sha: "a".repeat(40), fetchedAt: new Date().toISOString(),
-    runs: [run("node-npm", "success"), run("retry", "failure"), run("matrix", "timed_out")] })
-  assert.deepEqual(hostedResult(hosted, "node-npm"), { reported: true, passing: true, failing: false, state: "artifacts-r-node-npm: success" })
-  for (const recipe of ["retry", "matrix"]) assert.equal(hostedResult(hosted, recipe).failing, true, recipe)
-  const absent = hostedResult(hosted, "workspace")
-  assert.equal(absent.reported || absent.passing || absent.failing, false)
-  assert.equal(absent.state, "not run on the host")
-  assert.equal(hostedResult(validateHosted(null), "node-npm").state, "not run (no hosted results)")
-  assert.throws(() => validateHosted({ sha: "short", runs: [] }), /Invalid hosted snapshot/)
-})
-
-test("a hosted run that ran no step is not run, never a pass", () => {
-  const conclude = (...statuses) => hostedConclusion({ status: "complete", output: { nodes: [{ id: "checkout", status: "complete" },
-    ...statuses.map((status, index) => ({ id: `step ${index}`, status }))] } })
-  assert.equal(conclude(), "skipped")
-  assert.equal(conclude("skipped", "skipped"), "skipped")
-  assert.equal(conclude("complete", "skipped"), "success")
-  assert.equal(conclude("reused"), "success")
-  assert.equal(conclude("complete", "failed"), "failure")
-  assert.equal(hostedConclusion({ status: "complete" }), "skipped")
-  assert.equal(hostedConclusion({ status: "errored" }), "failure")
-  const cell = hostedResult({ sha: "a".repeat(40), runs: [{ recipe: "retry", conclusion: "skipped", instanceId: "r" }] }, "retry")
-  assert.equal(cell.reported || cell.passing || cell.failing, false)
-  assert.match(cell.state, /^not run/)
 })
 
 test("docs only move forward, from one queue", () => {

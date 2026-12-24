@@ -737,7 +737,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.ok(failure.error.details.lines.some((line: string) => line.includes("src/a.test.ts:3 is wrong")), red.output);
 });
 
-test("real git: a shallow clone pushes a parentless commit to an internal ref, --force --quiet (the docs push)", async t => {
+test("real git: a shallow clone pushes a parentless commit to an internal ref, --force --quiet", async t => {
   const { work, remote, commit, push, run, storageHead, close } = await setup();
   t.after(close);
   commit("first");
