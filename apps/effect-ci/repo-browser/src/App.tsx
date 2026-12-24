@@ -7,14 +7,10 @@ import { ArtifactsSlotsContext } from "./components/kumo/artifacts/artifacts-slo
 import { FilePreviews, previews } from "./components/kumo/artifacts/artifacts-previews";
 import { effectCISlots } from "./checks";
 import { mermaidPreview } from "./diagram";
-import { RunPage } from "./run-page";
 
 /** The host writes its Artifacts namespace into the page (repo-browser.ts). */
 const namespace = document.querySelector<HTMLMetaElement>('meta[name="effect-ci-namespace"]')?.content ?? "";
 
-/** /runs/<id>: the host serves this page for a browser opening a run. */
-const runPath = /^\/runs\/([^/]+)$/.exec(window.location.pathname)?.[1];
-const run = runPath && decodeURIComponent(runPath);
 // The time beside a repository is its default branch's last landing (repo-browser.ts). Without one the host doesn't
 // know of a push, which is not "No pushes yet": a branch may have some.
 const labels = { ...ARTIFACTS_DEFAULT_LABELS, pushed: (ago: string) => `Landed ${ago}`, noPushes: "" };
@@ -46,7 +42,6 @@ function Repos() {
 }
 
 export function App() {
-  if (run) return <RunPage id={run} namespace={namespace} />;
   return (
     <div className="flex min-h-dvh flex-col bg-kumo-canvas">
       <header className="top"><a href="/repos">Effect CI</a></header>

@@ -41,7 +41,7 @@ const worker = `
   } };`;
 
 /** `page`: the built page (repo-browser/dist/page.txt). */
-export const answerHost = async ({ port = 0, page = JSON.stringify({ html: '<meta name="effect-ci-person" content="__EFFECT_CI_PERSON__">', files: {} }) } = {}) => {
+export const answerHost = async ({ port = 0, page = JSON.stringify({ run: '<meta name="effect-ci-person" content="__EFFECT_CI_PERSON__">', files: {} }) } = {}) => {
   const team = await generateKeyPair("RS256"), key = { ...await exportJWK(team.publicKey), kid: "team", alg: "RS256" };
   const bundle = await build({ stdin: { contents: worker, resolveDir: new URL(".", import.meta.url).pathname, loader: "ts" },
     bundle: true, write: false, format: "esm", target: "esnext", platform: "neutral", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"], logLevel: "error",
