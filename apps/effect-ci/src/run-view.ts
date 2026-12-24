@@ -1,6 +1,6 @@
 /** What the run page shows of a run (repo-browser/src/run-page.tsx), read from the run's own events. It runs in the
  * browser, so it needs nothing of the host's. Everything here is text of the pushed repository: the page escapes it. */
-import { answerCommand, shellWord } from "@effect-ci/ci/answer-command";
+import { answerCommand, closedQuestions, hostUpdated, shellWord, updatedActor } from "@effect-ci/ci/answer-command";
 import { namesFailure } from "@effect-ci/ci/command-diagnostics";
 import { errorLines, firstError } from "./failure-lines.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent as Event } from "./run-events.ts";
@@ -47,6 +47,8 @@ export interface RunQuestion extends PushApproval {
   readonly answeredAt?: number;
   /** `Approved by ada@example.com`. */
   readonly answer?: string;
+  /** The host was updated since: nobody can answer it, and the run can run again. */
+  readonly closed?: true;
 }
 
 export interface RunView {
@@ -175,8 +177,8 @@ const leadOf = (events: ReadonlyArray<RunEvent>, start: number, end: number): Ru
   return { name: planned ? "start the run, plan" : "start the run", end };
 };
 
-/** `now` ends what still runs. `origin` is the host's own address. */
-export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number, origin = "https://host.invalid"): RunView => {
+/** `now` ends what still runs. `origin` is the host's own address, `release` what it runs now. */
+export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number, origin = "https://host.invalid", release?: string): RunView => {
   const folded = new RunSteps(), ends = new Map<string, CheckEnd>(), questions = new Map<string, RunQuestion>();
   let params: Record<string, unknown> = {}, last: RunEvent | undefined, start: number | undefined;
   for (const event of events) {
@@ -215,17 +217,23 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
   const broke = last?.type === "workflow_errored" && !newer;
   const state = !events.length ? "starting" : last?.type === "workflow_terminated" ? "stopped" : names.length || broke ? "failed" : over && newer ? "superseded" : over ? "passed"
     : waits ? "waiting" : "running";
+  const message = typeof last?.error?.message === "string" ? last.error.message : undefined;
+  // It ended for that, or it will once anything wakes it.
+  const updated = message?.includes(hostUpdated) || message?.includes(updatedActor);
+  for (const question of closedQuestions([...questions.values()], release)) for (const [name, known] of questions) if (known === question && (updated || !over)) {
+    const { answeredAt: _, ...open } = known;
+    questions.set(name, { ...open, closed: true });
+  }
   const waiting = [...questions.values()].filter(({ answeredAt }) => answeredAt === undefined);
   const reused = steps.filter(({ status }) => status === "reused").length;
   const rejected = failed.length > 0 && failed.every(({ id }) => ends.get(id)?.rejected);
-  const title = state === "failed" ? names.length ? `${list(names)} ${rejected ? "rejected" : "failed"}` : "The run failed"
+  const title = state === "failed" ? names.length ? `${list(names)} ${rejected ? "rejected" : "failed"}` : message?.includes(hostUpdated) ? "Ended: the host was updated" : "The run failed"
     : state === "stopped" ? "Stopped" : state === "superseded" ? "A newer commit took over"
     : state === "waiting" ? `Waiting: ${waiting[0]?.title ?? "for a person"}`
     : state === "passed" ? steps.length && reused === steps.length ? "Passed, all of it reused" : reused * 2 > steps.length ? "Passed, mostly reused" : "Passed"
     : state === "running" ? "Running" : "Starting";
-  const message = last?.error?.message;
   const errors: ReadonlyArray<RunError> = failed.length ? failed.flatMap(({ id, error, output, why }) => error ? [{ steps: [id], ...placed(error, output) }] : why ? [{ steps: [id], message: why }] : [])
-    : broke && typeof message === "string" ? [{ steps: [], ...placed(runError(message)) }] : [];
+    : broke && message && !message.includes(hostUpdated) ? [{ steps: [], ...placed(runError(message)) }] : [];
   const queue = (params.queue as { readonly base?: unknown } | undefined)?.base, ref = text(params.ref);
   const branch = text(queue) ?? ref?.replace(/^refs\/heads\//, ""), repo = /\/([^/]+?)(?:\.git)?$/.exec(text(params.repository) ?? "")?.[1], commit = text(params.revision);
   return { state, title, over, live: events.length > 0 && !over && !waits, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),

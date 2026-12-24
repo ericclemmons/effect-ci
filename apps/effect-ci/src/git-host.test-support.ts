@@ -76,6 +76,8 @@ export interface StorageOptions {
   readonly answerAfter?: number;
   /** How long a run takes to notice an answer the host recorded, in ms. */
   readonly takesAfter?: number;
+  /** Why it takes no answer. */
+  readonly takesNone?: string;
   /** How long it then works without saying anything, in ms. */
   readonly worksFor?: number;
   /** What a "ship" run asks, all at once: a step and its question. */
@@ -254,6 +256,7 @@ export const setup = async (options: StorageOptions = {}) => {
     if (run) return void response.writeHead(states.has(run) ? 200 : 404).end([...options.told?.(run) ?? [], ...asked(run)].map(event => JSON.stringify(event)).join("\n"));
     const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/(\w+)-request$/);
     if (approval && request.method === "POST") {
+      if (options.takesNone) return void response.writeHead(409).end(`${options.takesNone}\n`);
       if (options.answerAfter) await new Promise(resolve => setTimeout(resolve, options.answerAfter));
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);

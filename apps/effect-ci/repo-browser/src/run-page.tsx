@@ -19,6 +19,9 @@ const dashboard = (id: string) => {
 };
 const repoHref = (repo: string, more = "") => `/repos?repo=${encodeURIComponent(repo)}&tab=commits${more}`;
 
+/** The host's release, as it writes it into the page: a question of another one is closed. */
+const release = () => document.querySelector<HTMLMetaElement>('meta[name="effect-ci-release"]')?.content || undefined;
+
 /** The first line of the commit's message: one read of Artifacts. */
 function CommitTitle({ namespace, repo, commit }: { namespace: string; repo: string; commit: string }) {
   const { data } = useCommit({ namespace, repo, hash: commit });
@@ -95,7 +98,7 @@ export function RunPage({ id, namespace }: { id: string; namespace: string }) {
 
 export function Run({ id, namespace, events, missing, ahead, refresh }: { id: string; namespace: string; refresh: () => Promise<void> } & RunEvents) {
   const [now, setNow] = useState(Date.now);
-  const view = runView(id, events, now + ahead, window.location.origin);
+  const view = runView(id, events, now + ahead, window.location.origin, release());
   const { state, title, repo, commit, branch, steps, errors, questions } = view;
   const live = !missing && (view.live || state === "starting");
   useEffect(() => {

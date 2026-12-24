@@ -60,6 +60,8 @@ export interface MergeQueue {
   enqueue(push: { readonly before: string; readonly after: string }): Promise<{ readonly id: string }>;
   /** `wait`: with no news for a push that follows this run, answer only once there is, or after `ms`. */
   poll(id: string, seen: number, wait?: QueueWait): Promise<QueueStatus>;
+  /** Whether an entry waits for `run`. With `as`, it waits for that one from now on: the same commit, run again (run-again.ts). */
+  rerun(run: string, as?: string): Promise<boolean>;
 }
 
 export interface QueueStore {
@@ -163,6 +165,14 @@ export class BranchQueue implements MergeQueue {
   /** A run's own word that it passed, before its instance reads complete. In memory: lost, the
    * queue asks for the instance's state as ever. */
   passed(runId: string) { this.#passed.add(runId); }
+
+  async rerun(run: string, as?: string) {
+    return this.#exclusive(async state => {
+      const entry = state.entries.find(entry => entry.runId === run);
+      if (entry && as) entry.runId = as;
+      return !!entry;
+    });
+  }
 
   /** Whether anything still waits: the host keeps an alarm while it does. */
   async pending() {

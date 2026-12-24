@@ -84,6 +84,8 @@ export interface WorkerEnvironment extends SlackApprovalEnvironment {
   /** The host's own page of a run, when it has one: links go there instead of to `EFFECT_CI_DETAILS_URL`. */
   readonly EFFECT_CI_RUN_URL?: string
   readonly EFFECT_CI_PUBLIC_URL?: string
+  /** The host's release. A question is closed once another one runs here. */
+  readonly EFFECT_CI_CLI_VERSION?: string
   readonly DISCORD_WEBHOOK_URL?: string
   readonly SLACK_WEBHOOK_URL?: string
   readonly SLACK_BOT_TOKEN?: string
@@ -459,21 +461,34 @@ const streamEvents = async (
   })
 }
 
-/** The answer that came before this one, sent at `sentAt`: Workflows takes both, and only the first counts. The run's events
- * say when its question was answered, and by whom; one that says nothing in time took nothing yet, and will take this one. */
-const answeredBefore = async (instance: WorkflowInstance, requestId: string, mine: NonNullable<CIInternal.RunQuestion["answer"]>, sentAt: number): Promise<{ readonly answer?: CIInternal.RunQuestion["answer"] } | undefined> => {
+/** A run's events, until `enough` of them or until they go quiet. */
+export const eventsSoFar = async (instance: WorkflowInstance, enough: (events: ReadonlyArray<WorkflowInstanceEvent>) => boolean = () => false): Promise<ReadonlyArray<WorkflowInstanceEvent>> => {
   using subscription = await instance.subscribe()
   const events: Array<WorkflowInstanceEvent> = []
-  const question = () => CIInternal.runQuestions(events).find(question => question.requestId === requestId)
   for (const until = Date.now() + 5000; Date.now() < until;) {
     let timer: ReturnType<typeof setTimeout> | undefined
     const next = await Promise.race([subscription.next(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), events.length ? 1000 : until - Date.now()) })])
     clearTimeout(timer)
     if (!next || next.done) break
     events.push(next.value)
-    if (question()?.answer) break
+    if (enough(events)) break
   }
-  const { answeredAt, answer } = question() ?? {}
+  return events
+}
+
+/** Why no answer to this question counts any more: another release of the host asked it. */
+const closed = async (instance: WorkflowInstance, requestId: string, release: string | undefined): Promise<string | undefined> => {
+  if (release === undefined) return undefined
+  const asked = (events: ReadonlyArray<WorkflowInstanceEvent>) => CIInternal.runQuestions(events).filter(question => question.requestId === requestId)
+  const questions = asked(await eventsSoFar(instance, events => asked(events).some(question => question.answer || question.release === release)))
+  return CIInternal.closedQuestions(questions, release).length ? CIInternal.hostUpdated : undefined
+}
+
+/** The answer that came before this one, sent at `sentAt`: Workflows takes both, and only the first counts. The run's events
+ * say when its question was answered, and by whom; one that says nothing in time took nothing yet, and will take this one. */
+const answeredBefore = async (instance: WorkflowInstance, requestId: string, mine: NonNullable<CIInternal.RunQuestion["answer"]>, sentAt: number): Promise<{ readonly answer?: CIInternal.RunQuestion["answer"] } | undefined> => {
+  const question = (events: ReadonlyArray<WorkflowInstanceEvent>) => CIInternal.runQuestions(events).find(question => question.requestId === requestId)
+  const { answeredAt, answer } = question(await eventsSoFar(instance, events => !!question(events)?.answer)) ?? {}
   // Its own end, give or take the difference between two clocks.
   const own = (answeredAt ?? sentAt) >= sentAt - 1000 && (!answer || answer.actor === mine.actor && answer.decision === mine.decision)
   return own ? undefined : { ...(answer ? { answer } : {}) }
@@ -508,6 +523,8 @@ const resolveApproval = async (
   if (status === "complete" || status === "errored" || status === "terminated") {
     return new Response(`This run already ended (${status}); the approval was not recorded.\n`, { status: 409 })
   }
+  const why = await closed(instance, requestId, environment.EFFECT_CI_CLI_VERSION)
+  if (why) return new Response(`${why}\n`, { status: 409 })
   // Always named: an answer with no name is one sent from the dashboard or with `cf` (approvalAnswer).
   const actor = request.headers.get("cf-access-authenticated-user-email") ?? "the host's API"
   const sentAt = Date.now()
@@ -617,6 +634,8 @@ export const worker = (options: WorkerOptions = {}) => {
           const instance = await workflow.get(decision.instanceId)
           const status = await instance.status()
           if (status.status !== "running" && status.status !== "waiting") return false
+          const why = await closed(instance, decision.requestId, environment.EFFECT_CI_CLI_VERSION)
+          if (why) return why
           await instance.sendEvent({ type: await approvalEventType(decision.requestId), payload: { decision: decision.decision, actor: decision.actor } })
 
           return true

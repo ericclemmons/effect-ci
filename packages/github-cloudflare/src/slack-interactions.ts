@@ -27,7 +27,8 @@ export const verifySlackSignature = async (secret: string, body: string, timesta
 export const slackInteraction = async (
   request: Request,
   environment: SlackApprovalEnvironment,
-  resolve: (decision: SlackDecision) => Promise<boolean>,
+  /** Text: why the answer doesn't count. */
+  resolve: (decision: SlackDecision) => Promise<boolean | string>,
 ): Promise<Response> => {
   if (!environment.SLACK_SIGNING_SECRET || !environment.SLACK_APP_ID || !environment.SLACK_TEAM_ID || !environment.SLACK_CHANNEL_ID || !environment.SLACK_APPROVER_IDS) {
     return new Response("Slack approvals are not configured", { status: 503 })
@@ -62,5 +63,5 @@ export const slackInteraction = async (
   if (!value || typeof value.instanceId !== "string" || typeof value.requestId !== "string" || typeof value.token !== "string") return new Response("Invalid approval", { status: 400 })
   const accepted = await resolve({ ...value, decision: action.action_id === "approve_release" ? "approved" : "rejected", actor: `slack:${payload.team.id}:${payload.user.id}` })
 
-  return Response.json({ response_type: "ephemeral", text: accepted ? "Decision submitted. This run’s checklist will update here." : "This approval is invalid or the run has already finished." })
+  return Response.json({ response_type: "ephemeral", text: typeof accepted === "string" ? accepted : accepted ? "Decision submitted. This run’s checklist will update here." : "This approval is invalid or the run has already finished." })
 }

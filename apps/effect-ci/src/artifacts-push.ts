@@ -119,6 +119,9 @@ export const pushedBranch = (body: unknown, environment: ArtifactsEnvironment) =
 /** The run index key of a commit's MergeQueue run (its retries). */
 export const queueRunKey = (revision: string) => `queue/${revision}`;
 
+/** The run index key of `branch`'s own run of a commit it landed, when that was run again (run-again.ts). */
+export const landedRunKey = (branch: string, revision: string) => `landed/${branch}/${revision}`;
+
 /** The run index key of the branch a commit's push run runs as. */
 const pushedBranchKey = (revision: string) => `branch/${revision}`;
 /** The branch the host ran `revision`'s push on, and its runs. Never one that `POST /runs` started: its ref is the caller's. */
@@ -613,9 +616,11 @@ export const setupRefs = "refs/effect-ci/setup/";
 /** A push to `refs/effect-ci/follow/<branch>/<commit>` follows the run of a commit on that branch, and stores nothing. */
 export const followRefs = "refs/effect-ci/follow/";
 /** That run, always one of this repository's own. On the default branch: the branch's own, and before the commit landed the merge queue's. */
-export const followedRun = async (workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined, repo: string, defaultBranch: string, branch: string, commit: string) =>
-  branch !== defaultBranch ? (await existingRun(workflow, repo, commit, index)).current
-    : await runState(workflow, landedRunId(repo, branch, commit)) ? landedRunId(repo, branch, commit) : (await existingRun(workflow, repo, commit, index, "queue")).current;
+export const followedRun = async (workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined, repo: string, defaultBranch: string, branch: string, commit: string) => {
+  if (branch !== defaultBranch) return (await existingRun(workflow, repo, commit, index)).current;
+  const own = await index?.runFor(repo, landedRunKey(branch, commit)).catch(() => undefined) ?? landedRunId(repo, branch, commit);
+  return await runState(workflow, own) ? own : (await existingRun(workflow, repo, commit, index, "queue")).current;
+};
 
 /** A queue ref has done its job, landed or not. */
 export const dropCandidate = (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) =>

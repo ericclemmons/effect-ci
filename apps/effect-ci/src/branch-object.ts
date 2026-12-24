@@ -106,6 +106,12 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     return status;
   }
 
+  async rerun(repo: string, branch: string, run: string, as?: string) {
+    const waits = await this.#open(repo, branch).rerun(run, as);
+    if (waits) await this.#keepMoving();
+    return waits;
+  }
+
   /** A run of this queue ended: move on now if it says it passed, else in a moment (its instance
    * reads errored once it returns). */
   async nudge(passed?: string) {
@@ -173,6 +179,7 @@ export const mergeQueue = (namespace: DurableObjectNamespace<Branch>, repo: stri
   return {
     enqueue: push => stub().enqueue(repo, branch, { ...push }, origin),
     poll: (id, seen, wait) => stub().poll(repo, branch, id, seen, origin, wait) as Promise<Awaited<ReturnType<MergeQueue["poll"]>>>,
+    rerun: async (run, as) => await stub().rerun(repo, branch, run, as),
   };
 };
 

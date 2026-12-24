@@ -21,8 +21,8 @@ export const operatorRemote = async (request: Request, environment: OidcEnvironm
     return false
   }): Promise<Response> => {
   const url = new URL(request.url)
-  // Approving is operator authority only: never in allowedRoute, which workloads share.
-  const approval = request.method === "POST" && /^\/runs\/[A-Za-z0-9_-]+\/approvals\/[^/]{1,256}$/.test(url.pathname)
+  // Approving, and running again what an update closed, is operator authority only: never in allowedRoute, which workloads share.
+  const approval = request.method === "POST" && /^\/runs\/[A-Za-z0-9_-]+\/(?:approvals\/[^/]{1,256}|again)$/.test(url.pathname)
   if (!allowedRoute(request, url.pathname) && !approval && !(request.method === "POST" && url.pathname === "/oidc/repositories")) return forward(request, environment)
   if (request.headers.has("authorization")) return forward(request, environment)
   const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site")

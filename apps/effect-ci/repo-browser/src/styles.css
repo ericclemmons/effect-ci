@@ -60,6 +60,8 @@
   .run-answer button { flex: none; border: 1.5px solid var(--ink); border-radius: 6px; padding: 5px 16px; font-weight: 600; cursor: pointer; }
   .run-answer button:first-child { background: var(--ink); color: var(--color-kumo-base); }
   .run-answer button:disabled { opacity: .5; cursor: default; }
+  .run-closed button { border: 1.5px solid var(--ink); border-radius: 6px; margin: 0 3px; padding: 5px 16px; background: var(--ink); color: var(--color-kumo-base); font-weight: 600; cursor: pointer; }
+  .run-closed button:disabled { opacity: .5; cursor: default; }
   .run-question code { background: var(--color-kumo-tint); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; }
   .run-answer:has(button) { flex-wrap: nowrap; }
   .run-answer:has(button) .run-mute { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }

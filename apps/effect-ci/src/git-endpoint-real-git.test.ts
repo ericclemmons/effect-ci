@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { hostUpdated } from "@effect-ci/ci/internal";
 import { artifactsRunId, landedRunId, queueRunId, type RunIndex } from "./artifacts-push.ts";
 import { git, setup } from "./git-host.test-support.ts";
 
@@ -563,6 +564,20 @@ test("ci approve answers the one question its push printed it for: with two wait
     assert.equal(unknown.status, 1, unknown.output);
     assert.match(unknown.output, /has no run on main or release/);
   }
+});
+
+test("ci approve says when the host was updated since the question, and where to run again", async t => {
+  const context = await setup({ calls: true, takesNone: hostUpdated }), { work, port, commit, run, decisions, close } = context;
+  t.after(close);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  commit("first");
+  assert.equal((await run(work, ["push", "cloudflare", "main"])).status, 0);
+  git(work, "switch", "--quiet", "-c", "release");
+  const short = commit("ship it").slice(0, 7), { bin, env } = cli(context), pushed = await run(work, ["push", "cloudflare", "release"]);
+  const answered = await run(work, [bin, ...yeses(pushed.output)[0]!, "--format=text"], { command: cliNode, env });
+  assert.equal(answered.status, 1, answered.output);
+  assert.ok(answered.output.includes(`Nothing was answered: Ship it? for ${short} on release. The host was updated since this was asked. Run again to be asked again.\n  ${pushed.output.match(/Run: (\S+)/)![1]}`), answered.output);
+  assert.deepEqual(decisions, []);
 });
 
 test("ci approve never carries a yes to another run of the same commit: from the merge queue to main, or to a rerun", async t => {

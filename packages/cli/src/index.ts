@@ -744,6 +744,7 @@ checked-out branch's; --branch names another.`)
       }
       const { requestId, title, stepId } = chosen, decision = command === "approve" ? "approved" : "rejected"
       const { ok, late, status } = await sendDecision(new URL(`/runs/${id}/approvals/${encodeURIComponent(requestId)}`, origin), decision, { headers: connection.requestHeaders })
+      if (late === CIInternal.hostUpdated) throw new CliFailure("CI_HOST_UPDATED", ExitCode.workflowFailure, `Nothing was answered: ${title} for ${short} on ${branch}. ${late}\n  ${origin}/runs/${id}`)
       if (!ok && !late) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Could not record the answer (${status}): ${title} still waits`)
       return ok ? { answered: { decision, title, stepId }, note: `${decision === "approved" ? "Approved" : "Rejected"}: ${title} for ${short} on ${branch}` } : { answered: null, note: `${title} for ${short} on ${branch}: ${late}` }
     }
