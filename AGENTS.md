@@ -58,6 +58,18 @@ instead of prose that describes a feature, using tabs to save space. Keep every
 comparison apples-to-apples: the same commands and inputs on both sides, with
 real numbers and the real reason for each difference.
 
+## Fastest checks after an edit
+
+Run the narrowest one that can fail, then widen:
+
+| After | Run | Takes |
+|---|---|---|
+| one file | `node_modules/.bin/oxlint --type-check path/to/file.ts` (also lists its known violations) | 1 s |
+| any edit | `node scripts/lint.ts` (types and lint of the whole repository) | 7–13 s |
+| a file with a test beside it | `node --test path/to/file.test.ts` | seconds |
+| the host's pages (`apps/effect-ci/repo-browser`) | `pnpm --dir apps/effect-ci build:repo-browser` | 5–9 s |
+| before a pull request | `pnpm check` | about 5 minutes, nearly all of it the CLI tests |
+
 ## Effect lint
 
 `pnpm lint` checks types and lints in one Oxlint pass: TypeScript's errors, every Effect rule as
