@@ -38,7 +38,7 @@ test("Features offers a sidebar toggle before the navigation filter; the landing
 })
 
 test("no page links to something only we can open", () => {
-  const ours = /^https:\/\/(effect-ci\.ericclemmons\.workers\.dev|dash\.cloudflare\.com\/[a-f0-9]{32}|[^/]+\.slack\.com\/archives|github\.com\/ericclemmons\/effect-ci-private)/
+  const ours = /^https:\/\/((?!effect-ci-docs\.)[^/]+\.ericclemmons\.workers\.dev|dash\.cloudflare\.com\/[a-f0-9]{32}|[^/]+\.slack\.com\/archives|github\.com\/ericclemmons\/effect-ci-private)/
   const pages = globSync("**/*.html", { cwd: output })
   assert.ok(pages.length > 0, "the site is built")
   const dead = pages.flatMap(page => [...readFileSync(resolve(output, page), "utf8").matchAll(/href="([^"]+)"/g)]
