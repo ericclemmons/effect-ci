@@ -30,6 +30,14 @@ export const install = (options: InstallOptions = {}) =>
   CI.step("install", function* () { … })
 ```
 
+Provide a service around a step, or around several, as anywhere in Effect. The step gets
+the same value on a host, also when the event decides it:
+
+```ts
+Push: ({ branch }) =>
+  deploy.pipe(Effect.provideService(Stage, branch === "main" ? "production" : "preview"))
+```
+
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
 

@@ -32,6 +32,7 @@ export { SlackCard }
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import type { FailedCheck } from "./plan-checks.ts"
+import type { Services } from "./provided.ts"
 export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -47,11 +48,19 @@ export { codeUsed, type CodeUse } from "./workflow-code.ts"
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
 /** `inline`: the workflow makes it while it runs, so it may hold what an earlier step returned. */
-export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean }
+export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean
+  /** What the project provides to it where the workflow first asks for it, whether it provides anything there or later, and the
+   * fields of the event its code used until then. */
+  readonly services: Services; readonly provided: boolean; readonly used: ReadonlyArray<string> }
 /** The one step ci.ts made with an id while it loaded. Undefined where it made more: the event may pick. */
 export const loadedSteps = new Map<string, Effect.Effect<unknown, unknown, any> | undefined>()
 /** Gathers every step a plan asks for, by id: exactly the one the workflow yields, exported or not. */
 export const StepsAsked = Context.Reference<Map<string, AskedStep> | undefined>("@effect-ci/StepsAsked", { defaultValue: () => undefined })
+/** While `id` runs by itself, the code that provides services to it stays where it asked for it: what a layer holds open is
+ * open until `over` ends. `ready`: nothing else has to be found after it. */
+export const StepReached = Context.Reference<{ readonly id: string; readonly ready: () => boolean; readonly over: Effect.Effect<void> } | undefined>("@effect-ci/StepReached", { defaultValue: () => undefined })
+/** The services each step gets, by id, when a run asks for it away from the workflow's code. Others get what is around them. */
+export const StepServices = Context.Reference<ReadonlyMap<string, Services>>("@effect-ci/StepServices", { defaultValue: () => new Map() })
 /** A host asks a plan which checks to run, given those that failed. Undefined: nobody asks. */
 export const ChecksAsked = Context.Reference<ReadonlyArray<FailedCheck> | undefined>("@effect-ci/ChecksAsked", { defaultValue: () => undefined })
 /** How `effect-ci run` ends on a host when its step failed itself, when one the workflow asks for before it did (`--needs`),
