@@ -403,12 +403,12 @@ const streamEvents = async (
   )
   const encoder = new TextEncoder()
   // Cloudflare can hand out a run's last event minutes after its end. So once after its last news, the run's status is asked:
-  // when it's over, the stream says so itself. A new subscription's first event can take a few seconds.
-  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined = 10_000
+  // when it's over, the stream says so itself, at the time of that news. A stream with no news yet has no such time, and says nothing.
+  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined
   const ended = async (): Promise<string | undefined> => {
     const { status, output, error } = await instance.status()
     const type = ({ complete: "workflow_completed", errored: "workflow_errored", terminated: "workflow_terminated" } as Record<string, string>)[status]
-    return type && JSON.stringify({ type, instanceId, timestamp: last?.timestamp ?? Date.now(), ...(status === "complete" ? { output } : {}), ...(error ? { error } : {}) })
+    return type && JSON.stringify({ type, instanceId, timestamp: last!.timestamp, ...(status === "complete" ? { output } : {}), ...(error ? { error } : {}) })
   }
 
   const body = new ReadableStream({
@@ -416,7 +416,8 @@ const streamEvents = async (
       try {
         next ??= subscription.next()
         let timer: ReturnType<typeof setTimeout> | undefined
-        const event = quiet === undefined ? await next : await Promise.race([next, new Promise<undefined>(resolve => { timer = setTimeout(resolve, quiet) })])
+        const ms = quiet
+        const event = ms === undefined ? await next : await Promise.race([next, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms) })])
         clearTimeout(timer)
         if (!event) {
           quiet = undefined

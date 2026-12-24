@@ -5,14 +5,14 @@ import { worker, type WorkerEnvironment } from "./worker.ts";
 
 const step = (eventId: number) => ({ eventId, type: "step_completed", stepName: `step-${eventId}`, timestamp: 1000 + eventId });
 /** The stream of a run whose subscription sends `step(1)`, then nothing until `send`. */
-const stream = async (status: () => object) => {
+const stream = async (status: () => object, cursor?: number) => {
   let asked = 0, disposed = 0, send!: (value: object) => void;
-  const events = [Promise.resolve(step(1)), new Promise<object>(resolve => { send = resolve; }), new Promise<object>(() => {})];
+  const events = [...cursor === undefined ? [Promise.resolve(step(1))] : [], new Promise<object>(resolve => { send = resolve; }), new Promise<object>(() => {})];
   const application = worker({ workflow: () => ({ get: async () => ({
     status: async () => { asked++; return status(); },
     subscribe: async () => ({ next: async () => ({ done: false, value: await events.shift() }), [Symbol.dispose]: () => { disposed++; } }),
   }) }) as unknown as Workflow });
-  const response = await application.fetch(new Request("https://ci.invalid/runs/run-1/events", { headers: { authorization: "Bearer fixture" } }), { EFFECT_CI_API_TOKEN: "fixture" } as WorkerEnvironment);
+  const response = await application.fetch(new Request(`https://ci.invalid/runs/run-1/events${cursor === undefined ? "" : `?cursor=${cursor}`}`, { headers: { authorization: "Bearer fixture" } }), { EFFECT_CI_API_TOKEN: "fixture" } as WorkerEnvironment);
   return { response, send, asked: () => asked, disposed: () => disposed };
 };
 
@@ -31,5 +31,17 @@ test("a run that waits is asked once, and its next event still comes", async () 
   assert.equal(asked(), 1);
   send(step(2));
   assert.deepEqual(JSON.parse((await next).value!), step(2));
+  await reader.cancel();
+});
+
+test("a stream that has sent nothing makes up no end: it doesn't know when the run ended", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { response, asked } = await stream(() => ({ status: "complete" }), 9);
+  const reader = response.body!.getReader();
+  const read = reader.read();
+  // What the stream does between its timers runs before each `setImmediate`.
+  for (let minute = 0; minute < 5; minute++) { await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(60_000); }
+  assert.equal(await Promise.race([read, new Promise(resolve => setImmediate(resolve, "silent"))]), "silent");
+  assert.equal(asked(), 0);
   await reader.cancel();
 });
