@@ -52,7 +52,9 @@ ${code}`)
       const reads = (() => { try { return JSON.parse(readFileSync(variables, "utf8")) as ReadonlyArray<string> } catch { return [] } })()
       return { check: check.stepId, args, status, text, reads }
     })
-    return { whole, checks, hosted, said: [said(whole.text), hosted && [...new Set(hosted.flatMap(({ text }) => said(text)))].sort()] as const }
+    /** What the host runs once `bad` failed. */
+    const after = () => node([cli, "run", "--step=deploy", "--force", "--format=text"], { ...host, EFFECT_CI_FAILED_CHECKS: '[{"id":"bad","own":true}]' })
+    return { whole, checks, hosted, after, said: [said(whole.text), hosted && [...new Set(hosted.flatMap(({ text }) => said(text)))].sort()] as const }
   }
 }
 /** Both ways say `lines`, and pass. */
@@ -93,6 +95,7 @@ test("provided by the event: each gets its own, and it is an input of the check"
 test("after a failure the workflow goes on from", { timeout: 120_000 }, (t) => {
   const run = project(t, `const bad = CI.step("bad", function* () { yield* (yield* CI.workspace).exec("exit 1") })\n${on("() => bad.pipe(Effect.catch(() => deploy.pipe(production)))")}`)("push")
   assert.deepEqual(run.said[0], ["said-deploy-production"])
+  assert.deepEqual(said(run.after().text), run.said[0])
 })
 test("a service that holds an earlier step's folder: refused, with the form that works", { timeout: 120_000 }, (t) => {
   assert.throws(() => project(t, `const made = CI.step("made", function* () { const workspace = yield* CI.workspace; return yield* workspace.exec("echo said-folder > made.txt") })
