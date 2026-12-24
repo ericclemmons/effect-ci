@@ -65,9 +65,14 @@ export const repoBrowser = async (request: Request, binding: Artifacts, namespac
 export const repoBrowserPage = (namespace: string) => {
   page ??= JSON.parse(built) as NonNullable<typeof page>;
   return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", escape(namespace)), {
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      // A run's page answers its questions: no other site may show it in a frame and have it clicked.
+      "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY" },
   });
 };
+
+/** An answer to a run's question. */
+export const isAnswerRequest = (request: Request, path: string) => request.method === "POST" && /^\/runs\/[^/]+\/approvals\/[^/]+$/.test(path);
 
 /** A browser opening a run (an HTML navigation), not a client reading its JSON. */
 export const isRunPageRequest = (request: Request, path: string) =>

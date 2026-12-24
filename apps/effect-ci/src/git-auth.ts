@@ -57,6 +57,18 @@ export type GitSignIn =
   | { readonly ok: true; readonly identity: string }
   | { readonly ok: false; readonly reason: string };
 
+/** The person who sent a request Access let through: the email in its signed token (the team's keys, this host's audience,
+ * unexpired). Nobody for a service token, or without Access in front: a header alone says nothing. */
+export const signedInPerson = async (request: Request, environment: GitAuthEnvironment,
+  keys: (issuer: string) => JWTVerifyGetKey = remoteKeys): Promise<string | undefined> => {
+  const token = request.headers.get("cf-access-jwt-assertion"), issuer = environment.EFFECT_CI_ACCESS_ISSUER, audience = environment.EFFECT_CI_ACCESS_AUD;
+  if (!token || !audience || !issuer || !accessIssuer.test(issuer)) return undefined;
+  try {
+    const { payload } = await jwtVerify(token, keys(issuer), { issuer, audience, algorithms: ["RS256"], requiredClaims: ["exp"] });
+    return typeof payload.email === "string" && payload.email && payload.common_name === undefined ? payload.email : undefined;
+  } catch { return undefined; }
+};
+
 /** Verify a Git request's sign-in: the API token, or an Access JWT whose signature
  * (the issuing team's keys), audience (this host's Access app) and lifetime hold. */
 export const verifyGitSignIn = async (request: Request, environment: GitAuthEnvironment,

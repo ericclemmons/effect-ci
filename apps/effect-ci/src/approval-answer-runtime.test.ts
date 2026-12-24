@@ -18,7 +18,9 @@ const worker = `
       for (const name of ["deploy", "announce"]) {
         const requestId = "ci:" + name + ":" + name;
         await step.do("approval:request:" + name + ":" + name, async () => ({ approval: { requestId, stepId: name, title: name + "?", path: "runs/" + instanceId + "/approvals/" + encodeURIComponent(requestId) } }));
-        answers.push((await step.waitForEvent("approval:" + name + ":" + name, { type: await approvalEventType(requestId), timeout: "1 minute" })).payload.decision);
+        const { decision, actor } = (await step.waitForEvent("approval:" + name + ":" + name, { type: await approvalEventType(requestId), timeout: "1 minute" })).payload;
+        await step.do("approval:answered:" + name + ":" + name, async () => ({ answered: { requestId, decision, actor } }));
+        answers.push(decision);
       }
       return answers;
     }
@@ -40,17 +42,19 @@ test("a second answer to a question gets a true reply while the run goes on, and
     env: { EFFECT_CI_API_TOKEN: { type: "text", value: "fixture" }, RUN: { type: "workflow", name: "approval-answer", worker: "approval-answer", exportName: "Run" } },
   } }] });
   t.after(() => runtime.dispose());
-  const answer = async (name: string, decision: string) => {
+  const answer = async (name: string, decision: string, email = "ada@example.com") => {
     const response = await runtime.dispatchFetch(`https://ci.invalid/runs/run-1/approvals/${encodeURIComponent(`ci:${name}:${name}`)}`, { method: "POST", body: JSON.stringify({ decision }),
-      headers: { authorization: "Bearer fixture", origin: "https://ci.invalid", "content-type": "application/json" } });
+      headers: { authorization: "Bearer fixture", origin: "https://ci.invalid", "content-type": "application/json", "cf-access-authenticated-user-email": email } });
     return [response.status, (await response.text()).trim()];
   };
   await (await runtime.dispatchFetch("https://ci.invalid/start")).text();
   const status = async () => await (await runtime.dispatchFetch("https://ci.invalid/status")).json() as { status: string; output: unknown };
   assert.deepEqual(await answer("deploy", "approved"), [200, "Release approved. You can close this tab."]);
+  // At the same moment: told who was first.
+  assert.deepEqual(await answer("deploy", "approved", "grace@example.com"), [409, "ada@example.com approved this before; this answer changed nothing."]);
   // Beyond what two clocks may differ by.
   await new Promise(resolve => setTimeout(resolve, 1500));
-  assert.deepEqual(await answer("deploy", "rejected"), [409, "Somebody answered this question before; this answer changed nothing."]);
+  assert.deepEqual(await answer("deploy", "rejected"), [409, "ada@example.com approved this before; this answer changed nothing."]);
   assert.notEqual((await status()).status, "complete");
   assert.deepEqual(await answer("announce", "rejected"), [200, "Release rejected. You can close this tab."]);
   while (!["complete", "errored"].includes((await status()).status)) await new Promise(resolve => setTimeout(resolve, 50));

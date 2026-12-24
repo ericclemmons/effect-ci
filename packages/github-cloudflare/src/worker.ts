@@ -427,9 +427,9 @@ const streamEvents = async (
   })
 }
 
-/** Whether an answer sent at `sentAt` came after another: Workflows takes both, and only the first counts. The run's events
- * say when its question was answered; one that says nothing in time took nothing yet, and will take this one. */
-const answeredBefore = async (instance: WorkflowInstance, requestId: string, sentAt: number): Promise<boolean> => {
+/** The answer that came before this one, sent at `sentAt`: Workflows takes both, and only the first counts. The run's events
+ * say when its question was answered, and by whom; one that says nothing in time took nothing yet, and will take this one. */
+const answeredBefore = async (instance: WorkflowInstance, requestId: string, mine: NonNullable<CIInternal.RunQuestion["answer"]>, sentAt: number): Promise<{ readonly answer?: CIInternal.RunQuestion["answer"] } | undefined> => {
   using subscription = await instance.subscribe()
   const events: Array<WorkflowInstanceEvent> = []
   const question = () => CIInternal.runQuestions(events).find(question => question.requestId === requestId)
@@ -439,10 +439,12 @@ const answeredBefore = async (instance: WorkflowInstance, requestId: string, sen
     clearTimeout(timer)
     if (!next || next.done) break
     events.push(next.value)
-    // This answer's own end, give or take the difference between two clocks.
-    if ((question()?.answeredAt ?? 0) >= sentAt - 1000) return false
+    if (question()?.answer) break
   }
-  return question()?.answeredAt !== undefined
+  const { answeredAt, answer } = question() ?? {}
+  // Its own end, give or take the difference between two clocks.
+  const own = (answeredAt ?? sentAt) >= sentAt - 1000 && (!answer || answer.actor === mine.actor && answer.decision === mine.decision)
+  return own ? undefined : { ...(answer ? { answer } : {}) }
 }
 
 const resolveApproval = async (
@@ -486,8 +488,9 @@ const resolveApproval = async (
   }).then(() => undefined, (error: unknown) => String(error))
   if (sent !== undefined) return new Response(`Could not record the decision: ${sent}\n`, { status: 503 })
 
-  if (await answeredBefore(instance, requestId, sentAt).catch(() => false))
-    return new Response("Somebody answered this question before; this answer changed nothing.\n", { status: 409 })
+  const before = await answeredBefore(instance, requestId, { decision, actor }, sentAt).catch(() => undefined)
+  if (before)
+    return new Response(`${before.answer ? `${before.answer.actor} ${before.answer.decision} this before` : "Somebody answered this question before"}; this answer changed nothing.\n`, { status: 409 })
 
   return new Response(`Release ${decision}. You can close this tab.`, {
     headers: { "content-type": "text/plain; charset=utf-8" },
