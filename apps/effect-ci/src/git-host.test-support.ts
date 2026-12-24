@@ -227,7 +227,7 @@ export const setup = async (options: StorageOptions = {}) => {
       { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}${n || ""}-1` },
       ...(answers.has(`${id} ${step}${n || ""}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}${n || ""}`)!.at, stepName: `approval:${step}${n || ""}-1` },
         { type: "step_completed", timestamp: Date.now(), stepName: `approval:answered:${step}${n || ""}-1`, output: { answered: { requestId: `${step}${n || ""}-request`, decision: answers.get(`${id} ${step}${n || ""}`)!.decision, actor: "ada@example.com" } } }] : []),
-    ]).concat([...new Set(questionsOf(id).map(([step]) => step))].filter(step => states.get(id) !== "running" && questionsOf(id).every(([other], n) => other !== step || answers.has(`${id} ${step}${n || ""}`)))
+    ]).concat([...new Set(questionsOf(id).map(([step]) => step))].filter(step => !["running", "errored"].includes(states.get(id)!) && questionsOf(id).every(([other], n) => other !== step || answers.has(`${id} ${step}${n || ""}`)))
       .map(step => ({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } })) as never);
   };
   /** Whoever reads a waiting run's events hears of its answer as it comes. */

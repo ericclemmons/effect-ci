@@ -35,7 +35,7 @@ export function Question({ id, view, question, refresh, titled }: { id: string; 
     setSending(true);
     setFailed(undefined);
     const why = await send(question.url, decision);
-    if (!why) setTaken(`You ${decision} this; the run ended before it used the answer`);
+    if (!why) setTaken(`You ${decision} this; the run ended`);
     // The run's events say who answered, whatever came back: a lost reply doesn't mean a lost answer.
     await refresh();
     if (why) { setFailed(why); setSending(false); }

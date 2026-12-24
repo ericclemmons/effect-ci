@@ -37,7 +37,7 @@ export function useRunEvents(id: string): RunEvents & { readonly refresh: () => 
       if (!response.ok || !response.body) return true;
       const opened = Date.now(), reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       // A new stream's first event can take a few seconds.
-      let next = reader.read(), rest = "", quiet = ended ? 3000 : 10_000;
+      let next = reader.read(), rest = "", quiet = 10_000;
       while (!over(events.at(-1))) {
         const chunk = await Promise.race([next, pause(quiet)]);
         if (!chunk) {
@@ -45,7 +45,8 @@ export function useRunEvents(id: string): RunEvents & { readonly refresh: () => 
           quiet = silence;
           const end = await ask();
           if (end === null) return false;
-          if (!end) continue;
+          // Without its first event, an end would say "Passed" with no steps.
+          if (!end || !events.length) continue;
           // An old stream may have missed the events before the end: a new one has them.
           if (ended || Date.now() - opened < 20_000) { events.push(end); show(); }
           ended = true;
