@@ -23,7 +23,7 @@ export interface ArtifactsEnvironment {
  * Another commit never borrows its run, even with the same files: a workflow's steps can depend on anything
  * (the ref, the event, the date). A branch's commit starts none when every check would be reused (kept-plan.ts). */
 export interface RunIndex {
-  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run), `pushedBranchKey(commit)` or `pushedTreeKey(tree)`. */
+  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run), `pushedBranchKey(commit)`, `answeredKey(ref, commit)` or `pushedTreeKey(tree)`. */
   runFor(repo: string, key: string): Promise<string | undefined>;
   setRunFor(repo: string, key: string, instanceId: string): Promise<void>;
   /** Gated branches: each move the host itself made (`before` → `after`), so that move's own pushed
@@ -137,9 +137,11 @@ const pushedTree = async (index: RunIndex | undefined, repo: string, revision: s
   const tree = await asked;
   if (tree) await index?.setRunFor(repo, pushedTreeKey(tree), revision).catch(() => undefined);
 };
-/** An earlier run answered this push to a branch: the queue finds the branch's passes by it all the same. */
-const answeredPush = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, ref: string, revision: string, main: string) => {
-  await Promise.all([index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined),
+/** The run index key of the run that answered a push of `revision` to this branch: on another one the commit may have another step to run. */
+const answeredKey = (ref: string, revision: string) => `answered/${revision}/${ref}`;
+/** `run`, an earlier one, answered this push to a branch: the queue finds the branch's passes by it all the same. */
+const answeredPush = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, ref: string, revision: string, main: string, run: string) => {
+  await Promise.all([index?.setRunFor(repo, answeredKey(ref, revision), run).catch(() => undefined), index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined),
     ref === `refs/heads/${main}` ? undefined : pushedTree(index, repo, revision, treeOf(environment, repo, revision))]);
 };
 /** The run index key of the commit that was pushed, when the queue rebased it as this one. */
@@ -384,10 +386,11 @@ export async function dispatchArtifactsPush(
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
   // The push itself was answered already. Asked again now, with a newer commit on the branch, its checks would seem to need a run.
-  const earlier = existing.state ? undefined : await index?.answeredBy?.(existing.own).catch(() => undefined)
-    ?? await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
+  const told = existing.state ? undefined : await index?.runFor(event.source.repoName, answeredKey(event.payload.ref, event.payload.after)).catch(() => undefined);
+  const earlier = existing.state ? undefined : told ? { run: told }
+    : await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
   if (earlier && "run" in earlier) {
-    await answeredPush(environment, index, event.source.repoName, event.payload.ref, event.payload.after, defaultBranch);
+    await answeredPush(environment, index, event.source.repoName, event.payload.ref, event.payload.after, defaultBranch, earlier.run);
     return { skipped: `no check would run: ${earlier.run} answers it` };
   }
   const { refused } = existing.state ? {} : await refusedByBudget(index);
@@ -513,7 +516,7 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
   if (earlier && "run" in earlier) {
-    await answeredPush(environment, index, repo, ref, revision, at.defaultBranch);
+    await answeredPush(environment, index, repo, ref, revision, at.defaultBranch, earlier.run);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, earlier);
