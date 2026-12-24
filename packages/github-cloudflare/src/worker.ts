@@ -386,6 +386,9 @@ const runInstance = async (workflow: Workflow<WorkflowParameters>, instanceId: s
 
 const noSuchRun = () => new Response("No such run\n", { status: 404 })
 
+/** The last step of a run with a coordinator, passed or not: its end follows at once. */
+export const lastStep = "supersede:end"
+
 const streamEvents = async (
   request: Request,
   environment: WorkerEnvironment,
@@ -406,7 +409,9 @@ const streamEvents = async (
   const encoder = new TextEncoder()
   // Cloudflare can hand out a run's last event minutes after its end. So once after its last news, the run's status is asked:
   // when it's over, the stream says so itself, at the time of that news. A stream with no news yet has no such time, and says nothing.
-  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined, end: object | undefined
+  // After the run's last step that's asked sooner, and once more if the run isn't over by then.
+  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined, end: object | undefined, steps: "going" | "over" = "going"
+  const soon = 400
   const ended = async (): Promise<object | undefined> => {
     const { status, output, error } = await instance.status()
     const type = ({ complete: "workflow_completed", errored: "workflow_errored", terminated: "workflow_terminated" } as Record<string, string>)[status]
@@ -425,8 +430,8 @@ const streamEvents = async (
           clearTimeout(timer)
           if (!event && !end) {
             end = await ended().catch(() => undefined)
-            // What the run said just before its end may still be on its way.
-            quiet = end && 1000
+            // What the run said just before its end may still be on its way: not after its last step.
+            quiet = end ? steps === "over" ? 0 : 1000 : ms === soon ? 2000 : undefined
             continue
           }
           next = undefined
@@ -435,7 +440,8 @@ const streamEvents = async (
             send(last)
             // The run's own end.
             if (/^workflow_(completed|errored|terminated)$/.test(last.type)) break
-            quiet = end ? 1000 : 2000
+            if (last.type === "step_completed" && last.stepName.startsWith(`${lastStep}-`)) steps = "over"
+            quiet = steps === "over" ? soon : end ? 1000 : 2000
             return
           }
           if (end) send({ ...end, timestamp: last!.timestamp })

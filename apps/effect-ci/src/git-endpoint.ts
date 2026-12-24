@@ -715,6 +715,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     return state;
   };
   const over = (state: string | undefined) => outcomeOf(state) !== "running" || silent > 5;
+  /** The run is over, and the stream that told what it did stayed quiet since. */
+  let toldAll = false;
   /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the run does: its last
    * event ends the reading, and whenever it is quiet for `ms` `stop` decides whether to go on. Returns how many it read. */
   const read = async (stop: () => Promise<boolean>, ms = quietMs): Promise<number> => {
@@ -735,7 +737,13 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       const result = await Promise.race([next, new Promise<typeof quiet>(resolve => { timer = setTimeout(() => resolve(quiet), ms); })]);
       clearTimeout(timer);
       if (result === quiet) {
-        if (left().length || await stop()) { cancel(); count++; break; }
+        const asks = left().length;
+        if (asks || await stop()) {
+          // A stream with news says itself that its run is over, a moment later (github-cloudflare's worker.ts). Another one,
+          // from here on, would have no news and never say it.
+          if (!asks && count && !toldAll) { toldAll = true; ms = quietMs; continue; }
+          cancel(); count++; break;
+        }
         if (news) for (const line of await waiting?.().catch(() => []) ?? []) if (!shown.has(line)) { shown.add(line); progress(line); }
         news = false;
         continue;
@@ -804,7 +812,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
       // Right after a run's end, its first event can take more than 2 s.
-      if (!ended) await read(async () => true, 5 * quietMs);
+      if (!ended && !toldAll) await read(async () => true, 5 * quietMs);
       if (state === "terminated") {
         context.ran?.saw(instanceId, { type: "workflow_terminated", timestamp: Date.now() });
         const open = CIInternal.runQuestions(questions).filter(({ answeredAt }) => answeredAt === undefined);

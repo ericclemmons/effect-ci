@@ -18,6 +18,7 @@ import {
   approvalAnswer,
   approvalEventType,
   approvalToken,
+  lastStep,
   runPageUrl,
   type GitHubWorkflowParameters,
   type WorkerEnvironment,
@@ -776,7 +777,7 @@ export const workflowEntrypoint = <A>(
     } finally {
       // Push-driven supersession: runs waiting for this run's unfinished checks stop waiting.
       const coordinator = supersede?.coordinator
-      if (coordinator) try { await step.do("supersede:end", async () => { await coordinator.ended(workspaceId) }) } catch { /* never replace the run's outcome */ }
+      if (coordinator) try { await step.do(lastStep, async () => { await coordinator.ended(workspaceId) }) } catch { /* never replace the run's outcome */ }
     }
   }
 }
