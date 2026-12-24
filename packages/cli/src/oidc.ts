@@ -74,6 +74,10 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers, hos
   if (process.env.GITHUB_ACTIONS === "true") {
     for (const secret of [credential.token, credential.receipt]) console.log(`::add-mask::${secret.replaceAll("%", "%25")}`)
   }
+  const revoke = async () => {
+    const revoked = await fetch(`${issuer}/revoke`, { method: "POST", headers: { authorization: `Bearer ${credential.receipt}` }, redirect: "error", signal: AbortSignal.timeout(15_000) })
+    if (!revoked.ok) throw new Error("Token revocation failed; the token will expire after 15 minutes")
+  }
   try {
     const env: NodeJS.ProcessEnv = { ...process.env, CLOUDFLARE_API_TOKEN: credential.token, CLOUDFLARE_ACCOUNT_ID: credential.accountId }
     delete env.EFFECT_CI_OIDC_TOKEN
@@ -82,8 +86,10 @@ export const runOidc = async (args: string[], cwd: string, headers: Headers, hos
       child.on("error", reject)
       child.on("exit", (code) => resolve(code ?? 1))
     })
-  } finally {
-    const revoked = await fetch(`${issuer}/revoke`, { method: "POST", headers: { authorization: `Bearer ${credential.receipt}` }, redirect: "error", signal: AbortSignal.timeout(15_000) })
-    if (!revoked.ok) throw new Error("Token revocation failed; the token will expire after 15 minutes")
+  } catch (error) {
+    // The first error stays the one reported.
+    await revoke().catch(() => console.error("Token revocation failed too; the token will expire after 15 minutes"))
+    throw error
   }
+  await revoke()
 }

@@ -56,7 +56,8 @@ test("main deployment commands receive only dummy credentials; real credentials 
           const calls=[];
           const container={running:true,interceptOutboundHttps:async(host)=>{calls.push({intercept:host});},destroy:async()=>{container.running=false;},exec:async(command,options)=>{
             calls.push({command:command.at(-1),authorized:!!options?.env?.CLOUDFLARE_API_TOKEN,network:options?.env?.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST,ca:options?.env?.NODE_EXTRA_CA_CERTS});
-            const trustFailure=command.at(-1)?.includes('update-ca-certificates') && await ctx.storage.get('trustFailure');
+            // The clean-up fails too, and must not hide it.
+            const trustFailure=(command.at(-1)?.includes('update-ca-certificates') || command[0]==='rm') && await ctx.storage.get('trustFailure');
             return {output:async()=>({exitCode:trustFailure?1:0,stdout:new TextEncoder().encode(options?.env?.CLOUDFLARE_API_TOKEN??'ok'),stderr:new Uint8Array()})};
           }};
           super(ctx,env);

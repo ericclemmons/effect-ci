@@ -14,6 +14,7 @@ test("OIDC enrollment works without a workflow, saves no secrets, and deployment
   const previous = { ...process.env }
   const previousExit = process.exitCode
   const calls: string[] = []
+  let unrevoked = false
   try {
     execFileSync("git", ["init", "-q"], { cwd: root })
     execFileSync("git", ["remote", "add", "origin", "git@github.com:owner/new-project.git"], { cwd: root })
@@ -39,7 +40,7 @@ test("OIDC enrollment works without a workflow, saves no secrets, and deployment
         return Response.json({ token: "temporary-deploy-token", accountId: "a".repeat(32), receipt: "revoke-receipt" })
       }
       assert.equal(headers.get("authorization"), "Bearer revoke-receipt")
-      return Response.json({ revoked: true })
+      return Response.json({ revoked: !unrevoked }, { status: unrevoked ? 503 : 200 })
     }
     await runOidc([], root, new Headers({ authorization: "Bearer operator-secret", "cf-access-token": "access-secret" }))
     const config = readFileSync(join(root, ".cloudflare/ci/oidc.json"), "utf8")
@@ -49,6 +50,9 @@ test("OIDC enrollment works without a workflow, saves no secrets, and deployment
     await runOidc(["--", process.execPath, "-e", "if(process.env.CLOUDFLARE_API_TOKEN !== 'temporary-deploy-token' || process.env.EFFECT_CI_OIDC_TOKEN) process.exit(99); process.exit(7)"], root, new Headers())
     assert.equal(process.exitCode, 7)
     assert.deepEqual(calls.map((url) => new URL(url).pathname), ["/oidc/repositories", "/token", "/revoke"])
+    unrevoked = true
+    await assert.rejects(runOidc(["--", "no-such-command"], root, new Headers()), /ENOENT/, "not the revocation, which fails too")
+    await assert.rejects(runOidc(["--", process.execPath, "-e", ""], root, new Headers()), /Token revocation failed/)
   } finally {
     globalThis.fetch = previousFetch
     process.env = previous

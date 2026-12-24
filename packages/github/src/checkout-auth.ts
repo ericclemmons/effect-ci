@@ -101,6 +101,16 @@ export async function withRepositoryCheckoutToken<A>(
       /[^\x21-\x7e]/.test(result.token))
     throw failure("token response");
   const token = result.token;
+  const revoke = async () => {
+    const revoked = await call("/installation/token", {
+      method: "DELETE",
+      headers: headers(token),
+    });
+    await revoked.body?.cancel();
+    if (revoked.status !== 204 && revoked.status !== 401)
+      throw failure("revocation", revoked.status);
+  };
+  let value;
   try {
     const permissions = result.permissions;
     if (
@@ -111,14 +121,12 @@ export async function withRepositoryCheckoutToken<A>(
       )
     )
       throw failure("token scope");
-    return await operation(token);
-  } finally {
-    const revoked = await call("/installation/token", {
-      method: "DELETE",
-      headers: headers(token),
-    });
-    await revoked.body?.cancel();
-    if (revoked.status !== 204 && revoked.status !== 401)
-      throw failure("revocation", revoked.status);
+    value = await operation(token);
+  } catch (error) {
+    // The first error stays the one reported.
+    await revoke().catch(() => console.error("GitHub checkout token revocation failed too"));
+    throw error;
   }
+  await revoke();
+  return value;
 }
