@@ -171,6 +171,13 @@ test("three agents at once: no code is built twice", e2e, async t => {
   assert.deepEqual(ran, ["build a+main", "build b+main", "build c+main", "deploy a+main", "build a+b+main", "deploy a+b+main", "build a+b+c+main", "deploy a+b+c+main"]);
 });
 
+test("a deploy that fails after a reused build says what isn't there", e2e, async t => {
+  const { commit, push, land, printed } = host(t, { ".agents/ci.ts": ci(), "deploy.mjs": "process.exit(1)" });
+  await push(commit({ "app.txt": "two" }));
+  await land(commit(), { red: true });
+  assert.match(printed(), /effect-ci: 'build' was reused from [0-9a-f]{7}, built just now: inputs unchanged\. Only what it wrote in the project is here/);
+});
+
 test("what deploy did before it asks for the build: it builds there", e2e, async t => {
   const env = { ".env": "staging", ".env.production": "production" };
   for (const before of [sh("cp .env.production .env"), 'fs.copyFileSync(".env.production", ".env")', 'yield* Effect.promise(async () => fs.copyFileSync(".env.production", ".env"))', 'fs.writeFileSync("node_modules.txt", "1"); fs.copyFileSync(".env.production", ".env")']) await t.test(before, async t => {

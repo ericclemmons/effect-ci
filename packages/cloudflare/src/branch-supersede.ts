@@ -1370,6 +1370,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: { ...file, at: Date.now(), work,
       variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
   }
+  if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
+    return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }
   // Whoever pushed sees why it runs every time.
   return passed && unknown?.endsWith(tooManyFiles) ? { ...result, stderr: `${result.stderr}effect-ci: ${unknown}: it runs again on every push\n` } : result
 }
