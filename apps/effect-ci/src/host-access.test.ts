@@ -238,12 +238,13 @@ test("--email with no address is refused", async t => {
 });
 
 const everyone = "every member of this Cloudflare account", anyRole = "A member may push whatever their role in the account. To let in only people you name: ci setup --name effect-ci --no-members";
+const outsiders = "Someone outside the account can sign in with a code by email, once you name them: ci setup --name effect-ci --email <address>";
 
 test("a new host lets in the account's members and you; an existing one only with --members", async t => {
   const { setup, people, fake } = cloudflare(t, false);
   fake.logins = [membersLogin]; fake.members = [{ status: "accepted", email: you }];
-  assert.deepEqual((await setup(undefined, { plan: true })).said, [`Who may sign in to effect-ci would become: ${everyone}, ${you}`, anyRole]);
-  assert.deepEqual([(await setup()).said, people()], [[`Who may sign in to effect-ci is now: ${everyone}, ${you}`, anyRole], ["members", you]]);
+  assert.deepEqual((await setup(undefined, { plan: true })).said, [`Who may sign in to effect-ci would become: ${everyone}, ${you}`, anyRole, outsiders]);
+  assert.deepEqual([(await setup()).said, people()], [[`Who may sign in to effect-ci is now: ${everyone}, ${you}`, anyRole, outsiders], ["members", you]]);
   assert.deepEqual(await setup(), { actions: ["noop"], writes: 0, said: [], asked: [] });
   assert.deepEqual([(await setup(undefined, { members: false })).said, people()],
     [[`Who may sign in to effect-ci is now: ${you}; removed ${everyone} (a session they already have ends within 24 hours)`], [you]]);
@@ -303,7 +304,7 @@ test("no login for members: setup asks to add it, and without a yes the host is 
     if (asked.length) assert.match(asked[0]!, /^This account's members can't sign in yet: that needs the Cloudflare login\.\nAdd it to this Cloudflare account\? Its other Access applications/);
     assert.deepEqual(fake.added, answer ? [{ name: "Cloudflare", type: "cloudflare", config: { restrict_to_account_members: true } }] : []);
     assert.deepEqual(people(), answer ? ["members", you] : [you]);
-    if (answer) assert.deepEqual(said, ["Added the Cloudflare login, to this account.", `Who may sign in to effect-ci is now: ${everyone}, ${you}`, anyRole]);
+    if (answer) assert.deepEqual(said, ["Added the Cloudflare login, to this account.", `Who may sign in to effect-ci is now: ${everyone}, ${you}`, anyRole, outsiders]);
     else {
       assert.match(said[0]!, /members can't sign in yet\. Add the Cloudflare login[^]*cf zero-trust identity-providers create[^]*So effect-ci lets in only you@example\.invalid\. To let the members in later: ci setup --name effect-ci --members$/);
       assert.equal(said[1], `Who may sign in to effect-ci is now: ${you}`);
@@ -350,5 +351,34 @@ test("an account without Zero Trust gets it from the deploy: setup asks about lo
   fake.organization = false; fake.logins = undefined; fake.members = [{ status: "accepted", email: you }];
   const { said, asked } = await setup([a], { answer: true, during: () => { fake.organization = true; fake.logins = [membersLogin]; } });
   assert.deepEqual([asked.length, people()], [1, ["members", a, you]]);
-  assert.deepEqual(said, ["Added the One-time PIN login, which emails a code, to this account.", `Who may sign in to effect-ci is now: ${everyone}, ${a}, ${you}`, anyRole]);
+  assert.deepEqual(said, ["Added the One-time PIN login, which emails a code, to this account.", `Who may sign in to effect-ci is now: ${everyone}, ${a}, ${you}`, anyRole, outsiders]);
+});
+
+test("a host with a list of emails is offered the Cloudflare login for those in the account, and its list stays", async t => {
+  const host = async (logins: object[] = [pin], members = [{ status: "accepted", email: a.toUpperCase() }]) => {
+    const made = cloudflare(t);
+    made.fake.logins = logins; made.fake.members = members;
+    await made.setup([a, b]);
+    return made;
+  };
+  const { setup, teardown, people, fake } = await host();
+  // Nobody to ask, a plan, or a no: nothing is added.
+  for (const options of [{}, { plan: true, answer: true }]) assert.deepEqual([(await setup(undefined, options)).asked, fake.added], [[], []]);
+  const no = await setup(undefined, { answer: false });
+  assert.deepEqual([no.asked, no.said, fake.added], [[`${a} can't sign in with Cloudflare yet: that needs the Cloudflare login.\nAdd it to this Cloudflare account? Its other Access applications that don't choose their logins will offer it too.`], [], []]);
+  const yes = await setup(undefined, { answer: true });
+  assert.deepEqual([yes.said, yes.writes, fake.added, people()], [["Added the Cloudflare login, to this account."], 0, [{ name: "Cloudflare", type: "cloudflare", config: { restrict_to_account_members: true } }], [a, b]]);
+  assert.deepEqual((await setup(undefined, { answer: true })).asked, []);
+  // It's the account's, not the host's.
+  await teardown();
+  assert.deepEqual([fake.app, fake.logins!.length], [undefined, 2]);
+
+  // None of them is in the account, the application wouldn't offer it, or Cloudflare doesn't say.
+  assert.deepEqual((await (await host([pin], [])).setup(undefined, { answer: true })).asked, []);
+  const chosen = await host();
+  chosen.dashboard((_, app) => { app.allowed_idps = ["pin"]; });
+  assert.deepEqual((await chosen.setup(undefined, { answer: true })).asked, []);
+  const unread = await host();
+  unread.fake.logins = undefined;
+  assert.deepEqual([(await unread.setup(undefined, { answer: true })).asked, unread.people()], [[], [a, b]]);
 });

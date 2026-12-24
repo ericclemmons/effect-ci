@@ -224,7 +224,10 @@ Add it to this Cloudflare account? Its other Access applications that don't choo
 ```
 
 **Enter** changes nothing in the account: only you can sign in, with a code by
-email. **`y`** lets every member of the account in.
+email. **`y`** lets every member of the account in, with their Cloudflare login.
+
+Someone outside the account signs in with a code by email, once you name them:
+`ci setup --email them@example.com`.
 
 | If setup stops with                    | Type                                |
 | -------------------------------------- | ----------------------------------- |
