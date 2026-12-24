@@ -25,6 +25,7 @@ import ReplayButton from "./ReplayButton.astro"
 import Sizes from "./Sizes.astro"
 import SplitSuite from "./SplitSuite.astro"
 import ProfileStory from "./ProfileStory.astro"
+import SshStory from "./SshStory.astro"
 
 // No ci.ts: one small project, set up three ways, and the same commands in each (zero-config.ts).
 const json = (value: unknown) => JSON.stringify(value, null, 2)
@@ -55,6 +56,11 @@ const during = (lines: RegExp, span: string) => ({ line(node: { properties: Reco
 
 <Section id="profile-story" wide label="Built-In Profiling">
   <ProfileStory />
+</Section>
+
+<Section id="failed-check" wide title="SSH Into a Failed Check" docs={{ label: "Look inside a failed check", href: "/packages/cli/#look-inside-a-failed-check" }}>
+  <p slot="pitch">Only that check runs again. When it fails, you're in its machine, or your agent is.</p>
+  <SshStory />
 </Section>
 
 <Chapter id="events" docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>Not just pushes: an alert, a flag, a schedule or a webhook can start CI.</Chapter>

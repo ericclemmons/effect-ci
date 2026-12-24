@@ -1,0 +1,872 @@
+{
+ "source": "Recorded on Cloudflare, effect-ci 0.1.371, commits e3f323b and a2b8ab2, 2026-12-24, image already built; lines left out, pauses between the commands cut. The shell is a second recording of the same look. The chat is a scene",
+ "runs": {
+  "local": {
+   "command": [
+    "ci",
+    "run",
+    "test"
+   ],
+   "started": "2026-12-24T15:21:56Z",
+   "took": 3.63,
+   "exit": "exit 0",
+   "lines": [
+    {
+     "at": 0.26,
+     "text": "▸ install  $ npm ci"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ added 50 packages, and audited 51 packages in 2s"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ 10 packages are looking for funding"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │   run `npm fund` for details"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ found 0 vulnerabilities"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ npm warn install-scripts   puppeteer@26.3.0 (postinstall: node install.mjs)"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ npm warn install-scripts"
+    },
+    {
+     "at": 2.12,
+     "text": "  install │ npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+    },
+    {
+     "at": 2.69,
+     "text": "✓ install  2.4s"
+    },
+    {
+     "at": 2.74,
+     "text": "▸ test  $ npm test"
+    },
+    {
+     "at": 3.23,
+     "text": "  test    │ > test"
+    },
+    {
+     "at": 3.23,
+     "text": "  test    │ > node --test --test-reporter=dot"
+    },
+    {
+     "at": 3.54,
+     "text": "  test    │ ."
+    },
+    {
+     "at": 3.61,
+     "text": "✓ test  0.9s"
+    },
+    {
+     "at": 3.62,
+     "text": "✓ passed in 3.6 s                                                          ran 2"
+    },
+    {
+     "at": 3.62,
+     "text": "  install  2.4 s     ███████████████████████████████████  ← longest"
+    },
+    {
+     "at": 3.62,
+     "text": "  test     0.9 s                                         ████████████"
+    },
+    {
+     "at": 3.62,
+     "text": "ci profile · every call"
+    }
+   ]
+  },
+  "fails": {
+   "command": [
+    "ci",
+    "push"
+   ],
+   "started": "2026-12-24T15:16:25Z",
+   "took": 23.03,
+   "exit": "exit 1",
+   "lines": [
+    {
+     "at": 1.53,
+     "text": "Total 0 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)"
+    },
+    {
+     "at": 3.63,
+     "text": "remote: effect-ci: posters e3f323b: run https://ci.example.com/runs/artifacts-poster-e3f323bfadd2f-cbdec1bc1d8355f9fee5d193a35a4c75b2d24c9d"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci: × test: failed (exit 1), it didn't pass before"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   ▸ test  $ npm test"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   > test"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   > node --test --test-reporter=dot"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   X"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   Failed tests:"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   ✖ a poster is a PNG (34.198679ms)"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:     Error: Failed to launch the browser process:  Code: 127"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:     stderr:"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:     /home/node/.cache/puppeteer/chrome-headless-shell/linux-160.0.8195.19/chrome-headless-shell-linux64/chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:     TROUBLESHOOTING: https://pptr.dev/troubleshooting"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:         at ChildProcess.onClose (file:///workspace/repository/node_modules/@puppeteer/browsers/lib/launch.js:348:24)"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:         at ChildProcess.emit (node:events:526:24)"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:         at ChildProcess._handle.onexit (node:internal/child_process:295:12)"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   Everything it prints: ci run test"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   look inside: ci ssh test"
+    },
+    {
+     "at": 10.84,
+     "text": "remote: effect-ci:   dependencies ready"
+    },
+    {
+     "at": 22.99,
+     "text": "remote: effect-ci: ✗ posters e3f323b: checks failed: test"
+    },
+    {
+     "at": 22.99,
+     "text": "remote: effect-ci:   test: ✖ a poster is a PNG (34.198679ms)"
+    },
+    {
+     "at": 22.99,
+     "text": "remote: effect-ci: posters is stored all the same: failed checks only stop main"
+    },
+    {
+     "at": 22.99,
+     "text": "To https://ci.example.com/git/poster.git"
+    },
+    {
+     "at": 22.99,
+     "text": " * [new branch]      HEAD -> posters"
+    },
+    {
+     "at": 23.03,
+     "text": "× test failed · push 1.9 s, then CI 20.9 s                                 ran 1"
+    },
+    {
+     "at": 23.03,
+     "text": "  test    3.5 s            ░░░███  × failed  failed before"
+    },
+    {
+     "at": 23.03,
+     "text": "  ░ before its command: its Container, the checkout and the install"
+    },
+    {
+     "at": 23.03,
+     "text": "https://ci.example.com/runs/artifacts-poster-e3f323bfadd2f-cbdec1bc1d8355f9fee5d193a35a4c75b2d24c9d"
+    },
+    {
+     "at": 23.03,
+     "text": "ci profile · every call"
+    },
+    {
+     "at": 23.03,
+     "text": "Error [CI_WORKFLOW_FAILED]: ✗ posters e3f323b: checks failed: test"
+    },
+    {
+     "at": 23.03,
+     "text": "  test: ✖ a poster is a PNG (34.198679ms)"
+    }
+   ]
+  },
+  "libraries": {
+   "command": [
+    "ci",
+    "ssh",
+    "test",
+    "--",
+    "ldd ~/.cache/puppeteer/*/*/*/chrome-headless-shell | grep 'not found'"
+   ],
+   "started": "2026-12-24T15:16:48Z",
+   "took": 11.84,
+   "exit": "exit 0",
+   "lines": [
+    {
+     "at": 2.06,
+     "text": "test of e3f323b runs again: https://ci.example.com/runs/ssh-poster-e3f323bfadd2f-03dfd55f8221256b2d5688ffa60340cd9dc7f1af"
+    },
+    {
+     "at": 8.84,
+     "text": "  Error [CI_COMMAND_FAILED]: Command failed (1): npm test"
+    },
+    {
+     "at": 8.84,
+     "text": "  ▸ test  $ npm test"
+    },
+    {
+     "at": 8.84,
+     "text": "  > test"
+    },
+    {
+     "at": 8.84,
+     "text": "  > node --test --test-reporter=dot"
+    },
+    {
+     "at": 8.84,
+     "text": "  X"
+    },
+    {
+     "at": 8.84,
+     "text": "  Failed tests:"
+    },
+    {
+     "at": 8.84,
+     "text": "  ✖ a poster is a PNG (29.931658ms)"
+    },
+    {
+     "at": 8.84,
+     "text": "    Error: Failed to launch the browser process:  Code: 127"
+    },
+    {
+     "at": 8.84,
+     "text": "    stderr:"
+    },
+    {
+     "at": 8.84,
+     "text": "    /home/node/.cache/puppeteer/chrome-headless-shell/linux-160.0.8195.19/chrome-headless-shell-linux64/chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory"
+    },
+    {
+     "at": 8.84,
+     "text": "    TROUBLESHOOTING: https://pptr.dev/troubleshooting"
+    },
+    {
+     "at": 8.84,
+     "text": "        at ChildProcess.onClose (file:///workspace/repository/node_modules/@puppeteer/browsers/lib/launch.js:348:24)"
+    },
+    {
+     "at": 8.84,
+     "text": "        at ChildProcess.emit (node:events:526:24)"
+    },
+    {
+     "at": 8.84,
+     "text": "        at ChildProcess._handle.onexit (node:internal/child_process:295:12)"
+    },
+    {
+     "at": 9.86,
+     "text": "test failed. In its machine:"
+    },
+    {
+     "at": 11.81,
+     "text": "  libglib-2.0.so.0 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libgobject-2.0.so.0 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libnspr4.so => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libnss3.so => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libnssutil3.so => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libgio-2.0.so.0 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libatk-1.0.so.0 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libatk-bridge-2.0.so.0 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libdbus-1.so.3 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libX11.so.6 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libXcomposite.so.1 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libXdamage.so.1 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libXext.so.6 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libXfixes.so.3 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libXrandr.so.2 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libgbm.so.1 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libxcb.so.1 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libxkbcommon.so.0 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libasound.so.2 => not found"
+    },
+    {
+     "at": 11.81,
+     "text": "  libatspi.so.0 => not found"
+    }
+   ]
+  },
+  "debian": {
+   "command": [
+    "ci",
+    "ssh",
+    "test",
+    "--",
+    "head -1 /etc/os-release"
+   ],
+   "started": "2026-12-24T15:17:00Z",
+   "took": 5.29,
+   "exit": "exit 0",
+   "lines": [
+    {
+     "at": 2.53,
+     "text": "test of e3f323b: in the run that goes already"
+    },
+    {
+     "at": 2.82,
+     "text": "  Error [CI_COMMAND_FAILED]: Command failed (1): npm test"
+    },
+    {
+     "at": 2.82,
+     "text": "  ▸ test  $ npm test"
+    },
+    {
+     "at": 2.82,
+     "text": "  > test"
+    },
+    {
+     "at": 2.82,
+     "text": "  > node --test --test-reporter=dot"
+    },
+    {
+     "at": 2.82,
+     "text": "  X"
+    },
+    {
+     "at": 2.82,
+     "text": "  Failed tests:"
+    },
+    {
+     "at": 2.82,
+     "text": "  ✖ a poster is a PNG (29.931658ms)"
+    },
+    {
+     "at": 2.82,
+     "text": "    Error: Failed to launch the browser process:  Code: 127"
+    },
+    {
+     "at": 2.82,
+     "text": "    stderr:"
+    },
+    {
+     "at": 2.82,
+     "text": "    /home/node/.cache/puppeteer/chrome-headless-shell/linux-160.0.8195.19/chrome-headless-shell-linux64/chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory"
+    },
+    {
+     "at": 2.82,
+     "text": "    TROUBLESHOOTING: https://pptr.dev/troubleshooting"
+    },
+    {
+     "at": 2.82,
+     "text": "        at ChildProcess.onClose (file:///workspace/repository/node_modules/@puppeteer/browsers/lib/launch.js:348:24)"
+    },
+    {
+     "at": 2.82,
+     "text": "        at ChildProcess.emit (node:events:526:24)"
+    },
+    {
+     "at": 2.82,
+     "text": "        at ChildProcess._handle.onexit (node:internal/child_process:295:12)"
+    },
+    {
+     "at": 3.43,
+     "text": "test failed. In its machine:"
+    },
+    {
+     "at": 5.26,
+     "text": "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\""
+    }
+   ]
+  },
+  "shell": {
+   "command": [
+    "ci",
+    "ssh",
+    "test"
+   ],
+   "started": "2026-12-24T15:19:15Z",
+   "took": 18.7,
+   "exit": "exit 0",
+   "lines": [
+    {
+     "at": 2.48,
+     "text": "test of e3f323b runs again: https://ci.example.com/runs/ssh-poster-e3f323bfadd2f-0e1ad509105bc624025999339aeb7fd3166da800"
+    },
+    {
+     "at": 9.55,
+     "text": "  Error [CI_COMMAND_FAILED]: Command failed (1): npm test"
+    },
+    {
+     "at": 9.55,
+     "text": "  ▸ test  $ npm test"
+    },
+    {
+     "at": 9.55,
+     "text": "  > test"
+    },
+    {
+     "at": 9.55,
+     "text": "  > node --test --test-reporter=dot"
+    },
+    {
+     "at": 9.55,
+     "text": "  X"
+    },
+    {
+     "at": 9.55,
+     "text": "  Failed tests:"
+    },
+    {
+     "at": 9.55,
+     "text": "  ✖ a poster is a PNG (31.299906ms)"
+    },
+    {
+     "at": 9.55,
+     "text": "    Error: Failed to launch the browser process:  Code: 127"
+    },
+    {
+     "at": 9.55,
+     "text": "    stderr:"
+    },
+    {
+     "at": 9.55,
+     "text": "    /home/node/.cache/puppeteer/chrome-headless-shell/linux-160.0.8195.19/chrome-headless-shell-linux64/chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory"
+    },
+    {
+     "at": 9.55,
+     "text": "    TROUBLESHOOTING: https://pptr.dev/troubleshooting"
+    },
+    {
+     "at": 9.55,
+     "text": "        at ChildProcess.onClose (file:///workspace/repository/node_modules/@puppeteer/browsers/lib/launch.js:348:24)"
+    },
+    {
+     "at": 9.55,
+     "text": "        at ChildProcess.emit (node:events:526:24)"
+    },
+    {
+     "at": 9.55,
+     "text": "        at ChildProcess._handle.onexit (node:internal/child_process:295:12)"
+    },
+    {
+     "at": 10.58,
+     "text": "test failed. You're in its machine. It stops 2 minutes after you leave or 10 after you last typed, and an hour after it opened."
+    },
+    {
+     "at": 14.72,
+     "text": "bash-5.2$ ldd ~/.cache/puppeteer/*/*/*/chrome-headless-shell | grep 'not found'"
+    },
+    {
+     "at": 14.73,
+     "text": "  libglib-2.0.so.0 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libgobject-2.0.so.0 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libnspr4.so => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libnss3.so => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libnssutil3.so => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libgio-2.0.so.0 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libatk-1.0.so.0 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libatk-bridge-2.0.so.0 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libdbus-1.so.3 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libX11.so.6 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libXcomposite.so.1 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libXdamage.so.1 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libXext.so.6 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libXfixes.so.3 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libXrandr.so.2 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libgbm.so.1 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libxcb.so.1 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libxkbcommon.so.0 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libasound.so.2 => not found"
+    },
+    {
+     "at": 14.73,
+     "text": "  libatspi.so.0 => not found"
+    },
+    {
+     "at": 16.33,
+     "text": "bash-5.2$ head -1 /etc/os-release"
+    },
+    {
+     "at": 16.33,
+     "text": "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\""
+    },
+    {
+     "at": 17.61,
+     "text": "bash-5.2$ exit"
+    },
+    {
+     "at": 17.61,
+     "text": "exit"
+    }
+   ]
+  },
+  "commit": {
+   "command": [
+    "git",
+    "commit",
+    "-m",
+    "Give test the libraries Chrome needs"
+   ],
+   "started": "2026-12-24T15:19:34Z",
+   "took": 0.02,
+   "exit": "exit 0",
+   "lines": [
+    {
+     "at": 0.02,
+     "text": "[posters a2b8ab2] Give test the libraries Chrome needs"
+    },
+    {
+     "at": 0.02,
+     "text": " 2 files changed, 5 insertions(+)"
+    },
+    {
+     "at": 0.02,
+     "text": " create mode 100644 .agents/Dockerfile"
+    }
+   ]
+  },
+  "passes": {
+   "command": [
+    "ci",
+    "push"
+   ],
+   "started": "2026-12-24T15:19:34Z",
+   "took": 21.84,
+   "exit": "exit 0",
+   "lines": [
+    {
+     "at": 1.33,
+     "text": "Total 5 (delta 2), reused 0 (delta 0), pack-reused 0 (from 0)"
+    },
+    {
+     "at": 3.45,
+     "text": "remote: effect-ci: posters a2b8ab2: run https://ci.example.com/runs/artifacts-poster-a2b8ab2e50aba-70d7bd76870e0001d0f9e23064cca71e611799c1"
+    },
+    {
+     "at": 21.43,
+     "text": "remote: effect-ci: ✓ test: ran, no earlier pass it may reuse, dependencies installed: the project has no image yet: one is built when a commit lands on the default branch"
+    },
+    {
+     "at": 21.79,
+     "text": "remote: effect-ci: ✓ posters a2b8ab2: checks passed"
+    },
+    {
+     "at": 21.8,
+     "text": "To https://ci.example.com/git/poster.git"
+    },
+    {
+     "at": 21.8,
+     "text": "   e3f323b..a2b8ab2  HEAD -> posters"
+    },
+    {
+     "at": 21.83,
+     "text": "✓ passed · push 1.7 s, then CI 19.9 s                                      ran 1"
+    },
+    {
+     "at": 21.83,
+     "text": "  test    10.6 s                ░░░░░░░░░░░░░░░██  no earlier pass it may reuse"
+    },
+    {
+     "at": 21.83,
+     "text": "  ░ before its command: its Container, the checkout and the install"
+    },
+    {
+     "at": 21.83,
+     "text": "https://ci.example.com/runs/artifacts-poster-a2b8ab2e50aba-70d7bd76870e0001d0f9e23064cca71e611799c1"
+    },
+    {
+     "at": 21.83,
+     "text": "ci profile · every call"
+    }
+   ]
+  }
+ },
+ "before": "import * as CI from \"effect-ci\"\n\nexport const test = CI.step(\"test\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm test\")\n})\n\nexport default CI.on([\"Push\", \"MergeQueue\"], test)",
+ "after": "import * as CI from \"effect-ci\"\n\nexport const test = CI.step(\"test\", function* () {\n  yield* CI.image(new URL(\"./Dockerfile\", import.meta.url))\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm test\")\n})\n\nexport default CI.on([\"Push\", \"MergeQueue\"], test)",
+ "dockerfile": "FROM node:24.22.0-trixie-slim\nRUN apt-get update && apt-get install -y --no-install-recommends \\\n  fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libgbm1 libnss3 \\\n  libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2",
+ "parts": {
+  "about": "Seconds of each recording: bars from `ci profile --format=json`; what the host does begins when the push or the request has reached it, right to about a second",
+  "localParts": [
+   [
+    "install",
+    "npm ci",
+    0.26,
+    2.69
+   ],
+   [
+    "checks",
+    "npm test",
+    2.74,
+    3.61
+   ]
+  ],
+  "failsParts": [
+   [
+    "push",
+    "the commit goes to the host",
+    0,
+    3.6
+   ],
+   [
+    "wait",
+    "plans the run and waits for a machine",
+    3.6,
+    8.2
+   ],
+   [
+    "setup",
+    "checks out the commit",
+    8.2,
+    9.11
+   ],
+   [
+    "checks",
+    "npm test",
+    10.19,
+    10.76,
+    true
+   ],
+   [
+    "wrapup",
+    "the push hears it all",
+    10.76,
+    23.03
+   ]
+  ],
+  "librariesParts": [
+   [
+    "push",
+    "asks the host",
+    0,
+    2.1
+   ],
+   [
+    "wait",
+    "plans the run and waits for a machine",
+    2.1,
+    6.28
+   ],
+   [
+    "setup",
+    "checks out the commit",
+    6.28,
+    7.14
+   ],
+   [
+    "checks",
+    "npm test",
+    8.17,
+    8.71,
+    true
+   ],
+   [
+    "setup",
+    "opens the machine",
+    8.71,
+    9.86
+   ],
+   [
+    "inside",
+    "ldd",
+    9.86,
+    11.84
+   ]
+  ],
+  "debianParts": [
+   [
+    "push",
+    "asks the host",
+    0,
+    3.43
+   ],
+   [
+    "inside",
+    "head",
+    3.43,
+    5.29
+   ]
+  ],
+  "passesParts": [
+   [
+    "push",
+    "the commit goes to the host",
+    0,
+    3.4
+   ],
+   [
+    "wait",
+    "plans the run and waits for a machine",
+    3.4,
+    11.53
+   ],
+   [
+    "setup",
+    "checks out the commit",
+    11.53,
+    12.33
+   ],
+   [
+    "install",
+    "npm ci",
+    12.62,
+    20.21
+   ],
+   [
+    "checks",
+    "npm test",
+    20.68,
+    21.29
+   ],
+   [
+    "wrapup",
+    "the push hears it all",
+    21.29,
+    21.84
+   ]
+  ]
+ }
+}
