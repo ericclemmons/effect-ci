@@ -9,9 +9,9 @@ import { sshCommand } from "./ssh.ts";
 import { standaloneProgram } from "./standalone-program.ts";
 import { image, run, worker, type Platform } from "./standalone-run.test-support.ts";
 
-interface Node { readonly id: string; readonly secrets?: ReadonlyArray<string>; readonly after?: ReadonlyArray<string>; readonly asks?: true }
+interface Node { readonly id: string; readonly secrets?: ReadonlyArray<string>; readonly after?: ReadonlyArray<string>; readonly asks?: true; readonly container?: CI.ContainerSize }
 const plan = (...nodes: ReadonlyArray<Node>) => () => JSON.stringify({ plan: { plan: {
-  nodes: nodes.map(({ id, secrets = [], asks }) => ({ id, target: id, dependencies: [], after: [], secrets, ...(asks ? { approvals: [{ key: "ab".repeat(8) }] } : {}) })),
+  nodes: nodes.map(({ id, secrets = [], asks, container }) => ({ id, target: id, dependencies: [], after: [], secrets, ...(container ? { container } : {}), ...(asks ? { approvals: [{ key: "ab".repeat(8) }] } : {}) })),
   next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id, after = [] }) => ({ id, after, runs: [id] })) } } } });
 const build = plan({ id: "build", after: ["lint"] }, { id: "lint" });
 const queued = { ref: `refs/effect-ci/queue/main/${"a".repeat(40)}` };
@@ -43,6 +43,19 @@ test("a check that fails again: its machine opens, cut off from the host, and st
   assert.match(JSON.stringify(ends), /"result":"failed".*TS2322/);
   assert.deepEqual(started.filter(name => name.includes("step=")), ["run-1:step=build"], "not the checks before it");
   assert.ok(released.includes("run-1:step=build"));
+});
+
+test("its machine has the size the check's step asks for", async () => {
+  const sizes = async (node: Node) => {
+    const seen = new Set<unknown>();
+    const { said } = await look({ check: node.id }, { plan: plan(node), onContainer: (name, _, args) => {
+      if (name.includes(`step=${node.id}`)) for (const argument of args) { const size = (argument as { readonly instance?: { readonly memoryMib?: number } } | undefined)?.instance?.memoryMib; if (size) seen.add(size); }
+    } });
+    assert.equal((said[0] as { is: string }).is, "open");
+    return [...seen];
+  };
+  assert.deepEqual(await sizes({ id: "build", container: { memory: "6 GiB" } }), [6144]);
+  assert.deepEqual(await sizes({ id: "build" }), [4096]);
 });
 
 test("one that passes this time opens nothing", async () => {
