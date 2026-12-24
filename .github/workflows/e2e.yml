@@ -33,6 +33,7 @@ env:
 # GitHub runs 20 jobs at once for the whole account. This file uses at most 16, so an npm publish
 # always finds a free runner: 14 small jobs and the 2 slow ones first, then the big matrices
 # beside the slow ones. scripts/monorepo-ci.test.ts adds them up.
+# No pnpm cache: unpacking it takes longer than downloading the packages.
 jobs:
   tutorial:
     name: tutorial / standalone copy
@@ -43,7 +44,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - run: node --test scripts/demo-tutorial.test.ts scripts/monorepo-ci.test.ts scripts/check-example-plans.test.ts apps/effect-ci/src/monorepo-policy.test.ts
 
@@ -56,7 +56,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Build standalone host without Cloudflare credentials or owned demo services
         run: pnpm --filter effect-ci check
@@ -262,7 +261,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       # Locally, CI.image only checks the Dockerfile; the runner brings Bun.
       - if: matrix.example == 'customize-container'
@@ -309,7 +307,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.5
@@ -342,7 +339,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Discover explicitly exported actions
         run: pnpm effect-ci --workflow examples/exported-actions/.agents/ci.ts list --format=text
@@ -394,7 +390,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - run: node --test examples/dependency-aware-reruns/.agents/ci/tests/dependency-aware-reruns.test.ts
       - name: Verify committed input changes and owned checkpoint lineage
@@ -413,7 +408,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - run: node --test examples/supersede-by-inputs/verification/supersede.test.ts
 
@@ -426,7 +420,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - run: pnpm effect-ci --workflow examples/d1-migration/.agents/ci.ts plan
       - run: pnpm --dir examples/d1-migration exec cf build --mode production
@@ -440,7 +433,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - run: node --test examples/immutable-attempts/.agents/ci/tests/immutable-attempts.test.ts
 
@@ -472,7 +464,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       # verification-evidence's tests have another name; its own step below runs them.
       - if: matrix.example != 'verification-evidence'
@@ -496,7 +487,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - run: node --test examples/vite-plus-cache/.agents/ci/tests/automatic-data-tracking.test.ts
 
@@ -513,7 +503,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Record on a trusted runner and verify with the public key only
         env:
@@ -744,7 +733,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Verify ${{ matrix.mode }} deployment decision
         env:
@@ -817,7 +805,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Verify portable plan and Worker bundle
         run: |
@@ -874,7 +861,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Verify portable plan and Worker bundle
         run: |
@@ -893,7 +879,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Verify standalone Artifacts example owns its deployment wiring
         run: node --test examples/artifacts-source/src/*.test.ts
@@ -967,7 +952,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Verify cache miss then hit across Workflow instances
         env:
@@ -1006,7 +990,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: pnpm install
       - name: Populate the download cache through Effect CI
         working-directory: examples/package-manager-cache

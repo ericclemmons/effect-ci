@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
+          # No pnpm cache: unpacking it takes longer than downloading the packages.
       - run: pnpm install --frozen-lockfile
       # Real x64, as on a host: the real file behind every link is a read, and what a check or an install leaves behind can't change the record.
       - run: node --test packages/cloudflare/src/leftover-processes.test.ts apps/effect-ci/src/generated-inputs.test.ts apps/effect-ci/src/link-reads.test.ts
