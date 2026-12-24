@@ -519,8 +519,8 @@ const temporary = [
   /^v8-compile-cache-\d+(\/[^/]+(\/[^/]+\.(BLOB|MAP|LOCK))?)?$/,
   // The `node` and `yarn` commands Yarn 1 writes for each run: a new folder every time.
   /^yarn--\d{13}-0\.\d+(\/(node|yarn))?$/,
-  // What Vite+ copies out of its installed package on first use: its native module, shell and tracer (the hash has no leading zeros).
-  /^vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,32}(\.[a-z]+)?)?$/,
+  // What Vite+ copies out of its installed package on first use: its native module, shell and tracer (up to 32 hex digits, 64 since 1.12; no leading zeros).
+  /^vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,64}(\.[a-z]+)?)?$/,
 ]
 
 const npmCacheFolder = () => process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE || join(homedir(), ".npm")
