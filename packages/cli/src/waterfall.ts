@@ -29,7 +29,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
 
 /** The steps it waited for that did something: every step waits for the install. */
 const waitedFor = (step: StepTime, steps: ReadonlyArray<StepTime>) => {
-  const others = (step.needs ?? []).filter(id => id !== "install" && steps.some(other => other.id === id && !other.quiet && other.status !== "reused" && other.id !== "checkout"))
+  const others = (step.needs ?? []).filter(id => id !== "install" && steps.some(other => other.id === id && !other.quiet && !other.checkout && other.status !== "reused" && other.id !== "checkout"))
   return others.length ? `, after ${others.join(", ")}` : ""
 }
 
@@ -60,7 +60,7 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   // Nothing ran, and no step to name: in the host's words.
   if (run.ok && !timed.length && !reused.length) return `✓ ${host?.commit ? from(host.commit, { reason: "commit-id-only" }) : host?.why ? host.why : host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
-  const over = timed.filter(step => step.status !== "running" && step.status !== "waiting"), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0]!)
+  const over = timed.filter(step => step.status !== "running" && step.status !== "waiting" && !step.checkout), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0])
   const counts = [["ran", over.length], ["still running", running.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
   const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : host?.superseded && !failed.length ? `↷ superseded · ${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
@@ -68,12 +68,13 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   // Room for the idle row and the folded one. Each reused step has its own, however many.
   const room = most - (idle.length ? 1 : 0)
   const kept = timed.length <= room ? timed : [...timed].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed") || (b.durationMs ?? 0) - (a.durationMs ?? 0)).slice(0, room - 1)
-  const folded = timed.filter(step => !kept.includes(step)), rows = timed.filter(step => kept.includes(step)).sort((a, b) => a.startMs! - b.startMs!)
+  const folded = timed.filter(step => !kept.includes(step) && !step.checkout), rows = timed.filter(step => kept.includes(step)).sort((a, b) => a.startMs! - b.startMs!)
   const names = Math.min(24, Math.max(6, ...rows.map(step => nameOf(step).length))), times = Math.max(5, ...rows.map(step => seconds(step.durationMs ?? 0).length))
   const left = 2 + names + 2 + times + 2, mark = "← longest"
-  const allFirst = rows.every(step => step.why?.reason === "first-run" || step.why?.reason === "always")
+  const several = rows.filter(step => !step.checkout).length > 1
+  const allFirst = rows.every(step => step.checkout || step.why?.reason === "first-run" || step.why?.reason === "always")
   const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst && step.why?.reason === "first-run" ? "" : whyText(step.why) ?? ""
-  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step.status === "cancelled" && !step.why ? "stopped" : step === longest && rows.length > 1 ? mark : ""
+  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step.status === "cancelled" && !step.why ? "stopped" : step === longest && several ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   const marked = Math.min(24, Math.max(0, ...reused.map(step => nameOf(step).length)))
@@ -83,14 +84,14 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   }
   if (!rows.length) return reused.length ? [...lines, "", host?.url, grey("ci profile · every call")].filter(line => line !== undefined).join("\n") : `${lines[0]}${about}`
   // The longest, or the only one, always has its reason too: cut where a bar of 20 leaves no room.
-  const main = rows.length === 1 ? rows[0]! : longest, note = main ? behind(noteOf(main)) : 0
+  const main = rows.length === 1 ? rows[0] : longest, note = main ? behind(noteOf(main)) : 0
   const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), main ? note + Math.max(0, Math.min(42, behind(why(main)), width - left - note - 20)) : 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
   for (const step of rows) {
     const start = Math.min(scale(step.startMs!), bars - 1), length = Math.max(1, Math.min(bars, scale(step.startMs! + (step.durationMs ?? 0))) - start)
     // On a host, lighter until its own command began.
     const before = Math.min(length - 1, Math.max(0, scale(step.startMs! + (step.waitMs ?? 0) + (step.machineMs ?? 0)) - start))
-    const bar = "░".repeat(before) + "█".repeat(length - before), failedHere = step.status === "failed", isLongest = step === longest && rows.length > 1
+    const bar = "░".repeat(before) + "█".repeat(length - before), failedHere = step.status === "failed", isLongest = step === longest && several
     const end = left + start + length
     const note = noteOf(step)
     const says = why(step), space = width - end - behind(note) - 2, fits = says.length > 0 && says.length <= space

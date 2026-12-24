@@ -39,6 +39,8 @@ export interface StepTime {
   readonly machineMs?: number
   /** It ran no command and was done at once: a checkout, or a step that only names others. */
   readonly quiet?: true
+  /** It did nothing but check out. However long that took, it isn't a step that ran: no count has it. */
+  readonly checkout?: true
   readonly why?: StepWhy
   /** It passed, and why its pass can't be reused. */
   readonly notKept?: string
@@ -184,7 +186,9 @@ export const followRun = (command: string, forced: boolean) => {
           if (ok && !blocked) return []
           return [{ id: node.id, status: known?.started === undefined ? "skipped" : "cancelled", ...time, ...needs, ...(blocked ? { why: { reason: "waits-for", step: blocked } } : {}) }]
         }
-        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...(notKept.has(node.id) ? { notKept: shown(notKept.get(node.id)!) } : {}), ...needs, ...whyOf(node.id) }]
+        // One whose code ran a program itself did more.
+        const checkedOut = node.onlyChecksOut && !notKept.has(node.id)
+        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(checkedOut ? { checkout: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...(notKept.has(node.id) ? { notKept: shown(notKept.get(node.id)!) } : {}), ...needs, ...(checkedOut ? {} : whyOf(node.id)) }]
       })
       function whyOf(step: string): { readonly why?: StepWhy } {
         const why = whys.get(step)
@@ -230,12 +234,12 @@ const uncovered = (runId: string, startMs: number, endMs: number): TimelineRow =
 
 /** A run for a program to read: `ci run --format=json`, and with every call `ci profile --format=json` (packages/cli/README.md). */
 export const runJson = (run: EndedRun, detail = false) => {
-  const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet && !open(step.status))
+  const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet && !step.checkout && !open(step.status))
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
-  const steps = run.steps.map(({ id, title, status, rejected, startMs, durationMs, why, tasks, needs, from, commit, thenMs, waitMs, machineMs }) => ({
+  const steps = run.steps.map(({ id, title, status, rejected, startMs, durationMs, checkout, why, tasks, needs, from, commit, thenMs, waitMs, machineMs }) => ({
     id, ...(title === undefined ? {} : { title }), status, ...(rejected ? { rejected } : {}), ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
-    ...(commit === undefined ? {} : { commit }), ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
+    ...(commit === undefined ? {} : { commit }), ...(checkout ? { checkout } : {}), ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
     ...(startMs === undefined || durationMs === undefined || status === "running" || status === "waiting" && run.host ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
