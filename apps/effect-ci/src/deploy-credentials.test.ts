@@ -138,7 +138,7 @@ test("with the issuer, a Containers token is a per-run Workers Containers Write 
   assert.equal(containersApiEnabled(configured), true);
   await containersToken(configured, "run-1", api.minting, api.fetcher);
   const create = api.calls.find(call => call.method === "POST");
-  assert.equal((create?.body as { name: string }).name, runTokenName("run-1"));
+  assert.equal((create!.body as { name: string }).name, runTokenName("run-1"));
 });
 
 test("a run is written down before it mints any token, and none is minted when that fails: one not written down has nothing to revoke", async () => {

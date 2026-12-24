@@ -971,7 +971,7 @@ export const endWrites = (secrets: SecretWrites): ReadonlyMap<string, ReadonlyAr
       for (const path of projectFiles(root).found) {
         const absolute = join(root, path), id = fileId(absolute)
         if (id === undefined) continue
-        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })!?.ctimeMs >= secrets.started - 50 && holdsValue(secrets, absolute, value => { if (!isCommitted(secrets, root, path)) found.set(value, [...found.get(value) ?? [], path]) }) && !isCommitted(secrets, root, path))) held[path] = id
+        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })?.ctimeMs! >= secrets.started - 50 && holdsValue(secrets, absolute, value => { if (!isCommitted(secrets, root, path)) found.set(value, [...found.get(value) ?? [], path]) }) && !isCommitted(secrets, root, path))) held[path] = id
       }
     }
     const unseen = (secrets.unseen.get(root) ?? []).filter(([from]) => from >= secrets.started - 50)
