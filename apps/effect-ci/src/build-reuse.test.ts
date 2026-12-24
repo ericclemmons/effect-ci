@@ -233,6 +233,20 @@ export default CI.on({ MergeQueue: build, Push: ({ branch }) => (branch === "mai
   });
 });
 
+test("a build that uses a variable deploy changes: it builds there", e2e, async t => {
+  const reads = `function* () { fs.writeFileSync("stage.txt", settings.stage); ${sh("node build.mjs stage.txt")} }`;
+  for (const [what, steps] of [
+    ["itself", `const build = CI.step("build", ${reads})`],
+    ["in a step it uses", `const files = CI.step("files", ${reads})\nconst build = CI.step("build", function* () { yield* files; ${sh("node -e 0")} })`],
+  ] as const) await t.test(what, async t => {
+    const { commit, push, land, printed } = host(t, { ".agents/ci.ts": ci({ before: `use("production")`, more: `const settings = { stage: "staging" }\nconst use = (stage: string) => { settings.stage = stage }` })
+      .replace(/^const build = .*$/m, () => steps) });
+    assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
+    assert.deepEqual((await land(commit()))[1], ["build", "deploy two production"], printed());
+    assert.match(printed(), /ran, it uses 'settings', which ci\.ts changes while it runs/);
+  });
+});
+
 test("the commit id in a build: built again, and it says why", e2e, async t => {
   const { commit, push, land, printed } = host(t, { "commit.mjs": `import "./build.mjs"; import fs from "node:fs"; fs.writeFileSync("dist/commit", fs.readFileSync(".git/HEAD"))`, ".agents/ci.ts": ci({ build: sh("node commit.mjs") }) });
   assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);

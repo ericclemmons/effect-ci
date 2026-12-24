@@ -3242,8 +3242,10 @@ const makeRuntime = (
         const files = (yield* FolderTurns)?.run.files
         // What this step did first, the step's own run on the branch didn't have.
         const service = yield* Given
-        const touched = !brings.open ? undefined : service !== undefined ? `it is given its own ${service}` : !files ? "the checkout can't be looked at" : !brings.sameVariables?.() ? "a variable was set before it"
-          : yield* Effect.promise(() => files.touched().then((file) => file && `${file} was changed before it`, () => "the checkout can't be looked at"))
+        // Its code holds the code of the steps it uses. A local run asks the same before it reuses a step.
+        const source = definitions.get(id)?.source, changes = !brings.open ? undefined : source === undefined ? "its body is an Effect, which can't be told from another; write it as function* () { … }" : (yield* ChangedVariable)(source)
+        const touched = !brings.open ? undefined : service !== undefined ? `it is given its own ${service}` : changes ?? (!files ? "the checkout can't be looked at" : !brings.sameVariables?.() ? "a variable was set before it"
+          : yield* Effect.promise(() => files.touched().then((file) => file && `${file} was changed before it`, () => "the checkout can't be looked at")))
         yield* say(`${touched ? `ran, ${touched}` : brings.said}\n`)
         if (!brings.open || touched) return undefined
         // Half of it there is no build: it fails then.
