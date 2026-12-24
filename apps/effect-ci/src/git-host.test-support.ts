@@ -62,6 +62,8 @@ export interface RunsElsewhere {
 }
 export interface StorageOptions {
   readonly runs?: RunsElsewhere;
+  /** How long a run is quiet before the push asks how it is, in ms: 2000 on a real host. */
+  readonly pollMs?: number;
   /** Behave like live Artifacts (quiet, busy); otherwise a plain Git server. */
   readonly artifacts?: boolean;
   /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
@@ -288,7 +290,7 @@ export const setup = async (options: StorageOptions = {}) => {
     } } : {};
     const answer = await gitEndpoint(new Request(`http://${request.headers.host}${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      ...calls, environment, workflow, queue, pollMs: 20, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}),
+      ...calls, environment, workflow, queue, pollMs: options.pollMs ?? 20, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();
