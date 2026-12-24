@@ -1,11 +1,15 @@
 // `ci ssh` on the host: the real run, from the plan to the open machine. Only the platform is simulated.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import { checkEndLines } from "./git-endpoint.ts";
 import { RunSteps } from "./run-steps.ts";
-import { sshCommand } from "./ssh.ts";
+import { sshCommand, waitForSsh, writeSshShell } from "./ssh.ts";
 import { standaloneProgram } from "./standalone-program.ts";
 import { image, run, worker, type Platform } from "./standalone-run.test-support.ts";
 
@@ -134,6 +138,36 @@ test("a failed check says how to look inside, in its push's lines and in its JSO
   const ships = await failed({ id: "deploy", secrets: ["CLOUDFLARE_API_TOKEN"] });
   assert.deepEqual([ships.lines.filter(line => line.includes("ci ssh")), ships.debug], [[], undefined]);
   assert.equal(sshCommand("unit 1 of 2"), "ci ssh 'unit 1 of 2'");
+});
+
+/** The machine's own scripts, in a folder instead of a machine. */
+const machine = (work: (at: string, sh: (script: string, env?: Record<string, string>) => string) => void) => {
+  const at = mkdtempSync(join(tmpdir(), "effect-ci-ssh-"));
+  try {
+    mkdirSync(join(at, "bin")); mkdirSync(join(at, "ci-shell.in")); mkdirSync(join(at, "proc/7"), { recursive: true });
+    if (process.platform === "darwin") { writeFileSync(join(at, "bin/stat"), "#!/bin/sh\nexec /usr/bin/stat -f %a \"$3\"\n"); chmodSync(join(at, "bin/stat"), 0o755); }
+    work(at, (script, env = {}) => execFileSync("sh", ["-c", script.replaceAll("/tmp/ci-shell", `${at}/ci-shell`).replaceAll('"/proc/', `"${at}/proc/`)], { cwd: at, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, PATH: `${at}/bin:${process.env.PATH}`, ...env }, timeout: 20_000 }));
+  } finally { rmSync(at, { recursive: true, force: true }); }
+};
+
+test("a shell that is still there when the machine stops reads why", () => {
+  const waits = { first: 60, next: 0, idle: 600, most: 3540 };
+  for (const [typed, more, why] of [[700, {}, "nobody typed for 10 minutes"], [0, { most: 2 }, "it was open for an hour"]] as const) machine((at, sh) => {
+    const terminal = join(at, "terminal"), seconds = Date.now() / 1000 - typed;
+    writeFileSync(join(at, "proc/7/stat"), `7 (ci-shell) ${Array.from({ length: 30 }, (_, field) => field + 3).join(" ")}\n`);
+    writeFileSync(join(at, "ci-shell.in/7"), `22 ${terminal}\n`);
+    writeFileSync(terminal, ""); utimesSync(terminal, seconds, seconds);
+    sh(waitForSsh({ ...waits, ...more }));
+    assert.equal(readFileSync(terminal, "utf8"), `\r\nThis machine stops: ${why}\r\n`);
+  });
+});
+
+test("npm in the shell has no setting that is for pnpm alone; a pnpm project keeps it", () => {
+  for (const pnpm of [false, true]) machine((at, sh) => {
+    if (pnpm) writeFileSync(join(at, "pnpm-lock.yaml"), "");
+    sh(writeSshShell, { npm_config_store_dir: "store", pnpm_config_store_dir: "store" });
+    assert.equal(sh(`/tmp/ci-shell 'echo "$npm_config_store_dir,$pnpm_config_store_dir"'`), pnpm ? "store,store\n" : ",store\n");
+  });
 });
 
 // The route: what `ci ssh` asks, and the run it gets.

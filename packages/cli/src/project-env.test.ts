@@ -41,7 +41,7 @@ test("automatic environment loading stops at the repo and honors local/directory
     assert.equal(run("shell"), "shell")
     await writeFile(join(nested, ".env.explicit"), "VALUE=explicit\n")
     // Workflow commands use this shell's environment; --env-file is for host commands.
-    assert.equal(run("shell", true), "--env-file only applies to push, merge, doctor and oidc")
+    assert.equal(run("shell", true), "--env-file only applies to push, merge, ssh, doctor and oidc")
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 

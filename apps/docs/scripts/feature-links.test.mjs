@@ -37,6 +37,11 @@ test("Features offers a sidebar toggle before the navigation filter; the landing
   }
 })
 
+test("the icon every page links to is our logo", () => {
+  assert.match(features, /<link rel="icon"[^>]* href="\/favicon\.svg"/)
+  assert.equal(readFileSync(resolve(output, "favicon.svg"), "utf8"), readFileSync(resolve(root, "apps/effect-ci/assets/bolt-stack.svg"), "utf8"))
+})
+
 test("no page links to something only we can open", () => {
   const ours = /^https:\/\/((?!effect-ci-docs\.)[^/]+\.ericclemmons\.workers\.dev|dash\.cloudflare\.com\/[a-f0-9]{32}|[^/]+\.slack\.com\/archives|github\.com\/ericclemmons\/effect-ci-private)/
   const pages = globSync("**/*.html", { cwd: output })

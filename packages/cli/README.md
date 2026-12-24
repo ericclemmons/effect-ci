@@ -778,7 +778,7 @@ agent split one long command into seven steps that run at the same time.
 | `ci secrets set <NAME> --host <host>` | Set or replace a secret. It asks for the value without showing it, or reads it from stdin: `< token.txt`. `--host` is where it may go, such as `api.example.com`; repeat it for more. |
 | `ci secrets remove <NAME>` | Delete a secret. |
 | `ci teardown [--name <host>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. A host with other projects on it needs `--name`. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
-| `ci --env-file <path> push\|merge\|approve\|reject\|profile\|doctor\|oidc` | Load host settings from a file. |
+| `ci --env-file <path> push\|merge\|approve\|reject\|profile\|ssh\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
 
