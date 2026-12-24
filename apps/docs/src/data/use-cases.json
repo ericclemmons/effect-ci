@@ -3,7 +3,7 @@
  "made": "2026-12-23T09:43:28.526Z",
  "final": true,
  "rule": "From the push to the last result, on both sides, waiting for a machine included. Both sides warm. For the 7 apps in this table: one run per side; none was repeated.",
- "costRule": "GitHub: private repository, past the included usage, every job up to a full minute, $0.006 a minute. Effect CI: Containers, Git storage (the average for that kind of push) and Workers, at the lowest and the highest Cloudflare can bill; its $5 plan not included.",
+ "costRule": "GitHub: private repository, past the included usage, every job up to a full minute, $0.006 a minute. Effect CI: Containers, Git storage (the average for that kind of push) and Workers, at the lowest and the highest Cloudflare can bill; Cloudflare's monthly plan fee not included.",
  "summary": {
   "apps": 7,
   "whole": {

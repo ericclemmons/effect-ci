@@ -28,7 +28,7 @@ the result line once that side is done. Every proof replays
 each time it scrolls into view (`play.client.ts`). Demos share one editor window
 (`Ide.astro`): file tabs top left, a view top right, the terminal across the bottom, no
 scrolling and no copy buttons. Approvals (`Approvals.astro`) stop at their question until
-the reader answers it. The agent loop is a chat beside its terminal (`AgentLoop.astro`).
+the reader answers it. The agent story is a chat beside its terminal (`AgentStory.astro`).
 Effect CI output is the CLI's real output, trimmed. Each headline ends with a muted
 "Docs →". Icons are the same everywhere: ▸ ran, ⚡ reused. Brand accent is Cloudflare orange against gray; no red/green or
 blue/green pairs.
