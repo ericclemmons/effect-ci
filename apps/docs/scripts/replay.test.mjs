@@ -33,6 +33,9 @@ const clickAll = async (page, when) => {
       await page.evaluate(() => clock.step(500))
       left = (await state(button)).left
     }
+    // A window in sight has started by itself, so all of that is true with a dead button too. Only a live one starts it over.
+    await button.click()
+    assert.deepEqual(await state(button), start, `${name}: a second click starts it over`)
   }
 }
 
