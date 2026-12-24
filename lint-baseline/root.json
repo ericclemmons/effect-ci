@@ -63,11 +63,6 @@
   "node-builtin-import": 1,
   "process-env": 1
  },
- "scripts/codemods/public-api-cleanup.mjs": {
-  "global-console": 1,
-  "no-try": 1,
-  "node-builtin-import": 2
- },
  "scripts/github-cache.ts": {
   "global-json": 2,
   "no-throw": 2,

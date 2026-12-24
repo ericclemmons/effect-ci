@@ -2,9 +2,6 @@
  "test/fixtures/demo/.agents/ci/artifact.ts": {
   "typescript(TS2591)": 8
  },
- "test/fixtures/demo/.agents/ci/attest-tests.ts": {
-  "typescript(TS2591)": 1
- },
  "test/fixtures/demo/.agents/ci/attest.ts": {
   "typescript(TS2591)": 1
  },

@@ -264,12 +264,6 @@
   "global-fetch": 1,
   "no-try": 2
  },
- "apps/effect-ci/src/demo-evidence-reader.ts": {
-  "async-function": 2,
-  "global-json": 2,
-  "no-throw": 7,
-  "no-try": 2
- },
  "apps/effect-ci/src/demo-policy.ts": {
   "no-throw": 2,
   "no-try": 1
