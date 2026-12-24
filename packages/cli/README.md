@@ -503,7 +503,7 @@ remote: effect-ci: retitle 648c636: still running; follow it at https://<host>/r
 A failed check says how to get into a machine it failed in:
 
 ```console
-remote: effect-ci: ✗ build failed (exit 2)
+remote: effect-ci: ✗ build: failed (exit 2)
 remote: effect-ci:   look inside: ci ssh build
 $ ci ssh build
 build of 5df4365 runs again: https://<host>/runs/ssh-…
