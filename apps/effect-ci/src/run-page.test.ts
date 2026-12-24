@@ -44,7 +44,8 @@ test("the run page shows what a repository wrote as text, never as markup", asyn
       import { Run } from "./run-page";
       export const render = props => renderToStaticMarkup(<Run {...props} />);` },
     bundle: true, write: false, format: "esm", platform: "browser", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "error" });
-  Object.assign(globalThis, { window: globalThis, location: new URL("https://host.invalid/runs/run-1"),
+  // React's renderer opens a channel it never closes, which would keep this process alive.
+  Object.assign(globalThis, { MessageChannel: class { port1 = {}; port2 = {}; }, window: globalThis, location: new URL("https://host.invalid/runs/run-1"),
     document: { querySelector: () => ({ content: "https://dash.cloudflare.com/x/{id}" }) } });
   const { render } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`) as { render: (props: object) => string };
   const markup = '<img src=x onerror="alert(1)">';
