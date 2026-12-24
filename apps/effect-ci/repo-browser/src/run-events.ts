@@ -45,8 +45,9 @@ export function useRunEvents(id: string): RunEvents & { readonly refresh: () => 
           quiet = silence;
           const end = await ask();
           if (end === null) return false;
-          // Without its first event, an end would say "Passed" with no steps.
-          if (!end || !events.length) continue;
+          if (!end) continue;
+          // Without its first event, an end would say "Passed" with no steps: this stream gets 10 seconds more, then a new one is tried.
+          if (!events.length) { if (Date.now() - opened > 15_000) return true; quiet = 10_000; continue; }
           // An old stream may have missed the events before the end: a new one has them.
           if (ended || Date.now() - opened < 20_000) { events.push(end); show(); }
           ended = true;
