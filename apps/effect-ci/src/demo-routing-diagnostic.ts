@@ -35,7 +35,6 @@ export async function runRoutingDiagnostic(owner: string, step: WorkflowStep, br
     return { ...expected, uploadPerformed: false };
   });
   const claimed = await step.do("routing:claim", once, async () => plainView(await broker.begin(owner, expected.version)));
-  let restored: ReleaseView | undefined;
   const observations: Array<{ scheduledSeconds: number; unkeyed: Awaited<ReturnType<typeof observe>>; keyed: Awaited<ReturnType<typeof observe>> }> = [];
   async function observe(identity: string, keyed: boolean, allowed: ReadonlyArray<string>) {
     const start = Date.now();
@@ -47,6 +46,11 @@ export async function runRoutingDiagnostic(owner: string, step: WorkflowStep, br
     const counts = allowed.map(version => ({ version, trials: cohort.outcomes.filter(o => o.version === version).length, failures: cohort.outcomes.filter(o => o.version === version && !o.healthy).length }));
     return { start, end: Date.now(), requested: cohort.requested, unknown: cohort.unknown, counts };
   }
+  const restore = async () => {
+    const result = await step.do("routing:restore", once, async () => plainView(await broker.rollback(owner)));
+    if (result.status !== "rolled-back" || JSON.stringify(result.deployment.versions) !== JSON.stringify(claimed.previous)) throw Error("Routing diagnostic recovery needs reconciliation");
+    return result;
+  };
   try {
     if (claimed.candidate !== expected.version || claimed.status !== "active" || claimed.previous.length !== 1 || claimed.previous[0]?.version !== baseline || claimed.previous[0]?.percentage !== 100)
       throw Error("Unsupported diagnostic baseline");
@@ -64,9 +68,11 @@ export async function runRoutingDiagnostic(owner: string, step: WorkflowStep, br
       const keyed = await step.do(`routing:probe-keyed-${scheduledSeconds}`, once, () => observe(`${owner}-${scheduledSeconds}-keyed`, true, [baseline, expected.version]));
       observations.push({ scheduledSeconds, unkeyed, keyed });
     }
-  } finally {
-    restored = await step.do("routing:restore", once, async () => plainView(await broker.rollback(owner)));
-    if (restored.status !== "rolled-back" || JSON.stringify(restored.deployment.versions) !== JSON.stringify(claimed.previous)) throw Error("Routing diagnostic recovery needs reconciliation");
+  } catch (error) {
+    // The first error stays the one reported.
+    await restore().catch(() => console.error("Routing diagnostic recovery needs reconciliation"));
+    throw error;
   }
+  const restored = await restore();
   return { diagnosticComplete: true, releaseCommitted: false, uploadPerformed: false, candidate: expected, previous: claimed.previous, observations, restored: restored.deployment };
 }
