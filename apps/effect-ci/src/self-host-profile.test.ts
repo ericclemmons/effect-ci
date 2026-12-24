@@ -1072,7 +1072,7 @@ test("a check started late still waits for what's ahead of the step that used it
     "yield* approve; yield* shipsFirst": 1,
     "yield* approve; yield* asksAgain; yield* deploy": 1,
   };
-  for (const [workflow, ships] of Object.entries(workflows)) test(`a deploy never starts before its approval, wherever else the workflow uses it: ${workflow}`, () => Promise.all(["Later?", "No?", "a failing test"].map(async title => {
+  for (const [workflow, ships] of Object.entries(workflows)) test(`a deploy never starts before its approval, wherever else the workflow uses it: ${workflow}`, async () => { await Promise.all(["Later?", "No?", "a failing test"].map(async title => {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
     try {
       mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
@@ -1099,7 +1099,7 @@ export default CI.workflow("ci", function* () { ${workflow} })
       assert.equal(times.length, title === "Later?" ? ships : 0, `${workflow}, ${title}`);
       assert.ok(times.every(time => time >= Math.floor(answered[0]! / 1000)), `${workflow}: shipped before the yes`);
     } finally { rmSync(project, { recursive: true, force: true }); rmSync(shipped, { force: true }); }
-  })));
+  })); });
 }
 
 test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", async () => {
