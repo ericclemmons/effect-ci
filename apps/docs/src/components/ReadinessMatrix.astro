@@ -1,11 +1,11 @@
 ---
-import { features, environments, exampleFiles, checkApp, checkNames, products } from "../compatibility.mjs"
+import { features, environments, exampleFiles, checkNames, products } from "../compatibility.mjs"
 import { join, posix } from "node:path"
 import { existsSync, readFileSync } from "node:fs"
 import { getCollection } from "astro:content"
 import { documentationId, href, repository } from "../repository.mjs"
 import coverage from "../../../../examples/COVERAGE.md?raw"
-import { cellResult, hostedResult, validateHosted, validateSnapshot } from "../readiness.mjs"
+import { cellResult, validateSnapshot } from "../readiness.mjs"
 import readiness from "../../.cloudflare/state/readiness.json"
 import { Code } from "./ui/code"
 import { TabItem, Tabs } from "./ui/tabs"
@@ -30,20 +30,16 @@ function featureHref(link) {
   return href(id) + (fragment ? `#${fragment}` : "")
 }
 const snapshot = validateSnapshot(readiness)
-// Hosted evidence comes from recipe runs on the Effect CI host, not GitHub checks.
-const hostedFile = join(root, "apps/docs/.cloudflare/state/hosted.json")
-const hosted = validateHosted(existsSync(hostedFile) ? JSON.parse(readFileSync(hostedFile, "utf8")) : null)
+// Results from GitHub checks, in the order of `environments`.
+const environmentLabels = ["Workflow run", "Local", "On GitHub Actions"]
 const results = groups.map(group => ({ ...group, id: group.title.toLowerCase().replaceAll(" ", "-"), rows: group.rows.map(row => ({ ...row,
-  results: row.cells.map((applicable, index) => !applicable ? undefined :
-    environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
-    cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
+  // A check that didn't run on this commit says nothing, so it shows no result.
+  results: environmentLabels.map((_, index) => row.cells[index] &&
+    cellResult(snapshot, checkNames(row.recipe, environments[index]), "github-actions")).map(result => result?.reported && result),
 })) }))
-// A check that didn't run on this commit says nothing: no result, and no source line when none ran.
-const shown = result => result && (result.reported || !result.href)
-const checked = results.some(group => group.rows.some(row => row.results.some(result => result?.href && result.reported)))
+const checked = results.some(group => group.rows.some(row => row.results.some(Boolean)))
 const utc = (date) => new Date(date).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
 const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(path) ? "yaml" : "ts"
-const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted"]
 ---
 <section id="readiness-title" class="readiness" aria-label="Feature readiness" data-readiness>
   <nav aria-label="Feature goals">
@@ -66,14 +62,10 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
           {products.map(product => <div class="implementation" data-product={product.id}>
             <div class="implementation-head">
               <strong>{product.label}</strong>
-              {row.results.map((result, index) => {
-                if ((index === 0) !== (product.id === "github") || !shown(result)) return
-                const Result = result.href ? "a" : "span"
-                return <Result href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
-                  {`${result.passing ? "🟢" : result.failing ? "🔴" : "—"} ${environmentLabels[index]}`}
-                  {environmentLabels[index] === "Hosted" && result.reported && <> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt).slice(0, 10)}</time></>}
-                </Result>
-              })}
+              {row.results.map((result, index) => (index === 0) === (product.id === "github") && result &&
+                <a href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
+                  {result.passing ? "🟢" : result.failing ? "🔴" : "—"} {environmentLabels[index]}
+                </a>)}
             </div>
             <Tabs class="source-tabs">
               {row.files[product.id].map(path => sources[`examples/${row.recipe}/${path}`]).map(({ label, code }) => <TabItem label={label}>
@@ -88,8 +80,7 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
       </details>)}
     </>)}
   </div>
-  <p>{checked && <>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>. </>}
-    Hosted: {hosted ? <><a href={`${repository}/commit/${hosted.sha}`}>{hosted.sha.slice(0, 7)}</a> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt)}</time></> : "not collected"}.</p>
+  {checked && <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>.</p>}
 </section>
 <style>
   :global(#main-content > div:has([data-readiness])) { max-width: min(100%, 110rem); }

@@ -2,17 +2,6 @@ import { readFile } from "node:fs/promises"
 
 export const snapshotPath = new URL("../.cloudflare/state/readiness.json", import.meta.url)
 
-// Recipe runs on the Effect CI host (scripts/hosted.mjs), or null when none were collected.
-export const hostedPath = new URL("../.cloudflare/state/hosted.json", import.meta.url)
-
-export function validateHosted(snapshot) {
-  if (snapshot === null) return null
-  if (!/^[a-f0-9]{40}$/.test(snapshot?.sha) || !Number.isFinite(Date.parse(snapshot.fetchedAt)) || !Array.isArray(snapshot.runs) ||
-    snapshot.runs.some(run => typeof run.recipe !== "string" || typeof run.conclusion !== "string" || typeof run.instanceId !== "string"))
-    throw new Error("Invalid hosted snapshot")
-  return snapshot
-}
-
 // These checks belong to the publisher itself, not the feature matrix.
 const publicationChecks = new Set(["Build documentation", "Publish documentation"])
 
@@ -76,27 +65,5 @@ export function cellResult(snapshot, names, app) {
     state: check ? `${check.name}: ${check.conclusion ?? "unverified"}` : "not run on this commit",
     href: check ? `https://github.com/ericclemmons/effect-ci/runs/${check.id}` :
       `https://github.com/ericclemmons/effect-ci/commit/${snapshot.sha}/checks`,
-  }
-}
-
-/** What a finished host run proves. A run that planned nothing, or skipped every step, proves nothing. */
-export function hostedConclusion({ status, output }) {
-  const nodes = (output?.nodes ?? []).filter(node => node.id !== "checkout")
-  const ran = node => ["complete", "reused", "verified"].includes(node.status)
-  if (status !== "complete" || nodes.some(node => !node.optional && node.status !== "skipped" && !ran(node))) return "failure"
-  return nodes.some(ran) ? "success" : "skipped"
-}
-
-// A Hosted cell: the recipe's run on the Effect CI host, or "not run" when the build collected none.
-// No href: a host's run pages need its login, so a visitor would only reach a sign-in page.
-export function hostedResult(hosted, recipe) {
-  const run = hosted?.runs.find(run => run.recipe === recipe)
-  if (!run) return { reported: false, passing: false, failing: false, state: hosted ? "not run on the host" : "not run (no hosted results)" }
-  if (run.conclusion === "skipped") return { reported: false, passing: false, failing: false, state: "not run (its run had no step to run)" }
-  return {
-    reported: true,
-    passing: run.conclusion === "success",
-    failing: run.conclusion !== "success",
-    state: `${run.instanceId || run.recipe}: ${run.conclusion}${run.detail ? ` (${run.detail.split("\n").at(-1).slice(-160)})` : ""}`,
   }
 }

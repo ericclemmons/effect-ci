@@ -7,10 +7,11 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
-      skip_recipes:
-        description: Keep the published check and Hosted results; don't wait for checks or push to the Effect CI host
+      keep_checks:
+        description: Keep the published check results; don't wait for this commit's checks
         type: boolean
         default: false
+      skip_recipes: { type: boolean, description: Old name; ignored. Only so a release that was already running can publish. }
 
 permissions:
   contents: read
@@ -33,8 +34,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm docs:build
 
-  # main only: GitHub checks for the readiness columns, recipe runs on the Effect CI
-  # host for the Hosted column, then a deploy to the personal Cloudflare account.
+  # main only: GitHub checks for the readiness results, then a deploy to the personal
+  # Cloudflare account.
   publish:
     name: Publish documentation
     if: >-
@@ -66,37 +67,22 @@ jobs:
           sha=$(git log -1 --format=%H --invert-grep --grep='^chore(release): ' HEAD)
           git checkout --quiet "$sha"
           echo "DOCS_COMMIT=$sha" >> "$GITHUB_ENV"
-          if [ "$SKIP" != true ]; then echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"; fi
+          if [ "$KEEP" != true ]; then echo "DOCS_READINESS_SHA=$sha" >> "$GITHUB_ENV"; fi
         env:
-          SKIP: ${{ inputs.skip_recipes }}
+          KEEP: ${{ inputs.keep_checks }}
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
       - name: Collect completed checks for this main commit
         id: snapshot
-        run: node apps/docs/scripts/snapshot.mjs ${{ inputs.skip_recipes && '--published' || '--wait' }}
+        run: node apps/docs/scripts/snapshot.mjs ${{ inputs.keep_checks && '--published' || '--wait' }}
       - uses: pnpm/action-setup@v4
         if: steps.snapshot.outputs.ready == 'true'
       - run: pnpm install --frozen-lockfile
         if: steps.snapshot.outputs.ready == 'true'
-      # Runs every recipe on the host. The build's own hosted step then finds the snapshot.
-      - name: Run recipes on the Effect CI host
-        if: steps.snapshot.outputs.ready == 'true' && !inputs.skip_recipes
-        env:
-          DOCS_HOSTED_REQUIRED: "1"
-          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-        run: node apps/docs/scripts/hosted.mjs
-      # Without host credentials, hosted.mjs downloads the published results.
-      - name: Keep the published recipe results
-        if: steps.snapshot.outputs.ready == 'true' && inputs.skip_recipes
-        run: node apps/docs/scripts/hosted.mjs
       - run: pnpm docs:build
         if: steps.snapshot.outputs.ready == 'true'
-        env:
-          DOCS_HOSTED_SNAPSHOT: .cloudflare/state/hosted.json
       - name: Verify no newer docs were published
         if: steps.snapshot.outputs.ready == 'true'
         run: node apps/docs/scripts/snapshot.mjs --verify-current

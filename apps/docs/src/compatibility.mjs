@@ -106,9 +106,3 @@ export function checkNames(recipe, environment) {
   if (environment === "Effect CI on GitHub Actions") return [`${recipe} / effect-on-github / execute`]
   return [`Cloudflare / ${recipe}`]
 }
-
-// The GitHub App that writes each environment's checks.
-export function checkApp(environment) {
-  if (environment === "Effect CI on Cloudflare") return "effect-ci"
-  return "github-actions"
-}

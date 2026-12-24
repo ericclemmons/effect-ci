@@ -44,7 +44,6 @@ test("no page links to something only we can open", () => {
   const dead = pages.flatMap(page => [...readFileSync(resolve(output, page), "utf8").matchAll(/href="([^"]+)"/g)]
     .filter(([, href]) => ours.test(href)).map(([, href]) => `${page}: ${href}`))
   assert.deepEqual(dead, [])
-  assert.doesNotMatch(readFileSync(resolve(import.meta.dirname, "../.cloudflare/state/hosted.json"), "utf8"), /"(url|host)":/)
 })
 
 test("every linked feature has a built page and section", () => {
