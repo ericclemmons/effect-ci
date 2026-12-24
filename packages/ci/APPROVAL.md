@@ -52,6 +52,8 @@ Once a newer commit has landed on main they don't run: they would undo its deplo
 Cleanup such as `Effect.ensuring` runs when the run stops to wait, so don't tear down there a preview you need after
 the yes.
 Updating the host closes its open questions: no answer counts any more, and **Run again** on the run's page asks again.
+What the steps before the question did stays as it is, and their `CI.rollback` steps don't run: to undo it, run again and
+reject. If a rollback goes back to what was live before, check that it still knows it.
 
 A step that asks for approval never replays whole from a cache, because that
 would skip the question. The work before and after the question replays on its
