@@ -48,7 +48,6 @@ runner allocations remained unchanged. No repair replay or model call occurred.
 - [Same-commit reuse](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/cbcad0a8-16bf-468a-b0eb-52ce517fe308)
 - [README remote verification](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/f0fd267b-03f4-49e4-a313-f430b7158cdc)
 - [SCM reuse and publication](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/837af500-ca94-11f1-837e-3ff533395c7b)
-- [Published preview](https://effect-ci-demo-site.ericclemmons.workers.dev/r/9f8fd26bb80cbc4705b53fb95b67effacd39a487/c16894ed915e5a6fc58f4b360cfd8d00f334b47ce1b3e5cc63cf7d05c844bcf6/index.html)
 
 The SCM plan reports `test: verified` and `build: reused`. Its native history has
 no test-suite or build command checkpoint. Both receipts retain the remote

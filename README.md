@@ -19,7 +19,7 @@
 | ✅ GitHub checks | [GitHub](./examples/GITHUB.md) |
 | ✅ Change-aware approval | [Approve safe changes](./examples/small-change) |
 | ✅ Credentials outside workloads | [Outbound authentication](./examples/secret-outbound) · [OIDC](./examples/oidc-cf) |
-| ✅ Previews and controlled releases | [Release recipes](./examples/README.md#control-failures-and-releases) |
+| ✅ Previews and controlled releases | [Release recipes](./examples/README.md#recipes) |
 | ✅ Repair experiments | [Propose a fix](./examples/flue-repair) |
 
 ## Install

@@ -15,8 +15,8 @@ same-phase replay without redeployment, and exact baseline rollback.
 `HostedHmdWorkflow` verifies healthy 10/25/75/100 promotion, non-retryable regression
 and exhausted uncertainty through real closed client HTTP cohorts and immutable
 confidence SVGs. Independent broker recovery after controller termination is also
-verified; WOBS completeness and notification images remain unverified. See the
-[HMD evidence and remaining matrix](../../../examples/health-mediated-release/README.md#hosted-regression-controller-proof).
+verified; WOBS completeness and notification images remain unverified. The policy is in the
+[health checks example](../../../examples/health-mediated-release/README.md).
 No notification token or deployment credential is present in this controller.
 
 `HumanReviewedHmdWorkflow` is a separate opt-in lab: inconclusive or near-margin
@@ -332,7 +332,7 @@ returned 503 and its exact version ID. Deployment
 `bfe54ed8-5cfb-4fb6-b296-15c27ee186b8` still allocated 100% to the baseline, and the
 normal URL remained healthy after candidate upload. No candidate traffic allocation
 or production application was changed by that prerequisite test. Subsequent
-[hosted HMD runs](../../../examples/health-mediated-release/README.md#hosted-regression-controller-proof)
+hosted HMD runs
 verified progressive promotion and rollback; live notification images and complete
 WOBS cohorts remain unverified.
 

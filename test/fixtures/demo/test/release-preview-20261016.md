@@ -31,7 +31,7 @@ empty/cosmetic source, original-history reset, new credential or AI call was use
   was `ef0d65a2-e720-4fa1-8806-93bb3bb4d585`, not the obsolete lab baseline.
   The successful path did not roll back or rewrite the prior release history.
 
-The [production URL](https://effect-ci-hmd-demo.ericclemmons.workers.dev/)
+The production URL (gone since)
 returned 302 to this build's immutable Vite publication. Independent health
 identity and all three raw asset hashes/sizes matched the native verifier:
 

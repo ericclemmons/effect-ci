@@ -10,11 +10,6 @@ revision. A separate Worker serves that revision.
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Try the site
-
-[Open the example](https://effect-ci-containerless-site.ericclemmons.workers.dev/r/cf6dd38f2cbb6e89840fb7dc75b6ee681c5eb3c0/index.html)
-and click the counter.
-
 ## Write the template builder
 
 The project's builder is a Worker module. It receives the source files as JSON

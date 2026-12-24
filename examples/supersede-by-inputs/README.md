@@ -110,9 +110,7 @@ this repository only:
 
 [`worker/src/worker.ts`](./worker/src/worker.ts#symbol=SupersedeWorkflow "source")
 
-A run on the personal account
-([`effect-ci-supersede.ericclemmons.workers.dev`](https://effect-ci-supersede.ericclemmons.workers.dev)),
-with the same three commits as above (main first, so each check has a trace):
+A run on Cloudflare, with the same three commits as above (main first, so each check has a trace):
 
 [`data/cloudflare-run.txt`](./data/cloudflare-run.txt)
 

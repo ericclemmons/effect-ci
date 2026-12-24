@@ -147,7 +147,7 @@ node scripts/pick-pilot.ts data/merged-prs.json data/github-check-runs.jsonl 20 
 ## Replaying a commit on Effect CI
 
 [`scripts/replay.ts`](./scripts/replay.ts "source") replays upstream commits on a bench
-Worker on the personal account, `https://effect-replay-bench.ericclemmons.workers.dev`
+Worker of your own. Ours is gone, its results are in `data/`
 ([`alchemy.run.ts`](./alchemy.run.ts "source"), [`src/worker.ts`](./src/worker.ts "source")).
 For each SHA, it:
 
