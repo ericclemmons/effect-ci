@@ -57,6 +57,8 @@ export interface HostedApprovalRequest {
   readonly key: string
   readonly approveLabel?: string
   readonly rejectLabel?: string
+  /** The channel of the workflow's `Slack.layer`. */
+  readonly slack?: string
 }
 
 /** What a terminal prompt needs to ask; both hosted and local requests have it. */
@@ -83,6 +85,8 @@ export const environmentApprovalHandler = (
   /** The command an agent reruns with the decision, such as `ci run deploy`. */
   rerun = "ci run",
   links?: () => Promise<LocalApprovalLinks>,
+  /** Where the host posts the question. */
+  slack?: string,
 ): CI.ApprovalHandler => {
   let queue: Promise<unknown> = Promise.resolve()
   const hosted = environment.EFFECT_CI_HOSTED_APPROVALS === "1"
@@ -162,6 +166,7 @@ export const environmentApprovalHandler = (
           stepId: request.stepId, title: request.title, summary: request.summary, key: request.key,
           ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+          ...(slack ? { slack } : {}),
         }
         process.stderr.write(`${approvalRequestMarker}${JSON.stringify(report)}\n`)
         const reported = new CI.ApprovalError(request.stepId, "unavailable", `${request.stepId} waits for the host's approval: ${request.title}`)

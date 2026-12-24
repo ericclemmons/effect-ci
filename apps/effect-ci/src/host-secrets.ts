@@ -37,6 +37,13 @@ const ownDeploySecrets = (environment: object): Record<string, string> =>
   Object.fromEntries(Object.entries(environment).flatMap(([key, value]) =>
     key.startsWith(secretPrefix) && landedOnly(key.slice(secretPrefix.length)) && typeof value === "string" && value ? [[key.slice(secretPrefix.length), value]] : []));
 
+/** The host itself posts a run's questions to Slack with it. No step is given it, not even its placeholder. */
+const slackTokenName = "SLACK_BOT_TOKEN";
+export const slackToken = (environment: object): string | undefined => {
+  const secret = storedSecrets(environment)[slackTokenName];
+  return secret?.hosts.includes("slack.com") ? secret.value : undefined;
+};
+
 /** `{ NAME: text }` for every secret on this host, to compare with an earlier run's: another value or other hosts run its steps again. */
 export const hostSecrets = (environment: object): Record<string, string> =>
   ({ ...Object.fromEntries(Object.entries(storedSecrets(environment)).map(([name, secret]) => [name, JSON.stringify(secret)])), ...ownDeploySecrets(environment) });
@@ -44,7 +51,7 @@ export const hostSecrets = (environment: object): Record<string, string> =>
 /** What the host's Workflow hands a command's Container: a placeholder, never the value. The Container's own Object
  * holds the value, and the two may not have the same one just after a change. */
 export const handedSecrets = (environment: object): Record<string, string> =>
-  ({ ...Object.fromEntries(Object.keys(storedSecrets(environment)).map(name => [name, secretPlaceholder(name)])), ...ownDeploySecrets(environment) });
+  ({ ...Object.fromEntries(Object.keys(storedSecrets(environment)).filter(name => name !== slackTokenName).map(name => [name, secretPlaceholder(name)])), ...ownDeploySecrets(environment) });
 
 /** The host's credential.ci capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */

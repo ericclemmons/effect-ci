@@ -26,7 +26,7 @@ import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, rep
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
-import { handedSecrets, hostSecrets } from "./host-secrets.ts";
+import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
 import { storedSecrets } from "./stored-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, requiredImage, registryCredential, staleImages, writtenBuildCommand,
@@ -927,6 +927,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     remoteGitHubCheckout: true,
     remoteCheckout: (environment, parameters) => artifactsCheckout(environment as unknown as ArtifactsEnvironment, parameters),
     slackLayout: "status-thread",
+    slackToken: environment => slackToken(environment),
     slackCommandOutput: "failed",
     // The default image, or the CI.image a workflow asked for on its rerun: the
     // name a host deploy bound, or the digest this host built in a run. An image

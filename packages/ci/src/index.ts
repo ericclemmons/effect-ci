@@ -54,7 +54,7 @@ import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { before, commandPrinted, givenAnswers, grantedSecrets, uncached } from "./uncached.ts"
+import { before, commandPrinted, givenAnswers, grantedSecrets, slackChannel, uncached } from "./uncached.ts"
 import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
 import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
@@ -4357,7 +4357,7 @@ const interpret = <A>(
     const report = makeEventEmitter(options.onEvent, options.observers)
     // Notifiers are presentation: planning never posts, and delivery follows required reporting.
     const notifiers = mode === "execute"
-      ? yield* makeNotifiers(notifiersOf(workflowDefinition), { resolve: secrets.resolve }, yield* Effect.scope, {
+      ? yield* makeNotifiers(notifiersOf(workflowDefinition).filter(layer => !onHost() || !(slackChannel in layer)), { resolve: secrets.resolve }, yield* Effect.scope, {
         ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
         ...(event.sha ? { revision: event.sha } : {}),
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),

@@ -37,6 +37,8 @@ interface WorkspaceApprovalRequest {
   readonly summary: string;
   readonly approveLabel?: string;
   readonly rejectLabel?: string;
+  /** The channel of the workflow's `Slack.layer`: the host posts the question there. */
+  readonly slack?: string;
   /** The request's hash (every field): the decision is bound to it. */
   readonly key: string;
 }
@@ -72,8 +74,8 @@ export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequ
     // From the workspace: only a short hex hash reaches the rerun's command line.
     const key = typeof value.key === "string" && /^[a-f0-9]{8,64}$/.test(value.key) ? value.key : undefined;
     if (!stepId || !title || !key || CIInternal.approvalEnvironmentName(stepId) === "EFFECT_CI_APPROVAL_") return undefined;
-    const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64);
-    return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), key };
+    const approveLabel = text(value.approveLabel, 64), rejectLabel = text(value.rejectLabel, 64), slack = text(value.slack, 80);
+    return { stepId, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(slack ? { slack } : {}), key };
   } catch { return undefined; }
 };
 
@@ -1067,6 +1069,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
+            ...(request.slack ? { [CIInternal.slackChannel]: request.slack } : {}),
           }), () => gone ? Effect.void : Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
             const undo = undoOf(error);
             if (!undo.length) return;

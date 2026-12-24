@@ -5,8 +5,9 @@ with `CI.provide`:
 
 [`.agents/ci.ts`](../../examples/notifications/.agents/ci.ts#symbol=default "source")
 
-Notifiers post from `ci run`: in your shell or in GitHub Actions. A push to your own
-host doesn't post yet.
+Notifiers post from `ci run`: in your shell or in GitHub Actions. On a push to your own host,
+`Slack.layer` posts one message for each question, with a button to the run's page
+([Set up Slack](../../apps/effect-ci/SELF-HOST.md#set-up-slack)). The others don't post there yet.
 
 Each notifier keeps its messages for the run and updates them as steps finish.
 Discord gets one message:

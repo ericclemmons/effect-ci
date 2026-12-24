@@ -19,8 +19,8 @@ Then run it on `main`:
 ci run
 ```
 
-It posts from `ci run`, in your shell or in GitHub Actions. A push to your own host doesn't
-post yet.
+It posts from `ci run`, in your shell or in GitHub Actions. A push to your own host posts only
+the question to Slack ([Set up Slack](../../apps/effect-ci/SELF-HOST.md#set-up-slack)).
 
 Discord gets one message, then edits it after each event:
 

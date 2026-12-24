@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { secretPlaceholder } from "./secret-proxy.ts";
 
 const require = createRequire(import.meta.url);
 const plugin = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
@@ -167,4 +168,18 @@ test("a real process never holds the secret; only its own host gets it, a redire
   seen.length = 0;
   await third.run(step, { API_TOKEN: "effect-ci-secret-API_TOKEN-end" });
   assert.equal(at("https://api.example.com/user")[0]!.authorization, "Bearer effect-ci-secret-API_TOKEN-end");
+});
+
+test("the Slack token is the host's own: a step gets nothing for it, and a placeholder it makes up isn't filled in", async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "effect-ci-slack-token-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "network.mjs"), network);
+  const seen: Seen[] = [], own = await host(directory, seen, { EFFECT_CI_SECRET_SLACK_BOT_TOKEN: JSON.stringify({ value: "xoxb-canary", hosts: ["slack.com"] }) });
+  t.after(own.close);
+  const ran = await own.run(`console.log("given:", process.env.SLACK_BOT_TOKEN);
+    await fetch("https://slack.com/api/chat.postMessage", { headers: { authorization: "Bearer " + ${JSON.stringify(secretPlaceholder("SLACK_BOT_TOKEN"))} } });`);
+  assert.equal(ran.exitCode, 0, ran.stderr);
+  assert.match(ran.stdout, /given: undefined/);
+  assert.equal(seen.length, 1);
+  assert.doesNotMatch(JSON.stringify(seen), /xoxb-canary/);
 });

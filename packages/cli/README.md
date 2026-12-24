@@ -552,6 +552,7 @@ that `HEAD` waits on.
 On your own host, the run's page at `/runs/<run>` asks the question too, with **Approve** and **Reject**, and then says who
 answered. The buttons are for a person whose own sign-in Cloudflare Access verified. An agent that passes on a yes with the
 host's agent token uses `ci approve`, and the run says so: `Approved by an agent token`.
+The question can come to Slack too, with a button to that page ([Set up Slack](../../apps/effect-ci/SELF-HOST.md#set-up-slack)).
 
 Without the CLI, the link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
