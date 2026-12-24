@@ -85,11 +85,11 @@ const host = (t: TestContext, files: Files, values: Readonly<Record<string, stri
     };
   };
   const keeping: Promise<void>[] = [], printed: string[] = [];
-  let title = "";
+  let whileAsked = () => {}, lost = false;
   const execute = async ({ id, params }: (typeof created)[number], { red = false } = {}) => {
     printed.length = 0;
     const at = (name: string) => machine(params.revision, `${id} ${name}`);
-    const { failure } = await run(params, { environment, store, object: (kind, id) => kind === "Branch" ? branch(id) : undefined, tracesPlan: true, onApproval: () => { title += "?"; return "approved"; },
+    const { failure } = await run(params, { environment, store, object: (kind, id) => kind === "Branch" ? branch(id) : undefined, tracesPlan: true, onApproval: () => { whileAsked(); return "approved"; }, lost: () => { const gone = lost; lost = false; if (gone) machines.clear(); return gone; },
       files: (name, path) => at(name).readFile(path),
       onLaunch: async (launch, options, name) => {
         const container = machine(params.revision, `${id} ${name}`, { ...await options?.variables?.plain?.(), ...(launch.supersede?.variables?.STAGE ? { STAGE: "placeholder", EFFECT_CI_ENV: "STAGE" } : {}) }), { stepId, command, root, cwd, supersede } = launch, installed = launch.before && await container.execute(launch.before.command);
@@ -108,6 +108,10 @@ const host = (t: TestContext, files: Files, values: Readonly<Record<string, stri
   const started = async (start: () => Promise<unknown>, given?: { readonly red?: boolean }) => { const before = created.length; await start(); return created.length > before ? execute(created.at(-1)!, given) : []; };
   return {
     commit, git, kept,
+    /** What happens while a person is asked, before the yes. */
+    asked: (happens: () => void) => { whileAsked = happens; },
+    /** The Container that asked is gone when the yes comes. */
+    lose: () => { lost = true; },
     /** What the last run's checks printed. */
     printed: () => printed.join("\n"),
     push: (revision: string, given?: { readonly red?: boolean; readonly branch?: string }) => started(() => dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${given?.branch ?? "feature"}`, after: revision } } as never, environment, workflow, store as never), given),
@@ -237,6 +241,43 @@ test("a build chosen before a question is what ships after the yes", e2e, async 
   const { commit, push, land, printed } = host(t, { ".agents/ci.ts": ci({ deploy: `yield* (yield* CI.Approval).request({ id: "ship", title: "Ship?", summary: "" }); ${sh("node deploy.mjs")}` }) });
   assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
   assert.deepEqual(await land(commit()), [[], ["deploy two"]], printed());
+});
+
+test("the chosen build is deleted while the question waits: the yes still ships that one", e2e, async t => {
+  const { commit, push, land, printed, kept, asked } = host(t, { ".agents/ci.ts": ci({ deploy: `yield* (yield* CI.Approval).request({ id: "ship", title: "Ship?", summary: "" }); ${sh("node deploy.mjs")}` }) });
+  let asks = 0;
+  asked(() => { asks++; kept.clear(); });
+  assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
+  assert.deepEqual(await land(commit()), [[], ["deploy two"]], printed());
+  assert.deepEqual([asks, kept.size], [1, 0]);
+});
+
+test("the build and the Container that asked are both gone: that yes ships nothing, and the new build is asked about", e2e, async t => {
+  const { commit, push, land, printed, kept, asked, lose } = host(t, { ".agents/ci.ts": ci({ deploy: `yield* (yield* CI.Approval).request({ id: "ship", title: "Ship?", summary: "" }); ${sh("node deploy.mjs")}` }) });
+  let asks = 0;
+  asked(() => { if (asks++ === 0) { kept.clear(); lose(); } });
+  assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
+  assert.deepEqual(await land(commit()), [[], ["build", "deploy two"]], printed());
+  assert.equal(asks, 2);
+});
+
+test("a rebased commit takes its branch's pass only when nothing the check read changed", e2e, async t => {
+  for (const [what, onMain, runs] of [
+    ["main changed another file", [{ "README.md": "2" }], []],
+    ["main changed a file it read", [{ "other.txt": "2" }], ["build"]],
+    ["main changed it, then something else", [{ "other.txt": "2" }, { "README.md": "2" }], ["build"]],
+    ["main added a file to a folder it listed", [{ "src/new.txt": "2" }], ["build"]],
+    ["main changed it and changed it back", [{ "other.txt": "2" }, { "other.txt": "1" }], []],
+  ] as ReadonlyArray<readonly [string, ReadonlyArray<Files>, ReadonlyArray<string>]>) await t.test(what, async t => {
+    const { commit, git, push, land, printed } = host(t, { ".agents/ci.ts": ci({ build: sh("node check.mjs") }), "other.txt": "1", "src/a.txt": "1",
+      "check.mjs": 'import "./build.mjs"; import fs from "node:fs"; fs.readFileSync("other.txt"); fs.readdirSync("src")' });
+    const base = git("rev-parse", "HEAD"), after = commit({ "app.txt": "two" });
+    assert.deepEqual(await push(after), ["build"]);
+    git("checkout", "-q", "--detach", base);
+    for (const files of onMain) commit(files);
+    const [queue, main] = await land(commit({ "app.txt": "two" }), { after });
+    assert.deepEqual([queue, main], [runs, ["deploy two"]], printed());
+  });
 });
 
 test("beside another build in the same folder: it builds", e2e, async t => {
