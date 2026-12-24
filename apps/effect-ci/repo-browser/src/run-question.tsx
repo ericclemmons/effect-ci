@@ -27,15 +27,17 @@ function Command({ command }: { command: string }) {
 /** What the run asks a person, at the top of its page: the question, its summary, and how to answer.
  * `RunView.questions` has every question of the run, from its events; one with `answeredAt` was answered.
  * An answer takes the buttons' place in a row as high, so the next question's buttons never move under a click meant for this one. */
-export function Question({ id, view, question, titled }: { id: string; view: RunView; question: RunQuestion; /** The page's headline has its title. */ titled: boolean }) {
-  const [command, setCommand] = useState(""), [sending, setSending] = useState(false), [failed, setFailed] = useState<string>();
+export function Question({ id, view, question, refresh, titled }: { id: string; view: RunView; question: RunQuestion; /** Reads the run's events again. */ refresh: () => Promise<void>; /** The page's headline has its title. */ titled: boolean }) {
+  const [command, setCommand] = useState(""), [sending, setSending] = useState(false), [failed, setFailed] = useState<string>(), [taken, setTaken] = useState<string>();
   const open = question.answeredAt === undefined && !view.over, person = signedIn();
   useEffect(() => { void answerLine(id, view, question).then(setCommand); }, [id, view.commit, view.branch, view.queue, question.requestId]);
   const answer = async (decision: "approved" | "rejected") => {
     setSending(true);
     setFailed(undefined);
     const why = await send(question.url, decision);
-    // Once the run has it, its events say who answered.
+    if (!why) setTaken(`You ${decision} this; the run ended before it used the answer`);
+    // The run's events say who answered, whatever came back: a lost reply doesn't mean a lost answer.
+    await refresh();
     if (why) { setFailed(why); setSending(false); }
   };
   return (
@@ -48,7 +50,7 @@ export function Question({ id, view, question, titled }: { id: string; view: Run
           <button type="button" disabled={sending} onClick={() => void answer("rejected")}>{question.rejectLabel ?? "Reject"}</button>
         </>}
         {open ? <span className="run-mute">{person && "or "}<Command command={command} /></span>
-          : <span>{question.answer ?? (question.answeredAt === undefined ? "Nobody answered" : "Answered")}</span>}
+          : <span>{question.answer ?? (question.answeredAt === undefined ? taken ?? "Nobody answered" : "Answered")}</span>}
       </div>
       {open && failed && <p role="alert">{failed}</p>}
     </section>

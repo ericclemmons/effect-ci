@@ -93,7 +93,7 @@ export function RunPage({ id, namespace }: { id: string; namespace: string }) {
   return <Run {...{ id, namespace }} {...useRunEvents(id)} />;
 }
 
-export function Run({ id, namespace, events, missing, ahead }: { id: string; namespace: string } & RunEvents) {
+export function Run({ id, namespace, events, missing, ahead, refresh }: { id: string; namespace: string; refresh: () => Promise<void> } & RunEvents) {
   const [now, setNow] = useState(Date.now);
   const view = runView(id, events, now + ahead, window.location.origin);
   const { state, title, repo, commit, branch, steps, errors, questions } = view;
@@ -133,7 +133,7 @@ export function Run({ id, namespace, events, missing, ahead }: { id: string; nam
           {view.start !== undefined && <span title={new Date(view.start).toLocaleString()}>{ago(view.start, Date.now() + ahead)}</span>}
           {view.newer && repo && <span>now <a className="run-code" href={repoHref(repo, `&commit=${view.newer}`)}>{view.newer.slice(0, 7)}</a></span>}
         </div>
-        {questions.map(question => <Question key={question.requestId} {...{ id, view, question }} titled={question === waiting && state === "waiting"} />)}
+        {questions.map(question => <Question key={question.requestId} {...{ id, view, question, refresh }} titled={question === waiting && state === "waiting"} />)}
         {errors.length > 0 && (
           <section className="run-error" data-effect-ci="error">
             {errors.map(({ steps, where, message, code }, index) => (
