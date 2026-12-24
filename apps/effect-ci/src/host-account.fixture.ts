@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list" | "ci"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string; project?: import("../host-project.ts").HostProject; computer?: string; fail?: string;
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list" | "ci"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "earlier rule" | "cached" | "lost image" | "other">; stopAfter?: string; project?: import("../host-project.ts").HostProject; computer?: string; fail?: string;
   /** The project's files from now on, as its commit; how many runs are in progress, and the step that one waiting for approval did. */
   files?: Record<string, string>; running?: number | "unreadable"; waiting?: string;
   /** The projects that have pushed to the host. */
@@ -78,6 +78,17 @@ const theirs = {
   images: () => { kept.registry[`${account}/${name}-ci-images`] = ["latest"]; },
   // What this host's runs leave behind.
   runs: () => { kept.registry[`${account}/${name}-ci-images`] = ["built"]; const [{ id }] = listAt(`${A}/containers/applications`)!; add(`${A}/containers/snapshots`, { id: newId(), application_id: id }); },
+  // Its setup was from before the bucket's rule named the host.
+  "earlier rule": () => { for (const rule of kept[`${A}/r2/buckets/${name}-cache/lifecycle`].rules) rule.id = "expire-1-day"; },
+  // The host's checks filled its task cache.
+  cached: () => { kept[`${A}/r2/buckets/${name}-cache/objects`] = [{ key: "ns/a" }, { key: "ns/b" }]; },
+  // An earlier version of the host's Worker started Containers from the first: its record lost it. Nothing says whose the second is.
+  "lost image": () => {
+    const at = `${A}/workers/scripts/${name}/versions`, [lost, unclear] = ["0123456789ab", "ba9876543210"].map(content => `effectci-image-${content}-${name}-abcdefgh2345`);
+    kept.registry[`${account}/${lost}`] = ["one", "two"]; kept.registry[`${account}/${unclear}`] = ["one"];
+    kept[at].items.push({ id: "earlier", number: 1 });
+    kept[`${at}/earlier`] = { id: "earlier", number: 1, resources: { script_runtime: { containers: [{ images: { image: `registry.cloudflare.com/${account}/${lost}@sha256:${"a".repeat(64)}` } }] } } };
+  },
   // Names a host called this doesn't use, or an earlier host's that is in no state.
   other: () => { kept.registry[`${account}/effectci-workspace-${name}-abcdefgh2345`] = ["old"]; add(`${A}/containers/snapshots`, { id: newId(), application_id: "someone" }); add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
 };
@@ -188,6 +199,8 @@ const write = async (method: string, path: string, request: Request): Promise<Re
   changes.push(`${method} ${path.replace(A, "").replace("/client/v4", "")}${body?.name ? ` (${body.name})` : ""}`);
   if (method === "DELETE") {
     if (!last) return Response.json({ success: false, errors: [{ code: 1000, message: "a delete without an id" }] }, { status: 400 });
+    if (path.endsWith("/objects")) { const keys = await request.json() as string[]; kept[path] = kept[path].filter(({ key }: { key: string }) => !keys.includes(key)); return ok(keys.map(key => ({ key }))); }
+    if (list.endsWith("/r2/buckets") && kept[`${path}/objects`]?.length) return Response.json({ success: false, errors: [{ code: 10008, message: "The bucket you tried to delete is not empty" }] }, { status: 409 });
     if (list.endsWith("/r2/buckets")) { drop(path); return ok({ id: last }); }
     delete kept[path];
     const items = listAt(list), index = items?.findIndex(each => each.id === last || each.name === last) ?? -1;

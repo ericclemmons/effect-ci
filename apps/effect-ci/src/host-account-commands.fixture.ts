@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -17,8 +17,14 @@ export const account = (t: TestContext) => {
     assert.equal(done.status, 0, done.stderr);
     return JSON.parse(done.stdout.trim().split("\n").at(-1)!) as Said;
   };
+  /** The record as an earlier version of setup left it. */
+  const earlier = (fqn: string, change: (row: any) => void) => {
+    const file = join(directory, "config/effect-ci/alchemy/state/EffectCI/shop", `${fqn}.json`), row = JSON.parse(readFileSync(file, "utf8"));
+    change(row);
+    writeFileSync(file, JSON.stringify(row));
+  };
   // By hand, on Cloudflare: the state still has it all.
-  return { run, empty: () => rmSync(join(directory, "account.json"), { force: true }), forget: () => rmSync(join(directory, "config"), { recursive: true, force: true }) };
+  return { run, earlier, empty: () => rmSync(join(directory, "account.json"), { force: true }), forget: () => rmSync(join(directory, "config"), { recursive: true, force: true }) };
 };
 
 /** What setup makes for a host called `shop`, as setup and teardown name it. */

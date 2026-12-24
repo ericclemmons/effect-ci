@@ -952,8 +952,8 @@ Worker, its Durable Objects and container application, both Workflows, the push
 event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. Its Container images and snapshots go too:
-those of the container application in the record, and the images its runs built
-(`<worker>-ci-images`). Afterwards teardown looks at the account again. It says
+those of the container application in the record, those an earlier version of its
+Worker ran on, and the images its runs built (`<worker>-ci-images`). Afterwards teardown looks at the account again. It says
 "Removed" only when nothing by the host's names is left. Otherwise it lists what
 is, and what each can still do or cost. If it stops half way, run it again: it
 goes on from there. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`

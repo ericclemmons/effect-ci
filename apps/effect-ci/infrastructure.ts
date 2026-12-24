@@ -30,8 +30,8 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
-import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
+import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, mayEmptyBucket, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
+import { appChanged, cacheRules, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, workerImages, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { secretForm, secretPrefix } from "./src/stored-secrets.ts"
@@ -545,8 +545,8 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
   if (options.confirm && proven.length && !options.apps) throw Error([`Nothing was deleted. Host ${host} deployed ${proven.length === 1 ? "this live site" : "these live sites"}:`,
     ...appLines(proven), "Say what happens to them:", `  ci teardown${flagsFor(host)} --yes --apps         # delete them too`, `  ci teardown${flagsFor(host)} --yes --keep-apps    # keep them live`].join("\n"))
   if (options.confirm && projects?.some(name => name !== project?.repository)) console.error(`These projects lose host ${host}: ${projects.join(", ")}`)
-  const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? await workerContainers(login, host) : []]) }
-  const unrecorded = record.containers.filter(({ id }) => !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
+  const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? [...await workerContainers(login, host), ...await workerImages(login, host, recorded)] : []]) }
+  const unrecorded = record.containers.filter(({ id }) => id !== "" && !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
   const others = await otherThings(login, host, record)
   // Two things setup doesn't make itself are found through the state: snapshots, by the ids of the Container applications it
   // holds, and images, by the repositories those applications and the host's runs push to. They outlive the applications,
@@ -557,7 +557,8 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
   const images = async () => (await registryCatalog(credential)).filter(repository => held.has(repository))
   const repositories = await images(), snapshots = await snapshotsOf(target, ids)
   const program = Effect.gen(function* () {
-    const destroyPlan = Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" }), plan = yield* destroyPlan
+    const destroyPlan = Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" }), first = yield* destroyPlan
+    const plan = options.confirm && (yield* mayEmptyBucket(first, `${host}-cache`, () => cacheRules(login, host))) ? yield* destroyPlan : first
     // Actions (lookups, the agent env file) have nothing to delete: destroy only forgets their record.
     const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
       ...plan.actions.map(action => ({ action: "forget", resource: action.fqn })),

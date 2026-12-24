@@ -87,6 +87,23 @@ export const keepTeardown = (plan: Pick<StackPlan, "stack" | "context">, teardow
 /** Keeps which project a new host's setup runs for, or forgets it. */
 export const keepStartedBy = (plan: Pick<StackPlan, "stack" | "context">, project: string | undefined) => keep(plan, startedByAt, project)
 
+/** A host set up before `TaskCache` had `forceDestroy` has a record that doesn't let Alchemy empty the bucket, and R2 deletes no full one.
+ * Only for a teardown that has shown the bucket is the host's, and only when the bucket still has the rule the record has: such a record's rule
+ * may name no host, and then the Worker's binding, a name, was all that showed it. True when the record changed: plan again. */
+export const mayEmptyBucket = (plan: Pick<StackPlan, "stack" | "context">, bucket: string, rulesNow: () => Promise<ReadonlyArray<string>>) => Effect.gen(function* () {
+  const state: StateService = yield* Effect.flatten(State), at = { stack: plan.stack.name, stage: plan.stack.stage, fqn: "TaskCache" }
+  const row = yield* state.get(at)
+  if (!row || !("props" in row) || row.props?.forceDestroy === true) return false
+  const { bucketName, lifecycleRules = [] } = (row.attr ?? {}) as { readonly bucketName?: string; readonly lifecycleRules?: ReadonlyArray<{ readonly id?: string }> }
+  // R2 gives every new bucket a rule of its own: only setup's counts.
+  const recorded = lifecycleRules.flatMap(({ id }) => id !== undefined && `${id}-`.startsWith(rulePrefix) ? [id] : [])
+  if (bucketName !== bucket || !recorded.length) return false
+  const now = yield* Effect.promise(rulesNow)
+  if (!recorded.some(id => now.includes(id))) return false
+  yield* state.set({ ...at, value: { ...row, props: { ...row.props, forceDestroy: true } } })
+  return true
+}).pipe(Effect.provide(plan.context))
+
 /** What `plan`'s store has recorded for its host. */
 export const hostRecord = (plan: Pick<StackPlan, "stack" | "context">) => Effect.gen(function* () {
   const state: StateService = yield* Effect.flatten(State), at = { stack: plan.stack.name, stage: plan.stack.stage }
