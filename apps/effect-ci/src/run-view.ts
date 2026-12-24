@@ -54,10 +54,12 @@ export interface RunView {
   readonly repo?: string;
   readonly commit?: string;
   readonly branch?: string;
-  /** It ran in the merge queue: a pass lands it on `branch`, a failure keeps it off. */
+  /** It ran in the merge queue of `branch`. A failure keeps it off; a pass lands it only when its turn comes, which its events don't say. */
   readonly queue?: true;
   /** The newer commit whose run has its checks. */
   readonly newer?: string;
+  /** Something in it goes on, also after a step failed: the clock runs. */
+  readonly live: boolean;
   readonly start?: number;
   /** Its end, or while it runs the time to draw it up to. */
   readonly until: number;
@@ -187,14 +189,18 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
   const steps = folded.take().steps.map(step => stepView(step, ends.get(step.id), until,
     [...questions.values()].flatMap(({ stepId, askedAt, answeredAt }) => stepId === step.id ? [{ start: askedAt, ...(answeredAt === undefined ? {} : { end: answeredAt }) }] : [])));
   const failed = steps.filter(step => step.status === "failed" && !step.optional);
+  // The run's own word on each check, as the lists read it (commit-checks.ts).
+  const nodes = (last?.output as { readonly nodes?: ReadonlyArray<{ readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown; readonly replacedBy?: { readonly commit?: string } }> } | undefined)?.nodes ?? [];
+  const names = failed.length ? failed.map(({ id }) => id)
+    : nodes.flatMap(({ id, status, optional, replacedBy }) => optional !== true && !replacedBy && /^(?:errored|failed|terminated)$/.test(String(status)) ? [String(id)] : []);
   const newer = last?.type === "workflow_errored" ? supersededBy(last.error?.message)
-    : (last?.output as { readonly nodes?: ReadonlyArray<{ readonly replacedBy?: { readonly commit?: string } }> } | undefined)?.nodes?.find(node => node.replacedBy)?.replacedBy?.commit;
+    : nodes.find(node => node.replacedBy)?.replacedBy?.commit;
   const broke = last?.type === "workflow_errored" && !newer;
-  const state = !events.length ? "starting" : last?.type === "workflow_terminated" ? "stopped" : failed.length || broke ? "failed" : over && newer ? "superseded" : over ? "passed"
+  const state = !events.length ? "starting" : last?.type === "workflow_terminated" ? "stopped" : names.length || broke ? "failed" : over && newer ? "superseded" : over ? "passed"
     : waits ? "waiting" : "running";
   const waiting = [...questions.values()].filter(({ answeredAt }) => answeredAt === undefined);
   const reused = steps.filter(({ status }) => status === "reused").length;
-  const names = failed.map(({ id }) => id), rejected = failed.length > 0 && failed.every(({ id }) => ends.get(id)?.rejected);
+  const rejected = failed.length > 0 && failed.every(({ id }) => ends.get(id)?.rejected);
   const title = state === "failed" ? names.length ? `${list(names)} ${rejected ? "rejected" : "failed"}` : "The run failed"
     : state === "stopped" ? "Stopped" : state === "superseded" ? "A newer commit took over"
     : state === "waiting" ? `Waiting: ${waiting[0]?.title ?? "for a person"}`
@@ -205,7 +211,7 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
     : broke && typeof message === "string" ? [{ steps: [], ...placed(runError(message)) }] : [];
   const queue = (params.queue as { readonly base?: unknown } | undefined)?.base, ref = text(params.ref);
   const branch = text(queue) ?? ref?.replace(/^refs\/heads\//, ""), repo = /\/([^/]+?)(?:\.git)?$/.exec(text(params.repository) ?? "")?.[1], commit = text(params.revision);
-  return { state, title, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),
+  return { state, title, live: events.length > 0 && !over && !waits, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),
     ...(start === undefined ? {} : { start }), until, steps, errors: together(errors), questions: [...questions.values()] };
 };
 

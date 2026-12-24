@@ -28,6 +28,14 @@ test("a failed run's page says what failed, where and why, and what it reused", 
   assert.deepEqual([lint?.status, lint?.output?.[0], lint?.command], ["failed", "$ pnpm lint", "ci run lint"]);
 });
 
+test("the page never says more than the run's events: a pass in the queue may not land, a failed run may still go on, a failed node is no pass", () => {
+  const events = failedRun("lint", "main", typeError), at = started + 60_000;
+  const going = runView("run-1", events.slice(0, -1), at);
+  assert.deepEqual([going.state, going.live, runView("run-1", events, at).live], ["failed", true, false]);
+  const ended = (nodes: ReadonlyArray<object>) => runView("run-1", [...events.slice(0, 2), { type: "workflow_completed", timestamp: at, output: { nodes } }], at);
+  assert.deepEqual([ended([{ id: "lint", status: "errored" }]).title, ended([{ id: "lint", status: "errored", optional: true }]).title], ["lint failed", "Passed"]);
+});
+
 test("the run page shows what a repository wrote as text, never as markup", async () => {
   const require = createRequire(import.meta.url), plugin = await realpath(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url));
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }));

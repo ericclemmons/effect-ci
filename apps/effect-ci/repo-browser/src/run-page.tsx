@@ -87,7 +87,7 @@ export function Run({ id, namespace, events, missing, ahead }: { id: string; nam
   const [now, setNow] = useState(Date.now);
   const view = runView(id, events, now + ahead, window.location.origin);
   const { state, title, repo, commit, branch, steps, errors, questions } = view;
-  const live = !missing && (state === "running" || state === "starting");
+  const live = !missing && (view.live || state === "starting");
   useEffect(() => {
     if (!live) return;
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -104,7 +104,7 @@ export function Run({ id, namespace, events, missing, ahead }: { id: string; nam
   const from = view.start ?? 0, total = Math.max(1000, view.until - from), cloudflare = dashboard(id);
   const waiting = questions.find(({ answeredAt }) => answeredAt === undefined);
   const count = (status: StepView["status"]) => steps.filter(step => step.status === status).length;
-  const landing = view.queue ? state === "passed" ? ", landed" : state === "failed" ? ", refused" : "" : "";
+  const landing = !view.queue ? "" : state === "failed" ? ", refused" : ", in its queue";
   return (
     <div className="run">
       <header>
