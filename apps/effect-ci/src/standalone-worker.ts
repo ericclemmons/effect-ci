@@ -6,7 +6,8 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import type { CheckEnd } from "./run-events.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
@@ -309,7 +310,7 @@ async function route(request: Request, environment: Environment, context: Execut
       return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
-    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
+    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL);
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
@@ -337,7 +338,7 @@ async function route(request: Request, environment: Environment, context: Execut
     // Each commit's run and checks, for the repository browser's commit list (commit-checks.ts).
     if (path === "/api/checks" && request.method === "GET") {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
-      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports));
+      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports), repos => imageStore(context.exports).latestRuns(repos));
     }
     // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
     if (isRepoBrowserRoute(path)) {
@@ -1192,6 +1193,9 @@ export class EffectCIWorkflow extends RunWorkflow {
       // Beside the steps before the plan, not after them.
       plannedAhead.set(event.instanceId, planAhead(environment, event.payload));
       const on = artifactsRepoName(environment, event.payload.repository), { ref } = event.payload;
+      // For the repository list only: no run waits for it, or fails with it.
+      if (on) this.ctx.waitUntil(Promise.resolve().then(() => imageStore(this.ctx.exports).startedRun(on, event.instanceId, event.timestamp.getTime()))
+        .catch(error => console.warn("[runs] start not recorded", String(error))));
       if (on && ref && ref === await defaultRef(environment, event.payload)) {
         main = ref;
         // Any run there, by hand or on a schedule too, may ship. `startLandedRun` already said so for its own.

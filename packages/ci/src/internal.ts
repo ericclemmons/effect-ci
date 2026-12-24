@@ -35,6 +35,8 @@ import type { FailedCheck } from "./plan-checks.ts"
 import type { Services } from "./provided.ts"
 export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
+import { answerCommand, type Asked } from "./answer-command.ts"
+export { answerCommand, type Asked } from "./answer-command.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 import { onHost } from "./step-environment.ts"
@@ -217,22 +219,9 @@ export const undoVariable = "EFFECT_CI_UNDO"
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
 
-const shellWord = (value: string) => /^[A-Za-z0-9_][\w./:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-
 /** The one question a command answers: this request, of this run. Another run of the same commit may ask the same, or something else. */
 export const questionCode = (run: string, requestId: string): string => createHash("sha256").update(`${run}\n${requestId}`).digest("hex").slice(0, 6)
 
-/** What `ci approve` answers a waiting question by. */
-export interface Asked {
-  readonly commit: string
-  /** Unless it is the protected branch, where `ci approve` looks first. */
-  readonly branch?: string
-  /** Its `questionCode`. */
-  readonly code: string
-}
-/** The command that passes on a person's answer. It is there to be copied into a shell. */
-export const answerCommand = (answer: "approve" | "reject", { commit, branch, code }: Asked): string =>
-  `ci ${answer} ${commit.slice(0, 7)}.${code}${branch === undefined ? "" : ` --branch ${shellWord(branch)}`}`
 /** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their answer. */
 export const answerLines = (asked: Asked): ReadonlyArray<string> => [
   "🤖 A person decides: ask them, and don't answer for them.",

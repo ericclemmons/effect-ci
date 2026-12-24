@@ -2,7 +2,8 @@
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
 import { supersededBy } from "./superseded.ts";
 import { artifactsRunId, queueRunId, queueRunKey, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
-import type { CheckEnd } from "./standalone-program.ts";
+import type { LatestRun } from "./host-object.ts";
+import type { CheckEnd } from "./run-events.ts";
 
 export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced" | "superseded";
 
@@ -79,12 +80,25 @@ export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: s
   return Object.fromEntries(entries.filter(entry => entry !== undefined));
 };
 
-/** `GET /api/checks?repo=<name>&commits=<sha>,<sha>`: at most 100 full commit hashes. */
-export const checksRoute = async (request: Request, workflow: () => Workflow, index: () => RunIndex): Promise<Response> => {
-  const url = new URL(request.url);
+/** Each repository's newest run and how it went: one read of the host's Object, and each run's own status. */
+export const latestChecks = async (workflow: Workflow, latest: Readonly<Record<string, LatestRun>>) => {
+  const entries = await Promise.all(Object.entries(latest).map(async ([repo, { run, at }]) => {
+    try { return [repo, { run, at, status: commitChecks(run, await (await workflow.get(run)).status()).status }] as const; }
+    catch { return undefined; } // Its record is gone.
+  }));
+  return Object.fromEntries(entries.filter(entry => entry !== undefined));
+};
+
+const repoName = /^[A-Za-z0-9._-]{1,100}$/;
+/** `GET /api/checks?repo=<name>&commits=<sha>,<sha>`: at most 100 full commit hashes. `?repos=<name>,<name>`: the newest run of each. */
+export const checksRoute = async (request: Request, workflow: () => Workflow, index: () => RunIndex,
+  latestRuns: (repos: ReadonlyArray<string>) => Promise<Readonly<Record<string, LatestRun>>>): Promise<Response> => {
+  const url = new URL(request.url), repos = url.searchParams.get("repos")?.split(",");
+  if (repos) return repos.length > 100 || !repos.every(repo => repoName.test(repo)) ? new Response("Pass ?repos=<name>,<name> (at most 100)\n", { status: 400 })
+    : Response.json({ repos: await latestChecks(workflow(), await latestRuns(repos)) }, { headers: { "cache-control": "no-store" } });
   const repo = url.searchParams.get("repo") ?? "";
   const commits = (url.searchParams.get("commits") ?? "").split(",").filter(Boolean);
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo) || commits.length > 100 || !commits.every(commit => /^[0-9a-f]{40,64}$/.test(commit)))
+  if (!repoName.test(repo) || commits.length > 100 || !commits.every(commit => /^[0-9a-f]{40,64}$/.test(commit)))
     return new Response("Pass ?repo=<name>&commits=<sha>,<sha> (at most 100)\n", { status: 400 });
   return Response.json({ commits: await commitsChecks(workflow(), index(), repo, commits) }, { headers: { "cache-control": "no-store" } });
 };
