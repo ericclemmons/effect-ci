@@ -40,12 +40,13 @@ const mistakes: OxlintConfig["rules"] = {
   "typescript/return-await": ["error", "error-handling-correctness-only"],
   "typescript/no-extra-non-null-assertion": "error",
   "eslint/no-dupe-keys": "error",
+  "eslint/no-unused-vars": ["error", { args: "none", ignoreRestSiblings: true, varsIgnorePattern: "^_" }],
   "eslint/no-unsafe-optional-chaining": "error",
 }
 
 export default defineConfig({
   options: { typeAware: true },
-  plugins: ["effecttsgo", "typescript"],
+  plugins: ["effecttsgo", "typescript", "eslint"],
   jsPlugins: ["./scripts/lint/no-throw.js"],
   categories: { correctness: "off" },
   rules: { ...rules, ...mistakes },

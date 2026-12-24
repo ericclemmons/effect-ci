@@ -55,12 +55,6 @@ const built = async (files: Record<string, string>, base?: IdentifiedImage): Pro
   assert.ok("key" in result, JSON.stringify(result));
   return result;
 };
-const edit = (path: string, change: (manifest: any) => void) => {
-  const files = project();
-  const manifest = JSON.parse(files[path]!);
-  change(manifest);
-  return { ...files, [path]: JSON.stringify(manifest) };
-};
 
 test("the key is the root's lockfile and tool files, read with the commit and its root folder", async () => {
   const { key } = await built(project());

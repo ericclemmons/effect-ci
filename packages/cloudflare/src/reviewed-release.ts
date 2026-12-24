@@ -361,7 +361,7 @@ export async function runReviewedRelease(options: {
       deployment: completed.deployment,
       evidenceSource: "closed-client-http-cohort" as const,
     };
-  } catch (error) {
+  } catch {
     if (committing)
       throw Error(
         "Release completion needs reconciliation; do not retry or roll back a possibly committed release",

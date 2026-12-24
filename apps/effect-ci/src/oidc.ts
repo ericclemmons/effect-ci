@@ -4,7 +4,7 @@ import type { WorkflowParameters } from "../../../packages/github-cloudflare/src
 import { DurableObject } from "cloudflare:workers"
 import { credentialBroker, type Env } from "@effect-ci/cloudflare-oidc"
 import { authorize, type Policy } from "@effect-ci/cloudflare-oidc/auth"
-import { allowedOwner, enableRepository, type OidcEnvironment, type RepositoryIdentity, type RepositoryRegistry } from "./oidc-repositories.ts"
+import { allowedOwner, enableRepository, type OidcEnvironment, type RepositoryIdentity } from "./oidc-repositories.ts"
 
 export { TokenLease } from "@effect-ci/cloudflare-oidc"
 

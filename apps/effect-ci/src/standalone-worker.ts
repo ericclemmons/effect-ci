@@ -8,7 +8,7 @@ import { accessIdentity, verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
 import type { CheckEnd } from "./run-events.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import { createHash } from "node:crypto";
@@ -163,8 +163,6 @@ const hostImage = async (environment: Environment): Promise<string | undefined> 
   return image === managedImage ? image : (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
     .getByName("image-identity").getImageIdentity({ image }).catch(() => undefined);
 };
-const hex = async (value: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))]
-  .map(byte => byte.toString(16).padStart(2, "0")).join("");
 
 const hostLandedRun = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<boolean> => {
   // A person may get into its machine: it is never the branch's own run, whatever commit it names.

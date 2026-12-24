@@ -323,7 +323,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
 });
 
 test("a landing's dependency image is built by the run the host creates for it, and the next landing's check starts from it", async t => {
-  const { repo, push, created, runCreated, digest, baked, is } = host(t), { commit } = repo("app");
+  const { repo, push, created, runCreated, digest, baked } = host(t), { commit } = repo("app");
   const project: Files = { ...main, "package.json": "{}", ".node-version": "26.13.0\n", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   for (const [label, slot] of [[undefined, "app"], ["image-0123456789ab", `app#${path}`]] as const) {
     created.length = 0;

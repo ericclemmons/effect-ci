@@ -11,7 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 import { checkFailure } from "./check-failure.ts";
 import type { CheckEnd } from "./run-events.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
-import { hostSteps, type HostStep } from "./run-steps.ts";
+import { hostSteps } from "./run-steps.ts";
 import { opensToSsh, sshCommand, sshRefusal, sshShell, waitForSsh, writeSshShell, type SshRequest, type SshSays } from "./ssh.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { approvalHoldMs } from "../../../packages/cloudflare/src/approval-hold.ts";

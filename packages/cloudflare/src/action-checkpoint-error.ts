@@ -1,4 +1,3 @@
-import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 
 /** A native checkpoint acknowledgement is not evidence that its body did nothing. */

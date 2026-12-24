@@ -18,7 +18,6 @@ import {
   approvalAnswer,
   approvalEventType,
   approvalToken,
-  detailsUrl,
   runPageUrl,
   type GitHubWorkflowParameters,
   type WorkerEnvironment,
@@ -466,7 +465,7 @@ export const workflowEntrypoint = <A>(
             slackRefusing = result.slackThrottled ?? (result.slackMessageTs ? false : slackRefusing)
             return result
           }
-          catch (error) {
+          catch {
             if (!observational) presentationBlocked = true
             if (required && !observational) throw new NotificationDeliveryUnavailable()
             // This receipt is observational, not approval or business authority.

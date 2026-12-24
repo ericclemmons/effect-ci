@@ -2307,7 +2307,6 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
   let environmentFingerprint: string | undefined
-  let identityName = ""
   let cache: WorkspaceContainerStub | undefined
   let cachePolicy = options.cache === false ? undefined : options.cache
   // An image provides the environment: the runner names one, and no workspace
@@ -2400,7 +2399,6 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // Never reopen its alias-only namespace after this policy upgrade.
             if (identity?.startsWith("cache:v3:")) {
               cache = options.binding.getByName(identity) as unknown as WorkspaceContainerStub
-              identityName = identity
             }
           }
           if (!snapshotEveryAction) saveEnvironment = sourceFirst && cache !== undefined

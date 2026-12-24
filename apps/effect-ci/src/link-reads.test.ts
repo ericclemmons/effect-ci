@@ -270,10 +270,10 @@ test("a check that moves, deletes, links and changes the rights of files is reus
 })
 
 // A project's own image, or its setup, may put files into the checkout that no commit has.
-for (const [name, script, install] of [
-  ["moves", `fs.renameSync("made.json", "used.json")`, "true"],
-  ["moves away and back", `fs.renameSync("made.json", "used.json"); fs.copyFileSync("used.json", "read.json"); fs.renameSync("used.json", "made.json"); fs.renameSync("read.json", "used.json")`, "true"],
-  ["hard-links", `fs.linkSync("made.json", "used.json")`, "true"],
+for (const [name, script] of [
+  ["moves", `fs.renameSync("made.json", "used.json")`],
+  ["moves away and back", `fs.renameSync("made.json", "used.json"); fs.copyFileSync("used.json", "read.json"); fs.renameSync("used.json", "made.json"); fs.renameSync("read.json", "used.json")`],
+  ["hard-links", `fs.linkSync("made.json", "used.json")`],
 ] as const) test(`a file from the install that a check ${name} is what the install read`, skip, async t => {
   const { first, commit, queue } = project(t, { ...base, ".gitignore": "node_modules\n.effect-ci\n*.json\n!config/*.json\n!package.json\n", "build.mjs": `import fs from "node:fs"; fs.writeFileSync("made.json", fs.readFileSync("config/limits.json"))`,
     "a.test.mjs": `import fs from "node:fs"; ${script}; if (fs.readFileSync("used.json", "utf8").includes("bad")) process.exit(1)` }, "node build.mjs")
