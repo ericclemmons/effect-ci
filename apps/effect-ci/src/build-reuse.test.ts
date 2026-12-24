@@ -13,6 +13,7 @@ import { broughtPath } from "@effect-ci/ci/kept-build";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { dispatchArtifactsPush, rebased, startLandedRun, startQueueRun } from "./artifacts-push.ts";
+import { runEnvironment } from "./deploy-credentials.ts";
 import { run } from "./standalone-run.test-support.ts";
 
 type Files = Readonly<Record<string, string | null>>;
@@ -92,7 +93,7 @@ const host = (t: TestContext, files: Files, values: Readonly<Record<string, stri
     const { failure } = await run(params, { environment, store, object: (kind, id) => kind === "Branch" ? branch(id) : undefined, tracesPlan: true, onApproval: () => { whileAsked(); return "approved"; }, lost: () => { const gone = lost; lost = false; if (gone) machines.clear(); return gone; },
       files: (name, path) => at(name).readFile(path),
       onLaunch: async (launch, options, name) => {
-        const container = machine(params.revision, `${id} ${name}`, { ...await options?.variables?.plain?.(), ...(launch.supersede?.variables?.STAGE ? { STAGE: "placeholder", EFFECT_CI_ENV: "STAGE" } : {}) }), { stepId, command, root, cwd, supersede } = launch, installed = launch.before && await container.execute(launch.before.command);
+        const container = machine(params.revision, `${id} ${name}`, { ...await options?.variables?.plain?.() ?? await runEnvironment({} as never, { instanceId: "", ...params } as never, async () => {}), ...(launch.supersede?.variables?.STAGE ? { STAGE: "placeholder", EFFECT_CI_ENV: "STAGE" } : {}) }), { stepId, command, root, cwd, supersede } = launch, installed = launch.before && await container.execute(launch.before.command);
         if (installed?.exitCode) return installed;
         const result = supersede ? await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {}, ...container }) : await container.execute(command);
         printed.push(`${result.stdout}${result.stderr}`);
@@ -235,6 +236,10 @@ export default CI.on({ MergeQueue: build, Push: ({ branch }) => (branch === "mai
 
 test("a build that uses a variable deploy changes: it builds there", e2e, async t => {
   const reads = `function* () { fs.writeFileSync("stage.txt", settings.stage); ${sh("node build.mjs stage.txt")} }`;
+  // Changed in deploy's own body, a Container of its own could miss it: then the workflow runs whole.
+  const whole = host(t, { ".agents/ci.ts": ci({ before: `settings.stage = "production"`, more: `const settings = { stage: "staging" }`, build: `fs.writeFileSync("stage.txt", settings.stage); ${sh("node build.mjs stage.txt")}` }) });
+  await whole.push(whole.commit({ "app.txt": "two" }));
+  assert.deepEqual((await whole.land(whole.commit()))[1], ["build", "deploy two production"], whole.printed());
   for (const [what, steps] of [
     ["itself", `const build = CI.step("build", ${reads})`],
     ["in a step it uses", `const files = CI.step("files", ${reads})\nconst build = CI.step("build", function* () { yield* files; ${sh("node -e 0")} })`],
