@@ -14,7 +14,7 @@ export const Given = Context.Reference<string | undefined>("@effect-ci/Given", {
 
 /** A body of the project's code, or the workflow's. Innermost: what is provided inside it, the project provides. */
 export const startsBody = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.flatMap(Effect.context<never>(), (context) => Effect.provideService(body, Started, context))
+  Effect.provideServiceEffect(body, Started, Effect.context<never>())
 
 /** They change by themselves, and hold nothing of the project's. */
 const own = new Set<string>([Started.key, "@effect-ci/Asking", "@effect-ci/Together", "@effect-ci/StepServices", "@effect-ci/Looked", ParentSpan.key, Scope.Scope.key])

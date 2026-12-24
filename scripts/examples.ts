@@ -253,7 +253,9 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...queue }, async () => {})
     const landings = async () => landed, subscribe = async () => async () => {}
     const options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
-      ref: on === "queue" ? undefined : ref, ...queue, landings, landed: landings, changes, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }
+      ref: on === "queue" ? undefined : ref, ...queue, landings, landed: landings, changes,
+      // What it reads of these is compared, as on a host.
+      variables: { plain: async () => event, given: async (names) => Object.fromEntries(names.map((name) => [name, secrets[name] ?? null])), seal: branch("seal") }, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }
 
     const containers = new Map<string, ReturnType<typeof start>>()
     const start = () => {

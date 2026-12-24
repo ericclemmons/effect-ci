@@ -200,6 +200,32 @@ export default CI.on({ MergeQueue: staging, Push: ({ branch }) => (branch === "m
   });
 });
 
+test("a build that deploy gives something through Effect: it builds there", e2e, async t => {
+  const ships = sh("node deploy.mjs"), start = `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+import * as Config from "effect/Config"
+import * as ConfigProvider from "effect/ConfigProvider"
+import * as Context from "effect/Context"
+import * as Layer from "effect/Layer"
+import * as fs from "node:fs"
+const Stage = Context.Reference("Stage", { defaultValue: () => "staging" })
+`, from = (stage: string) => `const build = CI.step("build", function* () { fs.writeFileSync("stage.txt", yield* ${stage}); ${sh("node build.mjs stage.txt")} })`;
+  for (const [what, stage, deploy] of [
+    ["around its body", "Stage", `() => Effect.gen(function* () { yield* build; ${ships} }).pipe(Effect.provideService(Stage, "production"))`],
+    ["to the build", "Stage", `function* () { yield* build.pipe(Effect.provideService(Stage, "production")); ${ships} }`],
+    ["as a layer", "Stage", `function* () { yield* build.pipe(Effect.provide(Layer.succeed(Stage, "production"))); ${ships} }`],
+    ["as a ConfigProvider", 'Config.String("STAGE").pipe(Config.withDefault("staging"))', `function* () { yield* build.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ STAGE: "production" }))); ${ships} }`],
+  ] as const) await t.test(what, async t => {
+    const { commit, push, land, printed } = host(t, { ".agents/ci.ts": `${start}${from(stage)}
+const deploy = CI.step("deploy", ${deploy})
+export default CI.on({ MergeQueue: build, Push: ({ branch }) => (branch === "main" ? deploy : build) })
+` });
+    assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
+    assert.deepEqual((await land(commit()))[1], ["build", "deploy two production"], printed());
+    assert.match(printed(), /ran, it is given its own /);
+  });
+});
+
 test("the commit id in a build: built again, and it says why", e2e, async t => {
   const { commit, push, land, printed } = host(t, { "commit.mjs": `import "./build.mjs"; import fs from "node:fs"; fs.writeFileSync("dist/commit", fs.readFileSync(".git/HEAD"))`, ".agents/ci.ts": ci({ build: sh("node commit.mjs") }) });
   assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
@@ -315,6 +341,8 @@ test("the CLI uses a brought build only where nothing happened before it", { tim
     git("init", "-q", "-b", "main"); git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c");
     const path = join(folder, "brought"), pack = { version: 1, files: [["dist/app.txt", 0o644, 7]], gone: [], empty: [], returned: JSON.stringify([["build", null]]) };
     writeFileSync(path, `${JSON.stringify(pack)}\nbrought`);
+    // What is written less than 50 ms before the CLI starts counts as changed: file systems' clocks are a little behind.
+    execFileSync("sleep", ["0.2"]);
     const { EFFECT_CI_TRACED: _, ...env } = process.env;
     const { stdout, stderr, status } = spawnSync("node", [cli, "run", "--step=deploy", "--needs=build", "--format=text"], { cwd: directory, encoding: "utf8", env: { ...env, CI: "true", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOST_CHECK: "1", EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main", GITHUB_REF_NAME: "main",
       EFFECT_CI_BROUGHT: JSON.stringify({ id: "build", path, said }) } });
