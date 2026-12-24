@@ -81,6 +81,8 @@ export interface WorkerEnvironment extends SlackApprovalEnvironment {
   readonly EFFECT_CI?: Workflow<WorkflowParameters>
   readonly EFFECT_CI_API_TOKEN?: string
   readonly EFFECT_CI_DETAILS_URL?: string
+  /** The host's own page of a run, when it has one: links go there instead of to `EFFECT_CI_DETAILS_URL`. */
+  readonly EFFECT_CI_RUN_URL?: string
   readonly EFFECT_CI_PUBLIC_URL?: string
   readonly DISCORD_WEBHOOK_URL?: string
   readonly SLACK_WEBHOOK_URL?: string
@@ -178,6 +180,10 @@ const credentials = (environment: WorkerEnvironment): GitHub.GitHubAppCredential
 
 export const detailsUrl = (template: string | undefined, instanceId: string) =>
   template?.replaceAll("{id}", encodeURIComponent(instanceId))
+
+/** Where a person sees a run: the host's own page, else Cloudflare's dashboard. */
+export const runPageUrl = (environment: Pick<WorkerEnvironment, "EFFECT_CI_RUN_URL" | "EFFECT_CI_DETAILS_URL">, instanceId: string) =>
+  detailsUrl(environment.EFFECT_CI_RUN_URL || environment.EFFECT_CI_DETAILS_URL, instanceId)
 
 const hex = (value: ArrayBuffer): string => Array.from(new Uint8Array(value))
   .map((byte) => byte.toString(16).padStart(2, "0"))
@@ -639,9 +645,9 @@ export const worker = (options: WorkerOptions = {}) => {
         }
 
         if (request.method === "GET") {
-          const dashboard = detailsUrl(environment.EFFECT_CI_DETAILS_URL, instanceId)
+          const page = runPageUrl(environment, instanceId)
 
-          return dashboard ? new Response(null, { status: 302, headers: { location: dashboard, "referrer-policy": "no-referrer", "cache-control": "no-store" } }) : new Response("Use the approval buttons in Slack. Workflow dashboard URL is not configured.", { status: 503 })
+          return page ? new Response(null, { status: 302, headers: { location: page, "referrer-policy": "no-referrer", "cache-control": "no-store" } }) : new Response("Use the approval buttons in Slack. Workflow dashboard URL is not configured.", { status: 503 })
         }
         if (request.method === "POST") {
           return resolveApproval(
@@ -731,7 +737,7 @@ export const worker = (options: WorkerOptions = {}) => {
           return { accepted: false, reason: "workflow not enrolled" }
         }
         const selectedWorkflow = selection?.workflow ?? workflow
-        const checkDetailsUrl = selection?.detailsUrl ?? detailsUrl(environment.EFFECT_CI_DETAILS_URL, deliveryId)
+        const checkDetailsUrl = selection?.detailsUrl ?? runPageUrl(environment, deliveryId)
         if (checkDetailsUrl) assertDetailsUrl(checkDetailsUrl)
         if (await existingInstance(selectedWorkflow, deliveryId)) {
           return { accepted: true, duplicate: true, instanceId: deliveryId }
@@ -777,7 +783,7 @@ export const worker = (options: WorkerOptions = {}) => {
       const startAdditional = async (run: GitHubAdditionalRun) => {
         const instanceId = additionalRunId(deliveryId, run.key)
         if (await existingInstance(run.workflow, instanceId)) return { key: run.key, accepted: true, duplicate: true, instanceId }
-        const checkDetailsUrl = run.detailsUrl ?? detailsUrl(environment.EFFECT_CI_DETAILS_URL, instanceId)
+        const checkDetailsUrl = run.detailsUrl ?? runPageUrl(environment, instanceId)
         if (checkDetailsUrl) assertDetailsUrl(checkDetailsUrl)
         const installation = await token()
         const check = await github.createCheck({

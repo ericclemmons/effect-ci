@@ -116,6 +116,7 @@ const internalEnvironment = {
   EFFECT_CI_LIVE_IMAGES: "set by infrastructure.ts prepareDeployment for its own stack: the images the live host has",
   EFFECT_CI_RUNS_IN_PROGRESS: "set by infrastructure.ts prepareDeployment for its own stack: 0 when no run may start one of the images it no longer needs",
   EFFECT_CI_UNNAMED_IMAGES: "set by infrastructure.ts prepareDeployment for its own stack: images its state has and the live host doesn't",
+  EFFECT_CI_RUN_URL: "set on the host Worker by its deploy: its own page of a run, where Slack's and GitHub's links go",
   EFFECT_CI_HOST_VERSION: "set on the host Worker by its deploy: the effect-ci version that deployed it (`+<commit>` from source), which an older setup refuses to replace (live-settings.ts)",
   EFFECT_CI_OPERATORS_CHOSEN: "set by ci setup to what its flags name, of emails and members: only then does a deploy change who may sign in (sign-in.ts)",
   EFFECT_CI_MEMBERS: "set by ci setup --members and --no-members, and by infrastructure.ts prepareDeployment to what its stack writes (sign-in.ts)",

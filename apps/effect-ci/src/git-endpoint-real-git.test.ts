@@ -438,7 +438,7 @@ test("effect-ci merge in a terminal: every run's approval gets its own prompt, m
   assert.deepEqual(decisions.map(({ body }) => body), Array(3).fill({ decision: "approved" }));
   assert.equal(shown.split("  Approved.").length - 1, 3, shown);
   // A request that waited behind another prompt is named again at its own, with its run.
-  for (const [prompt] of shown.matchAll(/[^\n]*\n[^\n]*\nApprove\?/g)) assert.match(prompt, /Run: |View on Cloudflare: /, shown);
+  for (const [prompt] of shown.matchAll(/[^\n]*\n[^\n]*\nApprove\?/g)) assert.match(prompt, /Run: /, shown);
   assert.equal(storageGit("log", "-1", "--format=%s", storageHead("refs/heads/main")!), "retitle");
 });
 

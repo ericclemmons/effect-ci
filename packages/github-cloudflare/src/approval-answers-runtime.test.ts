@@ -56,7 +56,8 @@ const host = async () => {
   return new Miniflare({ workers: [{ config: { name: "approval-answers", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
     exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Run: { type: "workflow", name: "approval-answers-run" } },
-    env: { EFFECT_CI_DETAILS_URL: { type: "text", value: "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/{id}" } },
+    env: { EFFECT_CI_DETAILS_URL: { type: "text", value: "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/{id}" },
+      EFFECT_CI_RUN_URL: { type: "text", value: "https://my-host.example.workers.dev/runs/{id}" } },
   } }] })
 }
 
@@ -84,7 +85,7 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const asked = await until("yes", waiting(1))
   const [first] = waits(asked)
   assert.match(first!, /^approve-deploy-web-[0-9a-f]{8}$/, "a person can read what it approves")
-  assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/dash\.cloudflare\.com\/\?to=\/:account\/workers\/workflows\/my-host\/instance\/yes"/)
+  assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/my-host\.example\.workers\.dev\/runs\/yes"/, "its links go to the host's own page")
   // What `ci approve` reads: the question, open until it is answered.
   const open = (seen: Seen) => CIInternal.runQuestions(seen.events).map(({ requestId, answeredAt }) => [typeof requestId, answeredAt === undefined])
   assert.deepEqual(open(asked), [["string", true]])

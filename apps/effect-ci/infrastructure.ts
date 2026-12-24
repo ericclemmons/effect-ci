@@ -15,6 +15,7 @@ import * as Providers from "@effect-ci/alchemy-cloudflare"
 import * as Access from "@distilled.cloud/cloudflare/zero-trust"
 import * as R2 from "@distilled.cloud/cloudflare/r2"
 import * as User from "@distilled.cloud/cloudflare/user"
+import * as Workers from "@distilled.cloud/cloudflare/workers"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
@@ -291,6 +292,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     Effect.catchIf(error => (error as { _tag?: string })._tag === "Unauthorized" && process.env.CI === "true",
       () => Effect.sync(() => (console.log("Task cache off for this deploy: the deploy token can't read R2 yet. This deploy grants it; the next deploy adds the task cache."), false))),
     Effect.orDie)
+  // An account's first Worker makes its workers.dev address: until the next setup, that host's links go to the dashboard.
+  const address = yield* Workers.getSubdomain({ accountId }).pipe(Effect.map(({ subdomain }) => `https://${profile.name}.${subdomain}.workers.dev`), Effect.orElseSucceed(() => undefined))
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   const access = yield* hostAccess({ name: profile.name, people, accountId, agents: agents.serviceTokenId })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
@@ -399,8 +402,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_IMAGES: imageList([...placed.declared, ...held]),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
-      // A run's page in Cloudflare's dashboard, where its approvals can be answered. The dashboard fills in the account:
-      // no account id in anyone's terminal.
+      // The host's own page of a run: every link of a run goes there.
+      ...(address ? { EFFECT_CI_RUN_URL: `${address}/runs/{id}` } : {}),
+      // The same run in Cloudflare's dashboard, which its page links to. The dashboard fills in the account.
       EFFECT_CI_DETAILS_URL: `https://dash.cloudflare.com/?to=/:account/workers/workflows/${profile.name}/instance/{id}`,
       // Testing an unreleased CLI: runs use this npm spec (a tarball URL) instead of the published release.
       ...(process.env.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: process.env.EFFECT_CI_CLI_PACKAGE } : {}),

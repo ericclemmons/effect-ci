@@ -875,7 +875,7 @@ const endLines = ({ check, result, optional, dependencies, why, commit, failure,
 export const approvalLines = (approval: PushApproval, asked?: CIInternal.Asked, asks = false): string[] => [
   `⏸ Approval requested: ${approval.title}`,
   ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
-  approval.detailsUrl ? `  View on Cloudflare: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
+  `  Run: ${approval.runUrl}`,
   ...(asks ? [`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, ...(asked ? { asked } : {}) })}`] : asked ? CIInternal.answerLines(asked).map(line => `  ${line}`) : []),
 ];
 

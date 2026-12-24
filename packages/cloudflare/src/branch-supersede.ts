@@ -51,6 +51,8 @@ export interface Because {
   readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "superseded" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
   /** At most three, the one that decided first. A folder ends in `/`. */
   readonly files?: ReadonlyArray<string>
+  /** The one file in `files` appeared or went. */
+  readonly is?: "new" | "gone"
   /** What changed or stands in the way, by name: never a value. */
   readonly name?: string
   /** The two versions, for the host's own (`name: "effect-ci"`). */
@@ -858,11 +860,11 @@ const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: st
  * variable its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
  * have shipped something else.
  */
-const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true } | { readonly through: number }> => {
+const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true; readonly changes?: Supersede.CommitChanges } | { readonly through: number }> => {
   const since = await options.coordinator.since(attempt.id, asking)
   for (const by of new Set([check.commit, ...since?.commits ?? []])) {
-    const input = changedRead(attempt.reads, await changesFor(options, check, attempt.commit, by))
-    if (input !== undefined) return { input, by }
+    const changes = await changesFor(options, check, attempt.commit, by), input = changedRead(attempt.reads, changes)
+    if (input !== undefined) return { input, by, changes }
   }
   if (!since) return { input: "what ran since", by: check.commit }
   const variable = await changedVariable(options, attempt, check)
@@ -872,15 +874,24 @@ const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, ch
 /** What stands in the way of a pass when no file or variable does: `changedSince`'s own words, by the name people see. */
 const notReusable: Readonly<Record<string, string>> = { "its result": "no result", "what ran since": "other runs since", "a variable it didn't report": "unreported variables",
   "no trace yet": "untraced: counts for its own commit only", "a record that can't be read": "no trace", "an unreadable diff": "no diff" }
+/** The files that changed `input`: a folder a check listed changed by what came or went in it, one it read whole by any file below it.
+ * More than three say no more than the folder. */
+const filesOf = (input: string, changes: Supersede.CommitChanges | undefined): Pick<Because, "files" | "is"> => {
+  const folder = input.replace(/\*\*$/, ""), above = folder === "/" ? "" : folder, all = [...changes?.files ?? []].filter(file => !changes?.folders?.has(file))
+  const found = !folder.endsWith("/") ? all.filter(file => file === input)
+    : all.filter(file => file.startsWith(above) && (input.endsWith("**") || changes?.came?.has(above + file.slice(above.length).split("/")[0])))
+  const files = found.length && found.length <= 3 ? found.sort() : [folder], is = files.length === 1 ? changes?.came?.get(files[0]!) : undefined
+  return { files, ...(is ? { is } : {}) }
+}
 /** What `changedSince` or `changedRead` found, as a reason. */
-const becauseOf = ({ input, variable }: { readonly input: string; readonly variable?: true }): Because =>
+const becauseOf = ({ input, variable, changes }: { readonly input: string; readonly variable?: true; readonly changes?: Supersede.CommitChanges }): Because =>
   input in notReusable ? { reason: "not-reusable", name: notReusable[input]! }
     : variable ? { reason: "setting-changed", name: input.replace(answerName(""), "") }
     // Turborepo reads Git's index, which lists every file: which one of them changed may be nothing to the check.
     : input === ".git/index" || input === ".git, asked for its files" ? { reason: "setting-changed", name: "Git's file list" }
-    : { reason: "inputs-changed", files: [input.startsWith(".git, asked for ") ? ".git/" : input.replace(/\*\*$/, "")] }
-const becauseText = ({ reason, files, name, from, to }: Because): string =>
-  reason === "inputs-changed" ? `${files!.join(", ")} changed` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
+    : { reason: "inputs-changed", ...input.startsWith(".git, asked for ") ? { files: [".git/"] } : filesOf(input, changes) }
+const becauseText = ({ reason, files, is, name, from, to }: Because): string =>
+  reason === "inputs-changed" ? `${files!.join(", ")} ${is ? `is ${is}` : "changed"}` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
     : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before" : reason === "superseded" ? `its run on ${name} was superseded`
     : reason === "first-run" ? "its first run" : reason === "asks-approval" ? "it asks for approval each time" : reason === "forced" ? "asked to run everything" : `it always runs${name ? `: ${name}` : ""}`
 
@@ -923,8 +934,8 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
     return answersIn(check.variables).length && !answersIn(before.variables).length ? { reason: "not-reusable", name: "no answer to compare" } : { reason: "setting-changed", name: "command" }
   if (before.state === "running") return undefined
   if (before.state !== "passed") return notPassed(before)
-  const input = changedRead(before.reads, await changesFor(options, check, before.commit, check.commit))
-  if (input !== undefined) return becauseOf({ input })
+  const changes = await changesFor(options, check, before.commit, check.commit), input = changedRead(before.reads, changes)
+  if (input !== undefined) return becauseOf({ input, changes })
   const variable = await changedVariable(options, before, check)
   if (variable !== undefined) return becauseOf({ input: variable, variable: true })
   // Nothing differs. What is given a secret may ship, so its pass on another branch, or before the queue, counts for no other run.
@@ -1214,7 +1225,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
         because = since && "input" in since ? becauseOf(since) : !done.abandoned && done.state !== "passed" ? notPassed(done) : undefined
         await say(`on ${short(done.commit)} ${done.state === "passed" && done.result && !done.abandoned ? `read '${read}', which ${short(since && "by" in since ? since.by : check.commit)} changed` : read}: running on ${short(check.commit)}`)
       } else {
-        because = predicted in notReusable ? undefined : becauseOf({ input: predicted })
+        because = predicted in notReusable ? undefined : becauseOf({ input: predicted, changes })
         await say(`running on ${short(earlier.commit)}, but ${short(check.commit)} changed '${predicted}': running on ${short(check.commit)}`)
       }
     }
