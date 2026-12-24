@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import type * as CI from "@effect-ci/ci";
 import { operatorRemote } from "./remote-identity.ts";
 import { checkEndStep, gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
-import { verifyGitSignIn } from "./git-auth.ts";
+import { accessIdentity, verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
@@ -22,7 +22,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, deploy
 import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
-import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
+import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
@@ -310,7 +310,17 @@ async function route(request: Request, environment: Environment, context: Execut
       return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
-    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL);
+    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person);
+    // An answer to a run's question. The page's buttons are for a person. `ci approve` may also pass on a person's yes with
+    // an agent's token, and the record says that: only a token Access signed names somebody, never a header.
+    if (isAnswerRequest(request, path)) {
+      const who = await accessIdentity(request, environment), headers = new Headers(request.headers);
+      // A browser says where a request comes from; no page can leave that out.
+      if (!who?.person && request.headers.has("sec-fetch-site")) return new Response("Only a person who signs in to this host can answer here.\n", { status: 403 });
+      headers.delete("cf-access-authenticated-user-email");
+      if (who || access) headers.set("cf-access-authenticated-user-email", who?.person ?? (who ? "an agent token" : "somebody signed in through Access"));
+      return operatorRemote(new Request(request, { headers }), environment, forward, async () => access || who !== undefined);
+    }
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());

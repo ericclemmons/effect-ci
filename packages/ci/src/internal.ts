@@ -245,18 +245,26 @@ export interface RunQuestion {
   readonly title: string
   /** When its answer came. Without one it still waits, unless the run ended. */
   readonly answeredAt?: number
+  readonly answer?: { readonly decision: "approved" | "rejected"; readonly actor: string }
 }
 /** Every question in a run's events, in the order they were asked (github-cloudflare's approval handler asks them). */
 export const runQuestions = (events: Iterable<{ readonly type?: string; readonly stepName?: unknown; readonly timestamp?: number; readonly output?: unknown }>): ReadonlyArray<RunQuestion> => {
   const questions = new Map<string, RunQuestion>()
   for (const { type, stepName, timestamp, output } of events) {
     if (typeof stepName !== "string") continue
-    const [, asked, name] = /^approval:(request:)?(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) ?? []
+    // After `<image>:` in a project's own image.
+    const [, asked, name] = /^(?:(?!approval:)[^:["]+:)?approval:(request:|answered:)?(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) ?? []
     if (name === undefined) continue
     if (asked) {
       if (type !== "step_completed") continue
       let value = output
       if (typeof value === "string") { try { value = JSON.parse(value) } catch { continue } }
+      if (asked === "answered:") {
+        const { requestId, decision, actor } = (value as { answered?: { readonly requestId?: unknown; readonly decision?: unknown; readonly actor?: unknown } } | null)?.answered ?? {}, question = questions.get(name)
+        if (question?.requestId === requestId && (decision === "approved" || decision === "rejected") && typeof actor === "string")
+          questions.set(name, { ...question!, answeredAt: question!.answeredAt ?? timestamp ?? 0, answer: { decision, actor } })
+        continue
+      }
       const { requestId, stepId, title } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
       if (typeof requestId !== "string" || typeof stepId !== "string" || typeof title !== "string") continue
       questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " ") })

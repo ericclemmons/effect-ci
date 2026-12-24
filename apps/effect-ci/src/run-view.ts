@@ -3,7 +3,7 @@
 import { answerCommand, shellWord } from "@effect-ci/ci/answer-command";
 import { namesFailure } from "@effect-ci/ci/command-diagnostics";
 import { errorLines, firstError } from "./failure-lines.ts";
-import { checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent as Event } from "./run-events.ts";
+import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent as Event } from "./run-events.ts";
 import { RunSteps, whyRan, type HostStep } from "./run-steps.ts";
 import { supersededBy } from "./superseded.ts";
 
@@ -45,6 +45,8 @@ export interface RunQuestion extends PushApproval {
   readonly askedAt: number;
   /** When its answer came. Without one it waits, unless the run is over. */
   readonly answeredAt?: number;
+  /** `Approved by ada@example.com`. */
+  readonly answer?: string;
 }
 
 export interface RunView {
@@ -60,6 +62,8 @@ export interface RunView {
   readonly newer?: string;
   /** Something in it goes on, also after a step failed: the clock runs. */
   readonly live: boolean;
+  /** It ended: nothing waits for an answer any more. */
+  readonly over: boolean;
   readonly start?: number;
   /** Its end, or while it runs the time to draw it up to. */
   readonly until: number;
@@ -184,7 +188,10 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
     if (end) ends.set(end.check, end);
     const asked = pushApprovalOf(event, `${origin}/runs/${id}`), stepName = typeof event.stepName === "string" ? event.stepName : "";
     if (asked) questions.set(stepName.replace(/^.*approval:request:|-\d+$/g, ""), { ...asked, askedAt: event.timestamp ?? now });
-    const [, question] = /^approval:(?!request:)(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) ?? [], known = question === undefined ? undefined : questions.get(question);
+    const answered = answeredOf(event);
+    if (answered) for (const [name, known] of questions) if (known.requestId === answered.requestId)
+      questions.set(name, { ...known, answeredAt: known.answeredAt ?? event.timestamp ?? now, answer: `${answered.decision === "approved" ? "Approved" : "Rejected"} by ${answered.actor}` });
+    const [, question] = /^(?:(?!approval:)[^:["]+:)?approval:(?!request:)(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) ?? [], known = question === undefined ? undefined : questions.get(question);
     if (known && question !== undefined) {
       const { answeredAt: _, ...open } = known;
       // Something unclear ends a wait too: then another one starts, and it is open again.
@@ -221,7 +228,7 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
     : broke && typeof message === "string" ? [{ steps: [], ...placed(runError(message)) }] : [];
   const queue = (params.queue as { readonly base?: unknown } | undefined)?.base, ref = text(params.ref);
   const branch = text(queue) ?? ref?.replace(/^refs\/heads\//, ""), repo = /\/([^/]+?)(?:\.git)?$/.exec(text(params.repository) ?? "")?.[1], commit = text(params.revision);
-  return { state, title, live: events.length > 0 && !over && !waits, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),
+  return { state, title, over, live: events.length > 0 && !over && !waits, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),
     ...(start === undefined ? {} : { start }), until, ...(lead ? { lead } : {}), steps, errors: together(errors), questions: [...questions.values()] };
 };
 
