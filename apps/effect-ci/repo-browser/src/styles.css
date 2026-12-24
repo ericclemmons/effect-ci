@@ -14,3 +14,97 @@
     -webkit-font-smoothing: antialiased;
   }
 }
+
+/* How a run went, in the lists: a mark and a word, no colours (the logo's orange is the page's only one). */
+.status { white-space: nowrap; font-size: 13px; color: var(--text-color-kumo-subtle); }
+.status[data-status="failed"], .status[data-status="waiting"] { color: var(--text-color-kumo-default); font-weight: 650; }
+.repo-run { flex: none; padding: 10px 16px; font-size: 12px; text-decoration: none; white-space: nowrap; }
+.repo-run:hover .status { text-decoration: underline; text-underline-offset: 3px; }
+
+/* The run page (run-page.tsx). */
+.run {
+  --orange: #f38020;
+  --ran: color-mix(in srgb, var(--orange) 34%, var(--color-kumo-base));
+  --ink: var(--text-color-kumo-default);
+  --mute: var(--text-color-kumo-subtle);
+  --line: var(--color-kumo-hairline);
+  --hatch: repeating-linear-gradient(135deg, var(--ink) 0 4px, color-mix(in srgb, var(--ink) 65%, var(--color-kumo-base)) 4px 8px);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+
+  a { color: inherit; text-underline-offset: 3px; text-decoration: underline; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 14px 28px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  header span { color: var(--mute); font-weight: 400; }
+  header a { overflow-wrap: anywhere; text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+  .run-dashboard { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--mute); }
+  main { max-width: 1060px; margin: 0 auto; padding: 28px; }
+  h1 { font-size: 27px; font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 6px; overflow-wrap: anywhere; }
+  code, pre, .run-code { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; font-size: 13px; }
+  .run-mute { color: var(--mute); font-size: 13px; }
+  .run-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--mute); font-size: 14px; }
+  .run-meta b { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+
+  .run-question { display: grid; gap: 8px; justify-items: start; margin-top: 20px; border: 1.5px dashed var(--orange); border-radius: 8px; background: var(--color-kumo-base); padding: 12px 16px; }
+  .run-question[data-open="false"] { border: 1px solid var(--line); }
+  .run-question p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .run-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 36px; }
+  .run-answer button { border: 1.5px solid var(--ink); border-radius: 6px; padding: 5px 16px; font-weight: 600; cursor: pointer; }
+  .run-answer button:first-child { background: var(--ink); color: var(--color-kumo-base); }
+  .run-answer button:disabled { opacity: .5; cursor: default; }
+  .run-question code { background: var(--color-kumo-tint); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; }
+
+  .run-error { margin-top: 20px; border: 1px solid var(--ink); border-left-width: 5px; border-radius: 8px; background: var(--color-kumo-base); padding: 12px 16px; }
+  .run-error > div { overflow-wrap: anywhere; }
+  .run-error > div + div { margin-top: 10px; }
+  .run-error pre { margin: 6px 0 0; overflow: auto; color: var(--mute); }
+  .run-error b { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; font-size: 14px; margin-right: 6px; }
+
+  .run-sum { display: flex; justify-content: space-between; margin: 26px 0 8px; }
+  .run-timeline { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--color-kumo-base); overflow: hidden; }
+  .run-row { display: grid; grid-template-columns: 150px 1fr 96px; gap: 14px; align-items: center; width: 100%; padding: 11px 16px; text-align: left; }
+  button.run-row { cursor: pointer; }
+  button.run-row:hover { background: var(--color-kumo-tint); }
+  button.run-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 6px; }
+  .run-axis { padding-block: 7px; color: var(--mute); font-size: 12px; }
+  .run-axis i { position: absolute; font-style: normal; transform: translateX(-50%); white-space: nowrap; }
+  .run-axis i:first-child { transform: none; }
+  .run-step { border-top: 1px solid var(--line); border-left: 4px solid transparent; margin-left: -1px; }
+  .run-step[data-open="true"] { border-left-color: var(--orange); }
+  .run-step > .run-row .run-name { font-weight: 600; }
+  .run-step > .run-row .run-name::before { content: "▸ "; color: var(--mute); }
+  .run-step[data-open="true"] > .run-row .run-name::before { content: "▾ "; }
+  .run-name { min-width: 0; overflow-wrap: anywhere; }
+  .run-name small { font-weight: 400; color: var(--mute); }
+  .run-took { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .run-track { position: relative; height: 20px; line-height: 20px; }
+  .run-bar { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: var(--ran); }
+  .run-bar[data-kind="failed"] { background: var(--hatch); }
+  .run-bar[data-kind="live"] { background: linear-gradient(90deg, var(--ran), var(--orange)); }
+  .run-bar[data-kind="waiting"] { background: none; border: 1.5px dashed var(--orange); }
+  .run-why { display: block; margin: -6px 16px 10px 180px; color: var(--mute); font-size: 13px; overflow-wrap: anywhere; }
+
+  .run-inside { border-top: 1px solid var(--line); padding: 12px 16px 16px; }
+  .run-inside .run-row { padding: 3px 0; font-size: 13px; }
+  .run-inside .run-name { color: var(--mute); }
+  .run-inside .run-name code { font-size: 12px; }
+  .run-inside .run-track { height: 12px; }
+  .run-inside p { margin: 10px 0 0; }
+  .run-tasks { margin: 10px 0 0; overflow: auto; }
+  .run-output { margin: 12px 0 0; border-radius: 8px; background: #0d1015; color: #d7dce4; padding: 12px 14px; line-height: 1.6; max-height: 60vh; overflow: auto; }
+  .run-output mark { background: none; color: var(--orange); font-weight: 600; }
+  .run-output [data-quiet="true"] { color: #8a94a3; }
+
+  @media (max-width: 700px) {
+    header { padding: 12px 16px; }
+    main { padding: 18px 16px; }
+    h1 { font-size: 22px; }
+    .run-dashboard { margin-left: 0; width: 100%; }
+    .run-row { grid-template-columns: 1fr auto; gap: 4px 10px; padding: 11px 12px; }
+    .run-row .run-track { grid-column: 1 / -1; grid-row: 2; }
+    .run-axis > :not(.run-track) { display: none; }
+    .run-why { margin: -4px 12px 10px; }
+    .run-inside { padding: 10px 12px 14px; }
+  }
+}

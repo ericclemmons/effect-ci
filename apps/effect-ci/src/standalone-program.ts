@@ -8,7 +8,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
-import { checkFailure, type CheckFailure } from "./check-failure.ts";
+import { checkFailure } from "./check-failure.ts";
+import type { CheckEnd } from "./run-events.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
@@ -728,33 +729,6 @@ export const checkoutDirectory = "/workspace/repository";
 const maxLost = 2;
 /** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
 const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
-
-/** How one check ended, as the host saw it. For people only: nothing is decided from it. */
-export interface CheckEnd {
-  readonly check: string;
-  /** `cancelled`: a newer commit has it, or a check it follows failed. */
-  readonly result: "passed" | "failed" | "reused" | "cancelled";
-  /** A failure that doesn't fail the run (`CI.optional`). */
-  readonly optional?: true;
-  /** Its Container had the project's dependencies, or installed them. */
-  readonly dependencies?: "ready" | "installed";
-  /** Why it was cancelled, reused, or why it installed. */
-  readonly why?: string;
-  /** The commit whose run a reused check's pass is. */
-  readonly commit?: string;
-  /** Failed as the answer to its approval was no: `rejected by <who>`. */
-  readonly rejected?: string;
-  /** How it failed, and the target that runs it (`ci run <target>`). */
-  readonly failure?: CheckFailure & { readonly target: string };
-  /** The checks it waited for. */
-  readonly after?: ReadonlyArray<string>;
-  /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
-  readonly because?: HostStep["because"];
-  /** Files it wrote that hold a secret's placeholder (standalone-worker.ts adds it). */
-  readonly notes?: ReadonlyArray<string>;
-  /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
-  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number; readonly task?: CIInternal.CallTask }> | undefined;
-}
 
 /** The project's folder, and the command that installs what it needs. */
 interface Installed { readonly workspace: CI.Workspace; readonly first?: CI.CommandBefore }
