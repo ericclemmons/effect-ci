@@ -186,9 +186,10 @@ test("a check whose run was still going when the push stopped following it says 
 })
 
 test("the longest check says why it ran too, cut where there is no room for all of it", () => {
-  const row = (id: string, file: string) => renderWaterfall({ ok: true, totalMs: 18_200, steps: [{ id: "lint", status: "ran", startMs: 4000, durationMs: 7500 },
-    { id, status: "ran", startMs: 4000, durationMs: 14_100, why: { reason: "inputs-changed", files: [file], fileCount: 1 } }] }).split("\n").find(line => line.includes("←"))!
+  const row = (id: string, file: string, is?: "new") => renderWaterfall({ ok: true, totalMs: 18_200, steps: [{ id: "lint", status: "ran", startMs: 4000, durationMs: 7500 },
+    { id, status: "ran", startMs: 4000, durationMs: 14_100, why: { reason: "inputs-changed", files: [file], fileCount: 1, ...is ? { is } : {} } }] }).split("\n").find(line => line.includes("←"))!
   assert.match(row("build", "src/App.tsx"), /█{10,} {2}← longest {2}src\/App\.tsx changed$/)
+  assert.match(row("build", "src/bad.ts", "new"), /src\/bad\.ts is new$/)
   const long = row("a-check-with-a-very-long-name", "packages/web/src/components/App.tsx")
   assert.match(long, /█{10,} {2}← longest {2}packages.*…$/); assert.ok(long.length <= 80, long)
 })

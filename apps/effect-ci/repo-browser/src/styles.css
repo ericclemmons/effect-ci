@@ -89,6 +89,7 @@
   .run-name small { font-weight: 400; color: var(--mute); }
   .run-lead { padding-block: 5px; border-top: 1px solid var(--line); color: var(--mute); font-size: 13px; }
   .run-lead .run-track { height: 8px; }
+  .run-before { grid-template-columns: 150px 1fr; }
   .run-took { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
   .run-track { position: relative; height: 20px; line-height: 20px; }
   .run-bolt { height: 14px; margin-top: 3px; fill: var(--orange); }

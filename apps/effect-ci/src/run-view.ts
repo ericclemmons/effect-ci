@@ -4,7 +4,7 @@ import { answerCommand, shellWord } from "@effect-ci/ci/answer-command";
 import { namesFailure } from "@effect-ci/ci/command-diagnostics";
 import { errorLines, firstError } from "./failure-lines.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent as Event } from "./run-events.ts";
-import { RunSteps, whyRan, type HostStep } from "./run-steps.ts";
+import { hostSteps, RunSteps, whyRan, type HostStep } from "./run-steps.ts";
 import { supersededBy } from "./superseded.ts";
 
 export interface RunEvent extends Event { readonly eventId?: number; readonly timestamp?: number; readonly params?: unknown; readonly eventType?: string }
@@ -230,6 +230,13 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
   const branch = text(queue) ?? ref?.replace(/^refs\/heads\//, ""), repo = /\/([^/]+?)(?:\.git)?$/.exec(text(params.repository) ?? "")?.[1], commit = text(params.revision);
   return { state, title, over, live: events.length > 0 && !over && !waits, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),
     ...(start === undefined ? {} : { start }), until, ...(lead ? { lead } : {}), steps, errors: together(errors), questions: [...questions.values()] };
+};
+
+/** The checks of main's commit that aren't in main's own run, as they passed in another one, and that run. `checks` is what `GET /api/checks` says of the commit. */
+export const passedElsewhere = (id: string, { steps }: Pick<RunView, "steps">, checks: { readonly run: string; readonly status: string; readonly checks: ReadonlyArray<{ readonly name: string; readonly status: string }> } | undefined): { readonly run: string; readonly names: string } | undefined => {
+  if (!id.startsWith("artifacts-landed-") || !checks || checks.run === id || checks.status !== "passed") return undefined;
+  const names = checks.checks.flatMap(({ name, status }) => status === "passed" && !hostSteps.has(name) && !steps.some(step => step.id === name) ? [name] : []);
+  return names.length ? { run: checks.run, names: list(names) } : undefined;
 };
 
 /** The command that answers a question, as a push prints it (`questionCode` in packages/ci/src/internal.ts). */
