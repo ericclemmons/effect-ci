@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { answerLine, type RunQuestion, type RunView } from "../../src/run-view";
 
 /** Who signed in, as the host writes it into the page (repo-browser.ts): empty for anyone who may only look. */
@@ -12,6 +12,17 @@ const send = async (url: string, decision: "approved" | "rejected"): Promise<str
   if (response?.type === "opaqueredirect" || response?.status === 401) return "Your sign-in ended: reload the page, then answer.";
   return (await response?.text().catch(() => ""))?.trim() || "The host didn't get your answer: try again.";
 };
+
+/** The command that answers in a terminal. Hovered, focused or tapped, it says what its `9300664.75a80b` stands for. */
+function Command({ command }: { command: string }) {
+  const tip = useId(), [, commit, code] = /^ci approve (\w+)\.(\w+)/.exec(command) ?? [];
+  return (
+    <span className="run-command">
+      <code tabIndex={0} aria-describedby={tip} onKeyDown={event => { if (event.key === "Escape") event.currentTarget.blur(); }}>{command}</code>
+      {code && <span id={tip} role="tooltip"><b>{commit}</b> is the commit, <b>{code}</b> is this question</span>}
+    </span>
+  );
+}
 
 /** What the run asks a person, at the top of its page: the question, its summary, and how to answer.
  * `RunView.questions` has every question of the run, from its events; one with `answeredAt` was answered.
@@ -36,7 +47,7 @@ export function Question({ id, view, question, titled }: { id: string; view: Run
           <button type="button" disabled={sending} onClick={() => void answer("approved")}>{question.approveLabel ?? "Approve"}</button>
           <button type="button" disabled={sending} onClick={() => void answer("rejected")}>{question.rejectLabel ?? "Reject"}</button>
         </>}
-        {open ? <span className="run-mute">{person && "or "}<code>{command}</code></span>
+        {open ? <span className="run-mute">{person && "or "}<Command command={command} /></span>
           : <span>{question.answer ?? (question.answeredAt === undefined ? "Nobody answered" : "Answered")}</span>}
       </div>
       {open && failed && <p role="alert">{failed}</p>}
