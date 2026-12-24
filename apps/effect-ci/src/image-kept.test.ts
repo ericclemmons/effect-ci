@@ -29,10 +29,12 @@ const storage = () => {
 }
 const types: Readonly<Record<string, string>> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink" }
 
+/** On a Mac these run Git, pnpm 11's `xattr` and the CLI's `ps`: with any of them, nothing is reused. A host's checks run on Linux. */
+const hidden = process.platform === "darwin" && "macOS hides what this install and check read"
 for (const program of [false, true]) for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"],
   // A first `npm ci` links no program that a script of the workspace builds after it.
   ...(program ? [] : [["npm", "11.0.0"] as const])] as const) test(`${manager} ${version}: ${program
-  ? "a check has the program a workspace package's own install script builds" : "a check keeps the image's node_modules"}, and another commit reuses its pass`, { skip: !traceBinary() && "no tracer here" }, async t => {
+  ? "a check has the program a workspace package's own install script builds" : "a check keeps the image's node_modules"}, and another commit reuses its pass`, { skip: !traceBinary() ? "no tracer here" : hidden }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-kept-"))), origin = join(base, "origin")
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim()
