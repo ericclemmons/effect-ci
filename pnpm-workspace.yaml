@@ -15,7 +15,7 @@ packages:
 
 catalog:
   typescript: 7.1.1-rc
-  vite-plus: 1.11.1
+  vite-plus: 1.12.0
 
 allowBuilds:
   "@google/genai": false
@@ -37,12 +37,24 @@ minimumReleaseAgeExclude:
   - "@cloudflare/artifacts@0.1.0"
   - "@cloudflare/kumo@2.22.0"
   - tla@0.0.24
+  - "@voidzero-dev/vite-plus-core@8.4.5000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.12.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.12.0"
+  - vite-plus@1.12.0
 
 # One workerd (each version is ~280 MB of binaries) and the miniflare that pins it: six
 # copies made node_modules ~3.9 GB, over the host's installed-workspace snapshot limit.
 # The beta cf and Vite plugin that Flue 2.2.2 needs import getNodeCompat, which 5.20261201 dropped. The
 # versions everything else uses need 5.20261201 (resolveLocalBindings), so only the betas get the older one.
 overrides:
+  # The linter Vite+ brings. @effect/tsgo 0.79.0 patches oxlint up to 1.98.0: remove this once it takes 1.99.0.
+  "vite-plus>oxlint": 1.98.0
   # Its optional peer, for parts we do not use: with it, examples resolve a second copy of alchemy.
   "@effect/platform-cloudflare>@alchemy.run/cloudflare": "-"
   "@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9>miniflare": 5.20261023.1-beta
