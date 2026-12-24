@@ -498,6 +498,32 @@ remote: effect-ci: ✓ main → 3094609 (<seconds>)
 remote: effect-ci: retitle 648c636: still running; follow it at https://<host>/runs/artifacts-app-648c636…
 ```
 
+### Look inside a failed check
+
+A failed check says how to get into a machine it failed in:
+
+```console
+remote: effect-ci: ✗ build failed (exit 2)
+remote: effect-ci:   look inside: ci ssh build
+$ ci ssh build
+build of 5df4365 runs again: https://<host>/runs/ssh-…
+  src/index.ts:4:7 - error TS2322: Type 'string' is not assignable to type 'number'.
+build failed. You're in its machine. It stops 2 minutes after you leave or 10 after you last typed, and an hour after it opened.
+bash-5.2$ npx tsc --noEmit
+```
+
+An agent runs one command at a time, and gets its output and exit code:
+
+```bash
+ci ssh build -- npx tsc --noEmit
+```
+
+- **Same commit, alone:** your last push's. When the check passes this time, `ci ssh` says so and exits 0.
+- **Nothing in there counts:** no result, no cache, no deploy.
+- **No secrets:** `NPM_TOKEN isn't set here`. A check that uses some runs again only with `--yes`, because it uses them again.
+- **Never opened:** a check that deploys, has a `HOST_*` secret or waits for an approval.
+- **It needs Cloudflare's CLI,** signed in to the host's account: `npm i -g cf`, then `cf auth login`.
+
 ### Approvals
 
 When a run reaches `approval.request(…)`, the push asks in your terminal:
@@ -684,6 +710,7 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
+| `ci ssh <check> [-- <command>] [--yes] [--to <remote>]` | Run a check of your last push again, and open its machine when it fails: a shell, or one command with its output and exit code ([look inside](#look-inside-a-failed-check)). |
 | `ci approve <commit>.<question> [--branch <branch>] [--to <remote>]` | Pass on a person's yes to a question the commit's run waits on, and follow the run to its end ([approvals](#approvals)). Without the question it lists those that wait. `ci reject` passes on a no. |
 | `ci profile [<run or commit>]` | Show where CI's time went: every call, the commands inside a script with their times, and the time no call covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
 | `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |

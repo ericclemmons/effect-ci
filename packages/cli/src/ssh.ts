@@ -15,6 +15,7 @@ ci ssh <check> -- <command>       The same for one command: its output, and its 
 
 It runs the same commit again, alone. When it passes this time, there is nothing to open: exit 0.
 The machine stays 2 minutes after you leave, so the next ci ssh is right back in it, and an hour at most.
+A shell where nothing is typed for 10 minutes counts as left.
 
 No secret is set in there. A check that uses some runs again only with --yes, as what it does with them
 happens again too. One that deploys, or waits for an approval, isn't opened. Nothing in there counts:
@@ -64,8 +65,12 @@ const runCf: NonNullable<SshDependencies["cf"]> = (args, { capture, account }) =
 const Accounts = Schema.fromJsonString(Schema.Struct({ accounts: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String }))) }))
 /** The accounts `cf` is signed in to. */
 const accountsOf = (cf: NonNullable<SshDependencies["cf"]>) => Effect.gen(function* () {
+  const version = yield* cf(["--version"], { capture: true })
+  if (!version) return yield* no("ci ssh connects with Cloudflare's own CLI, which isn't here:\n  npm i -g cf\n  cf auth login")
+  // Those before 1.0.0 connect only with SSH keys, and say "Unexpected server response: 400".
+  if (/^(?:0\.|1\.0\.0-)/m.test(version.stdout)) return yield* no(`ci ssh connects with Cloudflare's own CLI, and this one is too old (${version.stdout.trim()}):\n  npm i -g cf`)
   const ran = yield* cf(["auth", "whoami"], { capture: true })
-  if (!ran) return yield* no("ci ssh connects with Cloudflare's own CLI, which isn't here:\n  npm i -g cf\n  cf auth login")
+  if (!ran) return yield* no("cf didn't start")
   const accounts = Option.getOrUndefined(Schema.decodeOption(Accounts)(ran.stdout))?.accounts ?? []
   if (!accounts.length) return yield* no("ci ssh connects with Cloudflare's own CLI, which isn't signed in:\n  cf auth login")
   return accounts.map(({ id }) => id)
@@ -156,7 +161,7 @@ export const ssh = (deps: SshDependencies, { check, command, yes, capture }: Ssh
       if (started.run !== run) started = { ...started, joined: undefined }
       continue
     }
-    note(`${check} failed. ${command.length ? "In its machine:" : "You're in its machine. It stops 2 minutes after you leave, or an hour after it opened."}`)
+    note(`${check} failed. ${command.length ? "In its machine:" : "You're in its machine. It stops 2 minutes after you leave or 10 after you last typed, and an hour after it opened."}`)
     if (said.unset.length) note(`${said.unset.join(", ")} ${said.unset.length > 1 ? "aren't" : "isn't"} set here`)
     const ran = yield* cf(["containers", "ssh", said.container, "--", said.shell, ...command], { capture, ...(said.account ? { account: said.account } : {}) })
     if (!ran) return yield* no("cf didn't start")

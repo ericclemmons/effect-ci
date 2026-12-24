@@ -46,8 +46,12 @@ export const sshRefusal = (check: Asked, yes: boolean): string | undefined => {
 /** The shell a person or an agent gets, as `cf containers ssh <id> -- <this>`. */
 export const sshShell = "/tmp/ci-shell";
 const inside = `${sshShell}.in`, environment = `${sshShell}.env`;
-/** Waits for the first connection, for the next one after the last left, and in all, in seconds. A step's wait ends at an hour. */
-export const sshWaits = { first: 30, next: 120, most: 3540 };
+/**
+ * Waits for the first connection, for the next one after the last left, and in all, in seconds. A step's wait ends at an hour.
+ * `idle`: a shell where nobody typed this long counts as left. One that is closed ends at once, but a connection that is only
+ * lost, as a laptop's that sleeps, leaves its shell there (seen live, 2026-12-23). A command without a terminal counts until it ends.
+ */
+export const sshWaits = { first: 30, next: 120, idle: 600, most: 3540 };
 /** A command of the host's own in an opened Container: it never runs again in another one, where nothing is as the person left it. */
 const once = `# ${CIInternal.alwaysCheckMarker}`;
 /** When process $1 started: with its id, that is this process and no later one. */
@@ -57,16 +61,19 @@ const started = `started() { s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1;
 export const writeSshShell = [once, "set -eu", `rm -rf ${inside}; mkdir -p ${inside}`,
   `(unset VP_REMOTE_CACHE VP_REMOTE_CACHE_URL; HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"; PATH="$PWD/node_modules/.bin:$PATH"; export HOME PATH; export -p) > ${environment}`,
   `{ echo '#!/bin/sh'; echo "[ \\"\\$(id -u)\\" != 0 ] || [ $(id -u) = 0 ] || exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups \\"\\$0\\" \\"\\$@\\""; echo "cd '$PWD'"; cat <<'EFFECT_CI_EOF'`,
-  "terminal=\"${TERM:-xterm-256color}\"", `. ${environment}`, "TERM=\"$terminal\"; export TERM", started, `started $$ > ${inside}/$$`,
+  "terminal=\"${TERM:-xterm-256color}\"", `. ${environment}`, "TERM=\"$terminal\"; export TERM", started, "terminal=\"$(tty)\" || terminal=", `echo "$(started $$) $terminal" > ${inside}/$$`,
   // One argument is a line for a shell, as with ssh; more are a command and its arguments.
   "[ $# != 1 ] || exec sh -c \"$1\"", "[ $# = 0 ] || exec \"$@\"", "[ ! -x /bin/bash ] || exec /bin/bash --norc", "exec sh",
   "EFFECT_CI_EOF", `} > ${sshShell}`, `chmod 755 ${sshShell}`].join("\n");
 
 /** Runs while the machine is open, and ends when nobody is in it any more. */
-export const waitForSsh = ({ first, next, most } = sshWaits) => [once, started, `from=$(date +%s); last=$from; wait=${first}`,
+export const waitForSsh = ({ first, next, idle, most } = sshWaits) => [once, started, `from=$(date +%s); last=$from; wait=${first}`,
   "while sleep 1; do", "  now=$(date +%s); someone=",
-  `  for file in ${inside}/*; do`, "    [ -s \"$file\" ] || continue", `    wait=${next}; last=$now`,
-  "    if [ \"$(started \"${file##*/}\")\" = \"$(cat \"$file\")\" ]; then someone=1; else rm -f \"$file\"; fi", "  done",
+  `  for file in ${inside}/*; do`, "    [ -s \"$file\" ] || continue", `    wait=${next}; read -r began terminal < "$file"`,
+  "    if [ \"$(started \"${file##*/}\")\" != \"$began\" ]; then rm -f \"$file\"; last=$now; continue; fi",
+  // A terminal was last read when somebody last typed.
+  `    typed=$now; [ -z "$terminal" ] || typed="$(stat -c %X "$terminal" 2>/dev/null)" || typed=$now`,
+  `    [ $((now - typed)) -ge ${idle} ] || { someone=1; last=$now; }`, "  done",
   `  [ $((now - from)) -lt ${most} ] || break`, "  [ -n \"$someone\" ] || [ $((now - last)) -lt $wait ] || break", "done"].join("\n");
 
 /** What `ci ssh` asks its host (`POST /ssh`). */
