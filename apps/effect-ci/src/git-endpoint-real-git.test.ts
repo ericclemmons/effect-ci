@@ -3,7 +3,7 @@
 // agents see from `git push`, clone and fetch.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { artifactsRunId, landedRunId, queueRunId, type RunIndex } from "./artifacts-push.ts";
@@ -772,6 +772,59 @@ test("effect-ci push --force replaces a rewritten branch (a rebased PR the bridg
   const forced = await run(work, [bin, "push", "--force", "--format=text"], { command: cliNode, env });
   assert.equal(forced.status, 0, forced.output);
   assert.equal(storageHead("refs/heads/feature"), rewritten);
+});
+
+test("effect-ci merge asks the host once before its push, and for commits only when this clone lacks main's", { timeout: 60_000 }, async t => {
+  const context = await setup();
+  const { dir, work, port, commit, run, storageHead, storageGit, close } = context;
+  t.after(close);
+  const url = `http://127.0.0.1:${port}/git/app.git`, { bin, env } = cli(context);
+  commit("first");
+  assert.equal((await run(work, ["push", url, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", url);
+  /** `ci merge`, and which of Git's commands asked the host for something. */
+  const merge = async (...args: ReadonlyArray<string>) => {
+    const trace = join(dir, "trace"), requests = join(dir, "requests"); writeFileSync(trace, ""); writeFileSync(requests, "");
+    const { status, output } = await run(work, [bin, "merge", ...args, "--format=text"], { command: cliNode, env: { ...env, GIT_TRACE: trace, GIT_TRACE_CURL: requests, GIT_TRACE_CURL_NO_DATA: "1" }, timeout: 40_000 });
+    return { status, output, reads: [...readFileSync(requests, "utf8").matchAll(/Send header: (GET|POST) \S*git-upload-pack /g)].length, asked: [...readFileSync(trace, "utf8").matchAll(/trace: built-in: git (ls-remote|fetch|push) /g)].map(match => match[1]) };
+  };
+  const main = () => storageHead("refs/heads/main")!, tree = (revision: string) => storageGit("rev-parse", `${revision}^{tree}`);
+
+  git(work, "switch", "--quiet", "-c", "one");
+  const one = commit("one"), before = main();
+  assert.equal((await run(work, ["push", url, "one"])).status, 0);
+  const pushed = await merge();
+  assert.equal(pushed.status, 0, pushed.output);
+  assert.deepEqual(pushed.asked, ["ls-remote", "push"], pushed.output); assert.equal(pushed.reads, 1, "in one request");
+  assert.deepEqual([storageGit("rev-parse", `${main()}^`), tree(main())], [before, tree(one)]);
+
+  // Main's new commit was made here, so it is here. This branch was never pushed: it goes up with the merge.
+  git(work, "switch", "--quiet", "-C", "two", main());
+  const two = commit("two"), unpushed = await merge("--into", "main");
+  assert.equal(unpushed.status, 0, unpushed.output);
+  assert.deepEqual(unpushed.asked, ["ls-remote", "push"], unpushed.output);
+  assert.equal(storageHead("refs/heads/two"), two); assert.equal(tree(main()), tree(two));
+
+  // Another clone lands a commit this one never saw: it is fetched, and this branch doesn't land over it.
+  git(work, "switch", "--quiet", "-C", "three", main());
+  commit("three");
+  const other = join(dir, "other");
+  assert.equal((await run(dir, ["clone", "--quiet", url, other])).status, 0);
+  writeFileSync(join(other, "theirs.txt"), "theirs"); git(other, "add", "-A");
+  git(other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "theirs");
+  assert.equal((await run(other, ["push", url, "HEAD:main"])).status, 0);
+  const theirs = main(), refused = await merge();
+  assert.notEqual(refused.status, 0);
+  assert.deepEqual(refused.asked, ["ls-remote", "fetch"], refused.output);
+  assert.match(refused.output, new RegExp(`main is at ${theirs.slice(0, 7)}, which three does not contain`));
+  assert.equal(main(), theirs); assert.equal(storageHead("refs/heads/three"), undefined);
+
+  // Rebased onto it, it lands; and what is there already isn't landed again.
+  git(work, "rebase", "--quiet", theirs);
+  assert.equal((await merge()).status, 0);
+  git(work, "switch", "--quiet", "-C", "four", main());
+  const nothing = await merge();
+  assert.match(nothing.output, /Nothing to merge: main is already at /); assert.deepEqual(nothing.asked, ["ls-remote"]);
 });
 
 test("effect-ci merge in GitHub Actions ends once main decides, even while the branch pushed with it waits for approval", { timeout: 60_000 }, async t => {
