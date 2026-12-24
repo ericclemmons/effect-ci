@@ -1184,6 +1184,36 @@ test("a request to storage waits only for what it needs, and its handle closes o
   assert.deepEqual(await ask("/git-receive-pack", { method: "POST", body: "0000", headers: { "content-length": "4" } }), { status: 200, answered: [] });
 });
 
+test("the upload uses the token its own push just got: that pusher's, on that repository, once, and not for long", async t => {
+  let made = 0, now = Date.now();
+  const used: Array<string | null> = [], real = { fetch: globalThis.fetch, now: Date.now };
+  t.after(() => { globalThis.fetch = real.fetch; Date.now = real.now; });
+  Date.now = () => now;
+  const ref = "refs/heads/feature", line = `ok ${ref}\n`;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    if (init.method === "POST") used.push(new Headers(init.headers).get("authorization"));
+    return new Response(`000eunpack ok\n${(line.length + 4).toString(16).padStart(4, "0")}${line}0000`);
+  }) as typeof fetch;
+  const get = async () => ({ info: async () => ({ remote: "https://storage.invalid/app.git", defaultBranch: "main" }), createToken: async () => ({ plaintext: `token-${++made}` }), [Symbol.dispose]() {} });
+  const ask = async (path: string, init: RequestInit, authorization = "Basic one", repo = "app") => (await gitEndpoint(new Request(`https://host.invalid/git/${repo}.git${path}`, { ...init, headers: { authorization, ...init.headers } }),
+    { environment: { ARTIFACTS: { get } as unknown as Artifacts }, workflow: {} as never, runUrl: id => id, events: async () => new Response(""), queue: () => { throw Error("no queue"); } })).arrayBuffer();
+  const refs = (...of: string[]) => ask("/info/refs?service=git-receive-pack", {}, ...of);
+  // Deletes a branch: nothing runs.
+  const command = `${"a".repeat(40)} ${zero} ${ref}\0 report-status`, body = `${(command.length + 4).toString(16).padStart(4, "0")}${command}0000`;
+  const upload = async (size = body.length, ...of: string[]) => { await ask("/git-receive-pack", { method: "POST", body, headers: { "content-length": String(size) } }, ...of); return used.at(-1); };
+
+  await refs();
+  assert.equal(await upload(), "Bearer token-1");
+  assert.equal(await upload(), "Bearer token-2", "only once");
+  await refs();
+  assert.equal(await upload(body.length, "Basic two"), "Bearer token-4", "another pusher");
+  assert.equal(await upload(body.length, "Basic one", "other"), "Bearer token-5", "another repository");
+  assert.equal(await upload(2_000_000), "Bearer token-6", "a large upload may take longer than the token lives");
+  await refs();
+  now += 16_000;
+  assert.equal(await upload(), "Bearer token-8", "too late");
+});
+
 test("the host offers `quiet`, which Artifacts doesn't, so that Git says when nobody watches a push", () => {
   // Artifacts' own answer (2026-12-23), with another commit id.
   const id = "a".repeat(40), able = "agent=gitty/1.0 object-format=sha1 report-status report-status-v2 delete-refs atomic ofs-delta side-band side-band-64k symref=HEAD:refs/heads/main";

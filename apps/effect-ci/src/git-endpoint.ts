@@ -265,6 +265,23 @@ const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyA
  * pusher's clone calls the default instead, `refused` the project's own when no repository can have it. */
 interface Made { readonly branch: string; readonly guessed: boolean; readonly other?: string; readonly refused?: string }
 
+/** What a push's first request (`GET info/refs`) opened, for its second one, the upload: the same pusher's, on the same
+ * repository, once. In this isolate's memory only, never sent or stored; another isolate opens the repository again. */
+const openedFor = new Map<string, { readonly remote: string; readonly defaultBranch: string; readonly minted: Promise<{ readonly plaintext: string }>; readonly until: number }>();
+/** The token lives 60 s from the first request. A small upload that starts within the first 15 s is long done by then. */
+const reuseMs = 15_000, reuseBytes = 1_000_000;
+const pusherOf = async (request: Request, repo: string) => {
+  const signIn = request.headers.get("authorization");
+  return signIn ? `${repo} ${[...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signIn)))].map(byte => byte.toString(16).padStart(2, "0")).join("")}` : undefined;
+};
+const takeOpened = async (request: Request, repo: string) => {
+  const key = await pusherOf(request, repo), opened = key ? openedFor.get(key) : undefined;
+  if (!key || !opened) return undefined;
+  openedFor.delete(key);
+  const size = Number(request.headers.get("content-length") ?? NaN);
+  return Date.now() < opened.until && size <= reuseBytes ? opened : undefined;
+};
+
 /** GET info/refs and POST git-upload-pack / git-receive-pack for /git/<repo>.git. */
 export async function gitEndpoint(request: Request, host: GitHost): Promise<Response> {
   try { return await answer(request, host); }
@@ -293,7 +310,8 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
     const bytes = new Uint8Array(buffer);
     return { bytes, budget: startsRuns(parseReceivePack(bytes).updates).length ? (host.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(host.index)) : undefined };
   }) : undefined;
-  const [opened] = await Promise.all([existing(binding, repo, scope, seconds).catch(async (error: unknown) => {
+  const known = pushes ? await takeOpened(request, repo) : undefined, asked = Date.now();
+  const [opened] = await Promise.all([known ?? existing(binding, repo, scope, seconds).catch(async (error: unknown) => {
     // Git shows no body of a push that fails, only what its report says.
     if (!upload || !isNotAnswering(error)) throw error;
     return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
@@ -332,6 +350,11 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
         const response = await answering("refs", () => upstream(`/info/refs?service=${service}`, { method: "GET" }), unused => unused.body?.cancel());
         return { response, body: await response.arrayBuffer() };
       });
+      if (response.ok && scope === "write") {
+        for (const [key, { until }] of openedFor) if (until < Date.now()) openedFor.delete(key);
+        const key = await pusherOf(request, repo);
+        if (key) openedFor.set(key, { remote, defaultBranch, minted: Promise.resolve(await minted), until: asked + reuseMs });
+      }
       const said = scope === "write" ? host.calls?.log("GET info/refs") : undefined;
       return new Response(response.ok && scope === "write" ? offerQuiet(new Uint8Array(body)) as Uint8Array<ArrayBuffer> : body, { status: response.status, headers: { ...(said ? { [callsHeader]: JSON.stringify(said) } : {}), "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
     }
