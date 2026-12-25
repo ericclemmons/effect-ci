@@ -32,6 +32,7 @@
     "sucrase": "3.35.1"
   },
   "devDependencies": {
+    "@alchemy.run/domain": "2.0.0-beta.88",
     "@cloudflare/artifacts": "0.1.0",
     "@cloudflare/kumo": "2.22.0",
     "@cloudflare/vite-plugin": "2.0.0-rc.9",

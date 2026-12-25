@@ -23,6 +23,11 @@ examples are the acceptance criteria; keep tests aligned with those examples
 instead of preserving old implementation details. Test updates do not require
 separate permission.
 
+What the host decides (landing, reuse, approvals, shipping, ownership, access) is in
+[`apps/effect-ci/domain`](apps/effect-ci/domain). People own those scenes and rules, agents
+own the code. When one fails, the code is wrong. Change one only when somebody asked for that
+behavior, and say so in the pull request. A new case of a decision is a scene there, not a new test.
+
 Keep moving. Stop and ask at one-way doors: irreversible changes, destructive
 operations, or decisions that need authority we do not have. Two-way doors swing
 freely. Walk through them: try reversible changes and learn from running them

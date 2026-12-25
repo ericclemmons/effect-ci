@@ -1,13 +1,8 @@
-// GATE-1: the four holes a TLA-ts check of the protected default branch found (VERIFY-1),
-// as host-level tests. Everything is in memory: Artifacts refs are a Map, the Workflow binding is
-// a Map, and `fetch` is a receive-pack stub that only does the ref compare-and-swap. The deploy
-// token is the literal "local-placeholder" through the CLOUDFLARE_DEPLOY_TOKEN fallback.
-// The models these mirror are in ../models (gate.tla.ts).
+// What ../domain/landing doesn't tell of the queue and of pushes around the host: runs of another kind, a budget that's used, a run that's gone.
+// Everything is in memory: Artifacts' refs and the Workflow's runs are Maps, and `fetch` is a receive-pack stub that only does the ref compare-and-swap.
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as push from "./artifacts-push.ts";
-import { runEnvironment } from "./deploy-credentials.ts";
-import { reuseNamespacesOf } from "./check-receipts.ts";
 import { BranchQueue } from "./merge-queue.ts";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git";
@@ -64,7 +59,6 @@ const host = () => {
   /** A raw `git push` straight to Artifacts: the ref moves, the event is delivered later. */
   const rawPush = (after: string) => { const before = refs.get(main)!; refs.set(main, after); return event(main, before, after); };
   const dispatch = (body: unknown) => push.dispatchArtifactsPush(body, environment, workflow, index);
-  /** Every event the host's own ref moves would deliver, dispatched (the host must start nothing for them). */
   const runsOf = (revision: string) => [...runs.entries()].filter(([, run]) => run.params.revision === revision);
   const finish = (id: string, status = "complete") => { runs.get(id)!.status = status; };
   /** What EffectCIWorkflow.run does after a run passes. */
@@ -75,70 +69,6 @@ const host = () => {
   };
   return { refs, runs, workflow, index, environment, event, rawPush, dispatch, runsOf, finish, passed };
 };
-type Host = ReturnType<typeof host>;
-
-const deployEnv = { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_DEPLOY_TOKEN: "local-placeholder" };
-/** The token a run gets and the receipts it trusts, decided as the host Workflow decides them. */
-const trustOf = async (h: Host, id: string) => {
-  const { params } = h.runs.get(id)!;
-  const landed = await push.landedRun(h.index, "demo", "main", params);
-  const environment = await runEnvironment(deployEnv, { instanceId: id, ref: params.ref, revision: params.revision, landed,
-    ...(params.queue ? { queue: params.queue } : {}) }, async () => {});
-  return { token: environment.CLOUDFLARE_API_TOKEN, receipts: reuseNamespacesOf({ trigger: "remote", ...params }, main, landed).reads };
-};
-/** No run of an unchecked commit has the deploy token or trusts a receipt. */
-const noUncheckedTrust = async (h: Host, ...unchecked: string[]) => {
-  for (const [id, run] of h.runs) {
-    if (!unchecked.includes(run.params.revision)) continue;
-    const trust = await trustOf(h, id);
-    assert.equal(trust.token, undefined, `${id} (${run.params.ref}) gets no deploy token`);
-    assert.deepEqual(trust.receipts, [], `${id} trusts no receipts`);
-  }
-};
-
-test("F1a: two raw pushes, events in order: both are taken back and gated, main never stays at an unchecked commit", async () => {
-  const h = host();
-  const eB = h.rawPush(B), eC = h.rawPush(C);
-  await h.dispatch(eB);
-  await h.dispatch(eC);
-  assert.equal(h.refs.get(main), A, "main is back at A");
-  for (const revision of [B, C]) {
-    const runs = h.runsOf(revision);
-    assert.equal(runs.length, 1, `${revision[0]} has one run`);
-    assert.deepEqual(runs[0]![1].params.queue, { base: "main" }, `${revision[0]} is checked as a MergeQueue run`);
-  }
-  await noUncheckedTrust(h, B, C);
-});
-
-test("F1b: two raw pushes, events out of order: the take-back is not a host move, so B's own event still gates B", async () => {
-  const h = host();
-  const eB = h.rawPush(B), eC = h.rawPush(C);
-  await h.dispatch(eC);
-  await h.dispatch(eB);
-  assert.equal(h.refs.get(main), A, "main is back at A");
-  assert.equal(h.runsOf(B).length, 1);
-  assert.deepEqual(h.runsOf(B)[0]![1].params.queue, { base: "main" });
-  await noUncheckedTrust(h, B, C);
-});
-
-test("F1: both gated commits land once their MergeQueue runs pass, in either order, and only then get main runs", async () => {
-  for (const order of [[B, C], [C, B]] as const) {
-    const h = host();
-    const eB = h.rawPush(B), eC = h.rawPush(C);
-    await h.dispatch(eB);
-    await h.dispatch(eC);
-    for (const revision of order) await h.passed(h.runsOf(revision).find(([, run]) => run.params.queue)![0]);
-    assert.equal(h.refs.get(main), C, `main lands at C (${order.map(x => x[0]).join(" then ")})`);
-    assert.equal(await h.index.landed("demo", "main", C), true);
-    const landedRun = h.runs.get(push.landedRunId("demo", "main", C))!;
-    assert.equal(landedRun.params.ref, main);
-    assert.equal((await trustOf(h, push.landedRunId("demo", "main", C))).token, "local-placeholder", "C's landed run deploys");
-    // The host's own move delivers an event too: it starts nothing more.
-    const before = h.runs.size;
-    await h.dispatch(h.event(main, order[0] === B ? B : A, C));
-    assert.equal(h.runs.size, before);
-  }
-});
 
 test("F2: the merge queue lands only on a MergeQueue run of the candidate, not on a reused feature run", async () => {
   const h = host();
@@ -181,29 +111,6 @@ test("F2: a raw push of a commit that passed only on a feature branch is still t
   await h.dispatch(h.rawPush(B));
   assert.equal(h.refs.get(main), A);
   assert.equal(h.runsOf(B).filter(([, run]) => run.params.queue).length, 1);
-  await noUncheckedTrust(h, B);
-});
-
-test("a raw push of a commit whose MergeQueue run passed stays, and the host lands it as its own", async () => {
-  const h = host();
-  await h.dispatch(h.rawPush(B));
-  const queueRun = h.runsOf(B).find(([, run]) => run.params.queue)![0];
-  h.finish(queueRun);
-  // Its pending merge was lost (say the run's landing step failed): someone pushes B again.
-  await h.index.takePendingMerge("demo", B);
-  const result = await h.dispatch(h.rawPush(B));
-  assert.equal(h.refs.get(main), B);
-  assert.equal(await h.index.landed("demo", "main", B), true);
-  assert.ok("instanceId" in result && result.instanceId === push.landedRunId("demo", "main", B));
-});
-
-test("one raw push is taken back and checked as a MergeQueue run with no token", async () => {
-  const h = host();
-  await h.dispatch(h.rawPush(B));
-  const [id, run] = h.runsOf(B)[0]!;
-  assert.equal(h.refs.get(main), A);
-  assert.deepEqual(run.params.queue, { base: "main" });
-  assert.equal((await trustOf(h, id)).token, undefined);
 });
 
 test("a raw push to main once the budget is used: still taken back, and no run starts until it is pushed again", async () => {
@@ -221,77 +128,9 @@ test("a raw push to main once the budget is used: still taken back, and no run s
   assert.equal(h.refs.get(main), A, "and lands only once that run passed");
 });
 
-test("POST /runs: a main-ref run only for a commit the host landed on main", async () => {
+test("POST /runs: another host's repository runs, without a token", async () => {
   const h = host();
-  const allowed = (input: { repository: string; ref?: string; revision: string }) => push.remoteRunAllowed(h.environment, h.index, input);
-  assert.equal(await allowed({ repository: remote, ref: main, revision: B }), false, "an unlanded commit cannot run as main");
-  assert.equal(await allowed({ repository: remote, ref: "refs/heads/feature", revision: B }), true, "any branch may run");
-  assert.equal(await allowed({ repository: "https://github.com/acme/demo.git", ref: main, revision: B }), true, "another host's repository runs without a token");
-  await h.index.setLanded("demo", "main", B);
-  assert.equal(await allowed({ repository: remote, ref: main, revision: B }), true);
-  // A run started anyway (an older host) still gets no token: the Workflow decides that itself.
-  h.runs.set("forged", { params: { ref: main, revision: C }, status: "running" });
-  await noUncheckedTrust(h, C);
-});
-
-test("F1: a raw push that creates main is taken back and gated too: main never starts at an unchecked commit", async () => {
-  const h = host();
-  h.refs.delete(main);
-  h.refs.set(main, B);
-  await h.dispatch(h.event(main, zero, B));
-  assert.equal(h.refs.get(main), undefined, "main is taken back to nothing: no trusted commit yet");
-  const runs = h.runsOf(B);
-  assert.equal(runs.length, 1, "B has one run");
-  assert.deepEqual(runs[0]![1].params.queue, { base: "main" }, "B is checked as a MergeQueue run");
-  await noUncheckedTrust(h, B);
-  // The take-back's own event starts nothing.
-  await h.dispatch(h.event(main, B, zero));
-  assert.equal(h.runsOf(B).length, 1);
-  // Once B's MergeQueue run passes, the host creates main at B, and only then runs it as main.
-  await h.passed(runs[0]![0]);
-  assert.equal(h.refs.get(main), B);
-  assert.equal(await h.index.landed("demo", "main", B), true);
-  assert.equal((await trustOf(h, push.landedRunId("demo", "main", B))).token, "local-placeholder", "B's landed run deploys");
-});
-
-test("the first landing, which creates main, starts main's run once: its own move's event starts nothing more", async () => {
-  const h = host();
-  h.refs.delete(main);
-  let saved: any;
-  const queue = new BranchQueue({ environment: h.environment as never, workflow: h.workflow, index: h.index, repo: "demo", branch: "main" },
-    { load: async () => saved, save: async (state: any) => { saved = state; } });
-  const { id } = await queue.enqueue({ before: zero, after: A });
-  await queue.tick(true);
-  h.finish(h.runsOf(A).find(([, run]) => run.params.queue)![0]);
-  await queue.tick(true);
-  assert.deepEqual((await queue.poll(id, 0)).done, { landed: A });
-  assert.equal(h.refs.get(main), A);
-  const before = [...h.runs.keys()];
-  await h.dispatch(h.event(main, zero, A));
-  assert.deepEqual([...h.runs.keys()], before, "main's landed run is its only run of A");
-});
-
-// Live on effect-ci-checks (gate-live-mxxdl43s): a seed pushed straight to Artifacts created main at
-// A, the host took it back (F1), and the next push through the host (A → B) was rebased onto
-// nothing: a commit with `parent 0000…`, refused as "could not store its rebase: missing object".
-test("a push onto a main the host took back lands its own commit, with its history, once its run passes", async () => {
-  const h = host();
-  h.refs.delete(main);
-  let saved: any;
-  const queue = new BranchQueue({ environment: h.environment as never, workflow: h.workflow, index: h.index, repo: "demo", branch: "main" },
-    { load: async () => saved, save: async (state: any) => { saved = state; } });
-  const bodies: string[] = [];
-  const receive = globalThis.fetch;
-  globalThis.fetch = (async (url: string, init: RequestInit) => { bodies.push(new TextDecoder("latin1").decode(init.body as Uint8Array)); return receive(url, init); }) as typeof fetch;
-  const { id } = await queue.enqueue({ before: A, after: B });
-  await queue.tick(true);
-  assert.equal(bodies.some(body => body.includes(`parent ${zero}`)), false, "no commit on a zero parent");
-  const checked = h.runsOf(B).find(([, run]) => run.params.queue);
-  assert.ok(checked, "B itself is checked as a MergeQueue run");
-  h.finish(checked[0]);
-  await queue.tick(true);
-  assert.deepEqual((await queue.poll(id, 0)).done, { landed: B });
-  assert.equal(h.refs.get(main), B);
+  assert.equal(await push.remoteRunAllowed(h.environment, h.index, { repository: "https://github.com/acme/demo.git", ref: main, revision: B }), true);
 });
 
 // COST-GUARD: a run that no longer exists (retention, a deleted instance) never finishes: the

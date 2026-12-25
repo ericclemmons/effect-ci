@@ -48,16 +48,7 @@ preview and through the production redirect. The public screenshot contains only
 the fixture. Slack screenshots and full actor/capability records remain private.
 There is no new video, benchmark, arbitrary-repo enrollment or paid repair proof.
 
-## Read-only revalidation
-
-```sh
-LIVE_DEMO_PREVIEW=1 LIVE_DEMO_PREVIEW_CURRENT=1 \
-  CF_BIN=apps/effect-ci/node_modules/.bin/cf \
-  node --test apps/effect-ci/src/live-demo-preview.test.ts
-```
-
-Omit CURRENT after a legitimate future release. The checks only read retained
-history, existing version metadata/allocation and public HTTP bytes. Never
+Never
 dispatch or replay a release merely to refresh this evidence. Private create-only
 receipts preserve preflight/push, native history, observations, browser captures,
 consumed decisions, GitHub results and independent acceptance.

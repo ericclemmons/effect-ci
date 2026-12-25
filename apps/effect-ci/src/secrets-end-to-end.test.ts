@@ -171,7 +171,7 @@ test("a real process never holds the secret; only its own host gets it, a redire
   await second.run(step);
   assert.deepEqual(at("https://api.example.com/user").map(call => call.authorization), ["Bearer effect-ci-secret-API_TOKEN-end"]);
 
-  // Removed: the step has nothing, and an old placeholder is worth nothing. That it fails by name: secret-grants.test.ts, project-env.test.ts.
+  // Removed: the step has nothing, and an old placeholder is worth nothing. That it fails by name: ../domain/access, project-env.test.ts.
   const third = await host(directory, seen, {});
   t.after(third.close);
   assert.match((await third.run("console.log(process.env.API_TOKEN)")).stdout, /^undefined/);

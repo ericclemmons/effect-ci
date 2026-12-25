@@ -35,28 +35,6 @@ test("without a quick answer it is saved, and a later yes goes on from there", a
   assert.equal(asked[1], `${asked[0]} (wait 2)`, "the same question");
 });
 
-test("a quick no ends it, and nobody ever ends it", async () => {
-  const no = await asks(["rejected"]);
-  assert.ok(!no.passed);
-  assert.equal(no.did, "run, ask");
-  assert.ok(!(await asks(["nobody", "nobody"])).passed);
-});
-
-for (const [when, answers] of [["a yes", ["approved", "approved"]], ["the wait", ["nobody", "approved"]]] as const) test(`a Container lost before ${when} came back: the step starts over and asks another question`, async () => {
-  let times = 0;
-  const { did, asked, passed, failure } = await asks(answers, { lost: () => ++times === 1 });
-  assert.ok(passed, failure);
-  assert.equal(did, "run, ask, still there?, run, ask, still there?, ship");
-  assert.notEqual(asked[0], asked[1]);
-  assert.doesNotMatch(asked[1]!, /wait/, "not a later wait of the first one: its answer counts for nothing");
-});
-
-test("a Container lost again and again ends the step: it never ships", async () => {
-  const { did, passed } = await asks(["approved", "approved", "approved", "approved"], { lost: () => true });
-  assert.ok(!passed);
-  assert.equal(did, "run, ask, still there?, run, ask, still there?, run, ask, still there?");
-});
-
 test("a step that would undo something, and its second question, are saved before they ask", async () => {
   const undone = await asks(["rejected"], { undo: true });
   assert.equal(undone.did, "run, checkpoint, stop, ask, restore, undo");

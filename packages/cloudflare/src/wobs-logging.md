@@ -45,16 +45,6 @@ one attempt despite limit10. Native `logs.workersLogs` persisted structured info
 warning, handled-error, and terminal-error records with the expected context.
 The handled error did not fail the successful run. No Slack message was posted.
 
-Read-only repeatable assertion (while recorded logs remain retained):
-
-```sh
-HMD_CF_BIN=/path/to/cf \
-WOBS_LOG_ACCOUNT=<account-id> \
-WOBS_LOG_RETRY_INSTANCE=coverage-effect-wobs-retry-20261012-1 \
-WOBS_LOG_TERMINAL_INSTANCE=coverage-effect-wobs-terminal-20261012-1 \
-node --test packages/cloudflare/src/live-wobs-logging.test.ts
-```
-
 The static native dataset was available in this account; this is not a guarantee
 for Log Explorer-backed datasets or unsampled complete log collection. Standard
 Effect log-level filtering still applies before records reach this logger.

@@ -272,25 +272,6 @@ for (const container of [false, true]) test(`planned in ${container ? "a Contain
   assert.equal(await push(commit(other)), "answered");
 });
 
-test("a check that reads the commit starts a run on every push", async t => {
-  const { commit, push } = host(t, { names: ["EFFECT_CI_REVISION"] });
-  await push(commit(files));
-  assert.deepEqual(await push(commit(files)), ["check-a"]);
-});
-
-test("a CI.always check starts a run on every push", async t => {
-  const { commit, push } = host(t, { always: true });
-  await push(commit(files));
-  assert.deepEqual(await push(commit(files)), ["check-a"]);
-});
-
-test("a changed secret starts a run", async t => {
-  const { commit, push } = host(t, { secret: true });
-  await push(commit(files));
-  assert.equal(await push(commit(files)), "answered");
-  assert.deepEqual(await push(commit(files), { token: "two" }), ["check-a"]);
-});
-
 test("red runs before the first green one: a Container plans each, and the next push is answered", async t => {
   const { commit, push } = host(t, { container: true }), red = { ...files, "b/red.txt": "" };
   await push(commit(red), { red: true });

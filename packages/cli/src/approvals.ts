@@ -41,12 +41,13 @@ export const approvalRequestMarker = CIInternal.approvalRequestMarker
 /** Requests a hosted run reported for the host to ask: the host asks them, so they are no error. */
 export const hostedApprovals = CIInternal.hostedApprovals
 
-/** A decision bound to another request (the host showed the approver a different one) answers
- * nothing: the request is asked again. */
+/** A decision bound to other requests (the host showed the approver those) answers nothing: the
+ * request is asked again. On a host each decision is bound. */
 const boundDecision = (environment: NodeJS.ProcessEnv,
   request: { readonly stepId: string; readonly title: string; readonly key: string }) => {
   const bound = environment[CIInternal.approvedRequestEnvironmentName(request.stepId)]
-  return bound !== undefined && bound !== request.key ? undefined : environmentAnswer(environment, request)
+  const counts = bound === undefined ? environment.EFFECT_CI_HOSTED_APPROVALS !== "1" : bound.split(",").includes(request.key)
+  return counts ? environmentAnswer(environment, request) : undefined
 }
 
 export interface HostedApprovalRequest {
