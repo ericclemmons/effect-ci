@@ -90,6 +90,8 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
   async enqueue(repo: string, branch: string, push: { before: string; after: string }, origin?: string) {
     const received = Date.now();
     await this.ctx.storage.put("queue:where", { repo, branch, ...(origin ? { origin } : {}) } satisfies Where);
+    // A commit no check has to run for lands in this very call: should this Object restart meanwhile, the alarm moves the queue.
+    await this.#arm("queue", received + 3000);
     const queued = await this.#open(repo, branch, origin).enqueue(push);
     await this.ctx.storage.put("queue:quiet", 0);
     await this.#keepMoving();

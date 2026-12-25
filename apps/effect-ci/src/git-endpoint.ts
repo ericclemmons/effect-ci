@@ -628,7 +628,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     }
   }
   const queue = context.queue(repo, branch);
-  const { id } = await (context.calls ?? untimed).time("worker", "queue.enqueue", () => retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs));
+  const { id } = await (context.calls ?? untimed).time("worker", "queue.enqueue", () => retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs, 5, () => true));
   queued();
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
