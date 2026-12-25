@@ -8,9 +8,9 @@
  *   newer commit changed what it read last time (its prediction), it is cancelled; otherwise it
  *   keeps running, and its result counts for the newer commit too. The protected default branch
  *   never cancels.
- * - Before running a check, a run looks for the latest attempt on its branch. A passed attempt
- *   whose reads no commit the branch ran since touched is reused: after a commit and its revert, a
- *   check that ships runs again. An attempt still in flight whose prediction the
+ * - Before running a check, a run looks for the last answer it gave on the same content: whatever ran on
+ *   other content since, a pass is reused (`foundBefore`). A check that may have shipped something, or that
+ *   comes after one, goes by the order too (`byContent`): after a commit and its revert it runs again. An attempt still in flight whose prediction the
  *   change didn't touch is waited for, and its real reads are checked once it finishes. Anything
  *   else runs here.
  *
@@ -130,6 +130,8 @@ export interface BranchCoordinatorApi {
   last(key: string): Promise<PackedReads | undefined>
   /** The newest attempt at `key` by another run. `ended`: that passed or failed, as one that still runs or was stopped says nothing of the check. */
   latest(key: string, run: string, ended?: boolean): Promise<CheckAttempt | undefined>
+  /** The attempts at `key` by other runs that passed or failed, newest first. One that was stopped says nothing of the check. */
+  answers(key: string, run: string): Promise<ReadonlyArray<CheckAttempt>>
   attempt(id: string): Promise<CheckAttempt | undefined>
   /** The steps `run` left to a commit that landed later and passed them first, with that commit. */
   replaced(run: string): Promise<Readonly<Record<string, string>>>
@@ -316,6 +318,12 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
       if (attempt && attempt.run !== run && !(ended && (attempt.state === "cancelled" || attempt.state === "running"))) return attempt
     }
     return undefined
+  }
+
+  async answers(key: string, run: string): Promise<ReadonlyArray<CheckAttempt>> {
+    const ids = await this.storage.get<ReadonlyArray<string>>(`attempts:${key}`) ?? []
+    const attempts = await Promise.all([...ids].reverse().map(id => this.storage.get<CheckAttempt>(`attempt:${id}`)))
+    return attempts.filter(attempt => attempt !== undefined && attempt.run !== run && !attempt.abandoned && (attempt.state === "passed" || attempt.state === "failed")) as ReadonlyArray<CheckAttempt>
   }
 
   async attempt(id: string): Promise<CheckAttempt | undefined> {
@@ -787,7 +795,7 @@ const lineOf = (mark: string, command: string) => new RegExp(`^ ?${mark}(.*)$`, 
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
   // "reads-14": every name as the program wrote it, left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag, and one behind an approval in its mark: it answers for the same check.
-  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, "").replace(new RegExp(`^ ?(${CIInternal.keptWorkMark}|${CIInternal.broughtMark}).*\n`, "gm"), ""), check.cwd])
+  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, "").replace(`${CIInternal.afterSecretsMarker} `, "").replace(new RegExp(`^ ?(${CIInternal.keptWorkMark}|${CIInternal.broughtMark}).*\n`, "gm"), ""), check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -845,6 +853,12 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
 /** It is given a secret or an answer from outside, or a person approves it, or what it waits for. */
 const mayShip = (check: AskedCheck): boolean => Object.keys(check.variables ?? {}).length > 0 || check.command.includes(CIInternal.approvalCheckMarker) || justApproved(check)
 
+/** Its answer belongs to the content it read, whenever and on whichever commit it ran. Not so for a check that may ship, or that comes after
+ * one: what is live is no content of its commit, so for those every commit that ran since counts (`changedSince`), and going back runs
+ * them again. On the default branch that may be any step its merge queue didn't check first, also one that is given no secret. */
+const byContent = async (options: Pick<SupersedeOptions, "landedFrom">, check: AskedCheck): Promise<boolean> =>
+  !mayShip(check) && !check.command.includes(CIInternal.afterSecretsMarker) && (!options.landedFrom || await options.landedFrom.ran(checkStep(check)))
+
 /** What changed between two commits, for `check`. Another commit gives a check that asked for the commit's name the same
  * result, but for that name, while no file it read changed. One that is given a secret, or that a person approves (it, or
  * what it waits for), may ship under that name: for it, another commit is another answer. */
@@ -855,13 +869,37 @@ const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: st
   return { ...changes, answers }
 }
 
+/** The last of `answers` (newest first) that `check` gave on the very content of its commit, and given the same variables. A failure
+ * counts too, so an older pass doesn't: it had the same content, and another answer. `counts`: whether a pass may be taken here at all. */
+const foundBefore = async (options: SupersedeOptions, check: AskedCheck, answers: ReadonlyArray<CheckAttempt>, counts: (attempt: CheckAttempt) => boolean | Promise<boolean> = () => true): Promise<CheckAttempt | undefined> => {
+  for (const attempt of answers) {
+    const failed = attempt.state !== "passed"
+    // It may have been this content.
+    if (failed && !attempt.reads) return attempt
+    if (changedRead(attempt.reads, await changesFor(options, check, attempt.commit, check.commit)) !== undefined) continue
+    // Only a pass says which variables it read.
+    if (failed || attempt.result && await changedVariable(options, attempt, check) === undefined && await counts(attempt)) return attempt
+  }
+  return undefined
+}
+
+/** The attempt on this branch that says most about `check`: its last answer on this content, or one that still runs and by what it read last
+ * has the same. `other`: there is none, and this is only its last attempt, on other content. */
+const lastAttempt = async (options: SupersedeOptions, check: AskedCheck): Promise<{ readonly earlier?: CheckAttempt; readonly other?: true }> => {
+  const key = checkKey(options, check), latest = await options.coordinator.latest(key, check.run)
+  if (!latest || !await byContent(options, check)) return latest ? { earlier: latest } : {}
+  if (latest.state === "running" && changedRead(latest.prediction, await changesFor(options, check, latest.commit, check.commit)) === undefined) return { earlier: latest }
+  const found = latest.state === "passed" && await foundBefore(options, check, [latest]) || await foundBefore(options, check, await options.coordinator.answers(key, check.run))
+  return found ? { earlier: found } : { earlier: latest, other: true }
+}
+
 /**
  * What `check`'s commit, or any commit the branch ran since `attempt`, changed of what it read, or a
  * variable its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
  * have shipped something else.
  */
-const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true; readonly changes?: Supersede.CommitChanges } | { readonly through: number }> => {
-  const since = await options.coordinator.since(attempt.id, asking)
+const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true; readonly changes?: Supersede.CommitChanges } | { readonly through: number | undefined }> => {
+  const since = await byContent(options, check) ? { commits: [], through: attempt.through } : await options.coordinator.since(attempt.id, asking)
   for (const by of new Set([check.commit, ...since?.commits ?? []])) {
     const changes = await changesFor(options, check, attempt.commit, by), input = changedRead(attempt.reads, changes)
     if (input !== undefined) return { input, by, changes }
@@ -986,18 +1024,28 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
   const pushed = await options.pushed()
+  if (!pushed) return undefined
   // An older push's run may come to this check after the last push's passed it, and is stopped then.
-  const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run, true)
-  if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
-  const changes = await changesFor(options, check, proven.commit, check.commit)
-  if (changes.unknown) return undefined
-  // The host's own run of that commit, on this branch: whoever starts one by hand chooses its ref.
-  const from = proven.commit === check.commit ? pushed : await options.pushed(proven.commit)
-  if (!from?.runs.includes(ownRun(proven.run))) return undefined
-  if (Object.values(proven.variables ?? {}).some(({ secret }) => secret) || await changedVariable(options, proven, check) !== undefined) return undefined
-  if (changedRead(proven.reads, changes) !== undefined) return undefined
+  const answers = await pushed.coordinator.answers(checkKey(options, check), check.run)
+  const proven = await foundBefore(options, check, await byContent(options, check) ? answers : answers.slice(0, 1), async ({ run, commit, reads, reused, variables }) => {
+    if (!reads || reused || Object.values(variables ?? {}).some(({ secret }) => secret) || (await options.changes(commit, check.commit)).unknown) return false
+    // The host's own run of that commit, on this branch: whoever starts one by hand chooses its ref.
+    const from = commit === check.commit ? pushed : await options.pushed!(commit)
+    return !!from?.runs.includes(ownRun(run))
+  })
+  if (proven?.state !== "passed" || !proven.result) return undefined
   return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run, and nothing it read changed since: reused`)
 }
+
+type Landings = Awaited<ReturnType<NonNullable<SupersedeOptions["landings"]>>>
+/** The last answer on this content among the candidates that landed, newest first. The newest is asked alone: mostly it has it. */
+const foundLanded = async (options: SupersedeOptions, check: AskedCheck, landings: Landings, ranThere = false): Promise<CheckAttempt | undefined> => {
+  const answers = async (some: Landings) => (await Promise.all(some.map(({ coordinator }) => coordinator.latest(checkKey(options, check), check.run))))
+    .filter(attempt => attempt !== undefined && (attempt.state === "passed" || attempt.state === "failed") && !attempt.abandoned && !(ranThere && attempt.reused)) as ReadonlyArray<CheckAttempt>
+  return await foundBefore(options, check, await answers(landings.slice(0, 1))) ?? await foundBefore(options, check, await answers(landings.slice(1)))
+}
+const takeLanded = (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt | undefined) => proven?.state === "passed" && proven.result
+  ? adopt(options, check, proven, proven.result, ({ why }) => `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: ${why}, reused`, true) : undefined
 
 /** Then the last candidate that landed with an attempt at it. `ranThere`: with one that ran there, not a pass it took over from an earlier one.
  * Its pass counts when neither this commit nor any that landed since changed what it read, as on a branch
@@ -1005,6 +1053,7 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 const queuedResult = async (options: SupersedeOptions, check: AskedCheck, ranThere = false): Promise<ReusedCheck | undefined> => {
   const since = [check.commit]
   if (answersIn(check.variables).length) return undefined
+  if (await byContent(options, check)) return takeLanded(options, check, await foundLanded(options, check, await options.landings?.() ?? []))
   for (const { commit, coordinator } of await options.landings?.() ?? []) {
     const proven = await coordinator.latest(checkKey(options, check), check.run)
     if (ranThere && proven?.reused) { since.push(commit); continue }
@@ -1041,6 +1090,12 @@ const landedSince = async (options: SupersedeOptions, check: AskedCheck): Return
  * is as old as the run it came from: it says nothing about a failure on the default branch since. */
 const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.mainRun || !options.fallback || Object.keys(check.variables ?? {}).length) return undefined
+  if (await byContent(options, check)) {
+    const newer = await landedSince(options, check), older = (await options.mainLandings?.() ?? []).filter(({ commit }) => !newer.some(landing => landing.commit === commit))
+    const pushRun = ({ run, commit, variables }: CheckAttempt) => !Object.values(variables ?? {}).some(({ secret }) => secret) && options.mainRun!(ownRun(run), commit)
+    return takeLanded(options, check, newer.length ? await foundLanded(options, check, newer, await options.fallback.ran(checkStep(check))) : undefined
+      ) ?? takeLanded(options, check, await foundBefore(options, check, await options.fallback.answers(checkKey(options, check), check.run), pushRun) ?? await foundLanded(options, check, older))
+  }
   const landings = await landedSince(options, check), own = landings.length > 0 && await options.fallback.ran(checkStep(check))
   for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check)) && !(own && (await coordinator.latest(checkKey(options, check), check.run))?.reused))
     return queuedResult({ ...options, landings: async () => landings }, check, own)
@@ -1062,16 +1117,17 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck,
   if (runsAlways(check) || options.forced) return undefined
   const landed = await landedResult(options, check)
   if (landed) { already?.(); return landed }
-  const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
-  const pushed = earlier ? undefined : await pushedResult(options, check)
+  const { earlier, other } = await lastAttempt(options, check), elsewhere = !earlier || other
+  const pushed = elsewhere ? await pushedResult(options, check) : undefined
   if (pushed) { already?.(); return pushed }
-  if (!earlier) return await queuedResult(options, check) ?? await mainResult(options, check)
+  const landings = elsewhere ? await queuedResult(options, check) ?? await mainResult(options, check) : undefined
+  if (landings || !earlier) return landings
   if (runs && earlier.state === "running" && ownRun(earlier.run) !== ownRun(check.run) && changedRead(earlier.prediction, await changesFor(options, check, earlier.commit, check.commit)) === undefined) runs(earlier)
   if (earlier.state !== "passed" || !earlier.result) return undefined
   const since = await changedSince(options, earlier, check)
   if ("input" in since) return undefined
   const from = await reusedFrom(options, earlier, check.commit)
-  await Promise.all([options.coordinator.update(earlier.id, { countFor: check.commit, through: since.through }), checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: ${from.why}, reused`)])
+  await Promise.all([options.coordinator.update(earlier.id, { countFor: check.commit, ...(since.through === undefined ? {} : { through: since.through }) }), checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: ${from.why}, reused`)])
   return { ...earlier.result, reused: from }
 }
 
@@ -1137,21 +1193,22 @@ const keptBuild = async (options: SupersedeOptions, check: SupersededCommand): P
   const { id, stepId, command } = JSON.parse(line) as { readonly id: string; readonly stepId: string; readonly command: string }
   const key = checkKey(options, { ...check, stepId, command }), plain = await options.variables?.plain?.()
   let no: string | undefined
-  for (const from of [options.landedFrom, options.coordinator]) {
-    const attempt = await from?.latest(key, check.run), files = attempt?.files, ran = attempt?.from ?? attempt?.commit
-    if (attempt?.state !== "passed" || !files || !plain) continue
+  // The newest first: why that one can't be used is what people hear.
+  for (const from of [options.landedFrom, options.coordinator]) for (const attempt of await from?.answers(key, check.run) ?? []) {
+    const { files, commit } = attempt, ran = attempt.from ?? commit
+    if (attempt.state !== "passed" || !files || !plain) continue
     if ("no" in files) { no ??= files.no; continue }
     const changed = async (): Promise<string | undefined> => {
       if (files.work !== lineOf(CIInternal.keptWorkMark, command)) return "its commands changed"
-      const input = changedRead(attempt.reads, await options.changes(ran!, check.commit))
+      const input = changedRead(attempt.reads, await options.changes(ran, check.commit))
       if (input !== undefined) return input === ".git/commit" || input.endsWith("its commit") ? "the commit id changed" : becauseText(becauseOf({ input }))
       const names = Object.keys(files.variables), now = await plainOf(options, names, plain), given = await options.variables!.given(names)
       const other = names.find(name => given[name] !== null || now[name]!.seen !== files.variables[name]!.seen)
       if (other !== undefined) return Supersede.commitVariables.includes(other) ? "the commit id changed" : `${other} changed`
-      if (!await check.files!.bring(files)) return `the build from ${short(ran!)} is no longer kept`
+      if (!await check.files!.bring(files)) return `the build from ${short(ran)} is no longer kept`
     }
     const why = await changed()
-    if (why === undefined) return { id, build: { ...attempt, files }, said: `reused from ${short(ran!)}, built ${ago(Date.now() - files.at)}: ${ran === check.commit ? "same commit" : "inputs unchanged"}` }
+    if (why === undefined) return { id, build: { ...attempt, files }, said: `reused from ${short(ran)}, built ${ago(Date.now() - files.at)}: ${ran === check.commit ? "same commit" : "inputs unchanged"}` }
     no ??= why
   }
   return { id, no: no ?? "no earlier build of it to use" }
@@ -1182,14 +1239,14 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   if (landed) return landed
 
   // An earlier run's attempt that counts for this commit.
-  const latest = await coordinator.latest(key, check.run)
-  if (fresh && latest?.state === "running") (await endIfDead(options, latest, say))()
-  const earlier = fresh ? undefined : latest, first = lookedUpOnce(options)
-  const pushed = options.pushed && !earlier && !fresh ? await pushedResult(first, check) : undefined
+  const latest = fresh ? await coordinator.latest(key, check.run) : undefined
+  if (latest?.state === "running") (await endIfDead(options, latest, say))()
+  const { earlier, other } = fresh ? {} as Awaited<ReturnType<typeof lastAttempt>> : await lastAttempt(options, check), first = lookedUpOnce(options), elsewhere = !fresh && (!earlier || other)
+  const pushed = options.pushed && elsewhere ? await pushedResult(first, check) : undefined
   if (pushed) return pushed
-  const queued = options.landings && !earlier && !fresh ? await queuedResult(first, check) : undefined
+  const queued = options.landings && elsewhere ? await queuedResult(first, check) : undefined
   if (queued) return queued
-  const main = options.mainRun && !earlier && !fresh ? await mainResult(first, check) : undefined
+  const main = options.mainRun && elsewhere ? await mainResult(first, check) : undefined
   if (main) return main
   let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? always(check) : justApproved(check) ? asksFirst
     : fresh || earlier ? undefined : await whyAnew(first, check).catch(() => undefined)
@@ -1201,7 +1258,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     if (earlier.state === "passed") {
       const since = earlier.result ? await changedSince(options, earlier, check) : { input: "its result", by: check.commit }
       if ("through" in since) {
-        await coordinator.update(earlier.id, { countFor: check.commit, through: since.through })
+        await coordinator.update(earlier.id, { countFor: check.commit, ...(since.through === undefined ? {} : { through: since.through }) })
         await say(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: ${(await reusedFrom(options, earlier, check.commit)).why}, reused`)
         return earlier.result!
       }
@@ -1219,7 +1276,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
           : since ? "input" in since ? since.input : undefined
           : done.state === "passed" ? "it passed without a result" : `it ${done.state}`
         if (since && "through" in since) {
-          await coordinator.update(done.id, { countFor: check.commit, through: since.through })
+          await coordinator.update(done.id, { countFor: check.commit, ...(since.through === undefined ? {} : { through: since.through }) })
           await say(`passed on ${short(done.commit)}, counts for ${short(check.commit)}: inputs unchanged`)
           return done.result!
         }

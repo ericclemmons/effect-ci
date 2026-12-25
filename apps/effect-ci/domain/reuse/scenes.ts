@@ -1,5 +1,9 @@
 // Does an earlier pass still count, or does the check run again? The scenes. People own this folder.
-// There is one check, which reads app.txt. Its pass counts as long as nothing it really read is different.
+// There is one check, which reads app.txt. Its pass belongs to the content it really read, not to a commit or a moment: the same content
+// again is the same pass, whatever happened in between. When it ran more than once on that content, the last answer counts.
+//
+// Going back must ship again (../shipping). So a step that may ship something goes by the order too, and so does what comes after it: one that is
+// given a secret, and on main any step that the queue didn't check first.
 //
 // Not in here: how the host finds out what a check read, the words that say why it ran, builds and deploys, how long anything takes.
 // Accepted: whoever can push to a branch can also make up a pass there, and it counts when the branch lands.
@@ -78,30 +82,47 @@ export const stories: ReadonlyArray<Story> = [
     ["Ada pushes v2", "runs"],
     ["Bob pushes v2", "runs"],
   ] },
-  { name: "What a branch reused from main is still main's: once main moved on, it no longer counts", happens: [
+  { name: "What passed on main counts for the same files, whatever landed since", happens: [
     ["Ada lands v1", "runs"],
     ["Bob pushes v1 with a new README", "reused"],
     ["Ada lands v2", "runs"],
-    ["Bob lands v1 with a new README", "runs"],
+    ["Bob lands v1 with a new README", "reused"],
   ] },
-  { name: "Changed and changed back: it is checked each time", happens: [
+  { name: "Changed and changed back: the first pass counts again", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v2", "runs"],
-    ["Ada lands v1", "runs"],
     ["Ada lands v1", "reused"],
+    ["Ada lands v2", "reused"],
+  ] },
+  { name: "… also on a branch", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v3", "runs"],
+    ["Ada pushes v2", "reused"],
+    ["Ada lands v2", "reused"],
+  ] },
+  { name: "… and when she goes back to what main has", happens: [
+    ["Ada lands v1", "runs"],
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v1", "reused"],
   ] },
   { name: "… also when it was the image", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v1 in another image", "runs"],
-    ["Ada lands v1", "runs"],
+    ["Ada lands v1", "reused, in a run"],
     ["Ada pushes v2", "runs"],
     ["Ada pushes v2 in another image", "runs"],
-    ["Ada pushes v2", "runs"],
+    ["Ada pushes v2", "reused, in a run"],
   ] },
-  { name: "After a failure, the pass before it no longer counts", happens: [
+  { name: "A failure takes nothing away from the pass of other files", happens: [
     ["Ada pushes v2", "runs"],
     ["Ada pushes v3, and it fails", "runs"],
-    ["Ada lands v2", "runs"],
+    ["Ada lands v2", "reused"],
+  ] },
+  { name: "After a failure of the very same files, the pass before it no longer counts", happens: [
+    ["Ada pushes v2", "runs"],
+    ["somebody runs v2 by hand on Ada's branch, and it fails", "runs"],
+    ["Ada pushes v3", "runs"],
+    ["Ada pushes v2 with a new README", "runs"],
   ] },
   { name: "Two branches with the same files: what the last one found counts", happens: [
     ["Ada pushes v2", "runs"],
@@ -130,22 +151,22 @@ export const stories: ReadonlyArray<Story> = [
     ["somebody runs v1 by hand on main, and it fails", "runs"],
     ["Bob pushes v1", "runs"],
   ] },
-  { name: "A run by hand of an older version: what lands next is checked again", happens: [
+  { name: "A run by hand of an older version changes nothing for what lands next", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v2", "runs"],
     ["somebody runs v1 by hand on main", "runs"],
-    ["Ada lands v2 with a new README", "runs on main"],
+    ["Ada lands v2 with a new README", "reused, in a run"],
   ] },
   { name: "What a run by hand passed counts for no other branch", happens: [
     ["Ada lands v1", "runs"],
-    ["somebody runs v1 by hand on main", "runs"],
-    ["Bob pushes v1", "runs"],
-  ] },
-  { name: "… nor does what main had passed before it, when it was of something that never landed", happens: [
-    ["Ada lands v1", "runs"],
-    ["Ada pushes v2", "runs"],
     ["somebody runs v2 by hand on main", "runs"],
-    ["Bob pushes v1", "runs"],
+    ["Bob pushes v2", "runs"],
+  ] },
+  { name: "… but takes nothing away from what landed", happens: [
+    ["Ada lands v1", "runs"],
+    ["somebody runs v1 by hand on main", "runs"],
+    ["somebody runs v2 by hand on main", "runs"],
+    ["Bob pushes v1", "reused"],
   ] },
   { name: "What a run by hand passed on a branch doesn't count for main", happens: [
     ["Ada pushes v2, and it fails", "runs"],
@@ -162,7 +183,7 @@ type Meanwhile =
   | `${"Ada" | "Bob"} pushes ${Pushed}` | `${Pushed} lands on main`
   | `Ada pushes ${Pushed}, and the host doesn't hear of it yet` | `the host hears of ${Pushed}`
   | `${Pushed} ${"passes" | "fails"}` | `somebody stops ${Pushed}`;
-type Does = "runs" | `waits for ${Pushed}` | `${Pushed} is stopped` | `${Pushed} runs` | `${Pushed} takes its pass`;
+type Does = "runs" | "reused" | `waits for ${Pushed}` | `${Pushed} is stopped` | `${Pushed} runs` | `${Pushed} takes its pass`;
 export type AtWork = { readonly name: string; readonly happens: ReadonlyArray<readonly [Meanwhile, ...ReadonlyArray<Does>]>;
   /** The check never ran before, so nobody knows what it reads. */ readonly firstTime?: true };
 
@@ -193,6 +214,13 @@ export const atWork: ReadonlyArray<AtWork> = [
     ["Ada pushes v2 with a new README", "waits for v2"],
     ["Ada pushes v3", "v2 is stopped", "v2 with a new README is stopped", "runs"],
     ["v3 passes"],
+  ] },
+  { name: "A check that was stopped takes nothing away from the pass before it", happens: [
+    ["Ada pushes v2", "runs"],
+    ["v2 passes"],
+    ["Ada pushes v3", "runs"],
+    ["somebody stops v3"],
+    ["Ada pushes v2 with a new README", "reused"],
   ] },
   { name: "While nobody knows what the check reads, any push stops it", firstTime: true, happens: [
     ["Ada pushes v2", "runs"],

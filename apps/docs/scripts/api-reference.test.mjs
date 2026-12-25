@@ -143,6 +143,7 @@ const internalEnvironment = {
   EFFECT_CI_CONTAINER_MIB: "set by the host on a check's command: the memory its Container started with, so the CLI stops a step that asks for more (Container in packages/ci/src/index.ts)",
   EFFECT_CI_BROUGHT: "set by the host in a deploy's command: where the files of a build that passed earlier are, or why the build runs (kept-build.ts)",
   EFFECT_CI_APPROVAL_CHECK: "marks a host check that asks for an approval, or waits for one (internal.ts)",
+  EFFECT_CI_AFTER_SECRETS: "marks a host check that comes after one with a secret: its earlier pass goes by the order (internal.ts)",
   EFFECT_CI_TRUSTED_EVIDENCE: "set by the host for trusted check evidence",
   EFFECT_CI_VITE_TASKS: "output marker the CLI parses from its Vite+ probe, not a variable",
   EFFECT_CI_WORKFLOW: "set by the repository's GitHub workflows for packages/github/run.run.ts",
