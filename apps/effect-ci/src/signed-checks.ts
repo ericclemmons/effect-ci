@@ -1,4 +1,4 @@
-// Passes a person signed on their machine (`CI.signed`), and whether this host takes them (`CI.trust`).
+// Passes a person signed on their machine (`CI.trusted`), and whether this host takes them.
 //
 // A signature says that whoever holds the key says these checks passed on exactly these files. It doesn't say that they ran:
 // the key's holder can sign anything. So nothing here is on unless the project's landed ci.ts names the key, and the pass

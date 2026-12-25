@@ -69,8 +69,8 @@ test("the host keeps only what a signed pass of that repository looks like, and 
 const lint = CI.step("lint", function* () {}), unit = CI.step("test", function* () {}), ship = CI.step("ship", function* () { yield* CI.secret("TOKEN"); });
 const workflows: Record<string, CI.Workflow<unknown>> = {
   "nobody": CI.on(["Push"], CI.all([lint, unit, ship])),
-  "sam": CI.on(["Push"], CI.all([lint, unit.pipe(Effect.provide(CI.trust({ sam }))), ship.pipe(Effect.provide(CI.trust({ sam })))])),
-  "eve": CI.on(["Push"], CI.all([lint, unit.pipe(Effect.provide(CI.trust({ eve }))), ship])),
+  "sam": CI.on(["Push"], CI.all([lint, unit.pipe(CI.trusted({ sam })), ship])),
+  "eve": CI.on(["Push"], CI.all([lint, unit.pipe(CI.trusted({ eve })), ship])),
 };
 /** A run of a branch whose ci.ts trusts `branch`, on a host whose main trusts `main`. */
 const checked = async (main: string, branch: string, signer: string, checks = ["test"], more = {}) => {
@@ -83,7 +83,7 @@ const checked = async (main: string, branch: string, signer: string, checks = ["
     readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [mode, type, hash, name] = line.split(/\s/); return { mode, type, hash, name }; }),
     readBlob: async (hash: string) => new Blob([git("cat-file", "blob", hash)]), createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) };
   const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async (goals: string[], at: string, event: any, _image: string, read: Record<string, any>, failed: any, name: string) => read[".agents/ci.ts"]
-    ? { needed: [], refusals: [], planned: JSON.stringify(await planProgram({ default: workflows[new TextDecoder().decode(read[".agents/ci.ts"].file)]!, lint, test: unit, ship }, goals, at, event, failed, name)) }
+    ? { needed: [], refusals: [], planned: JSON.stringify(await planProgram({ default: workflows[new TextDecoder().decode(read[".agents/ci.ts"].file)]!, lint, ship }, goals, at, event, failed, name)) }
     : { needed: [".agents/ci.ts"], refusals: [], planned: "{}" } }) }) };
   const branches = new Map<string, object>(), stateOf = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const { ends, failure } = await run({ repository: "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", ref: "refs/heads/feature", revision, ...more },
@@ -94,7 +94,7 @@ const checked = async (main: string, branch: string, signer: string, checks = ["
   return Object.fromEntries((Object.values(ends) as ReadonlyArray<any>).map(({ check, result, why, unsigned }) => [check, [result, why, unsigned].filter(Boolean).join(": ")]));
 };
 
-test("a run takes a trusted pass and runs the rest, and never one of a step that is given a secret", async () => {
+test("a run takes a trusted pass, and runs what isn't trusted though it was signed", async () => {
   assert.deepEqual(await checked("sam", "sam", "sam", ["test", "lint", "ship"]), { lint: "passed", test: "reused: signed by sam on darwin-arm64", ship: "passed" });
 });
 

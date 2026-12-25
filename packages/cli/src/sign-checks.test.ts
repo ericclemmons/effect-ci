@@ -19,8 +19,8 @@ test("the signed tree is the one a commit of all files gets, and nothing is stag
   assert.equal(tree, git("rev-parse", "HEAD^{tree}"))
 })
 
-test("only a pass that says something about the files is signed", () => {
-  const node = (id: string, more = {}) => ({ id, status: "complete", signed: true, secrets: [], ...more })
-  assert.deepEqual(signedSteps({ nodes: [node("ran"), node("reused", { status: "reused" }), node("failed", { status: "failed" }), node("skipped", { status: "skipped" }), node("unsigned", { signed: undefined }),
-    node("always", { always: true }), node("some events", { condition: {} }), node("secret", { secrets: ["TOKEN"] }), node("asks", { approvals: [{}] })] } as never), ["ran", "reused"])
+test("a key signs only what passed and trusts it", () => {
+  const node = (id: string, more = {}) => ({ id, status: "complete", trusted: { sam: "key" }, dependencies: [], secrets: [], ...more })
+  assert.deepEqual(signedSteps({ nodes: [node("ran"), node("reused", { status: "reused" }), node("failed", { status: "failed" }), node("skipped", { status: "skipped" }), node("untrusted", { trusted: undefined }),
+    node("another's", { trusted: { eve: "other" } }), node("always", { always: true }), node("secret", { secrets: ["TOKEN"] })] } as never, "key"), ["ran", "reused"])
 })

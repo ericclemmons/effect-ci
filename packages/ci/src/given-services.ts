@@ -18,7 +18,7 @@ export const startsBody = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect
   Effect.provideServiceEffect(body, Started, Effect.context<never>())
 
 /** They change by themselves, and hold nothing of the project's. A Container's size is no input, and any layer brings its memo map. */
-const own = new Set<string>([Started.key, "@effect-ci/Asking", "@effect-ci/Together", "@effect-ci/StepServices", "@effect-ci/Looked", "@effect-ci/Container", "@effect-ci/Signed", "@effect-ci/Trusted", Layer.CurrentMemoMap.key, ParentSpan.key, Scope.Scope.key])
+const own = new Set<string>([Started.key, "@effect-ci/Asking", "@effect-ci/Together", "@effect-ci/StepServices", "@effect-ci/Looked", "@effect-ci/Container", Layer.CurrentMemoMap.key, ParentSpan.key, Scope.Scope.key])
 
 /** For a step that is asked for: the first thing that differs from what the body around it was started with. */
 export const given = Effect.flatMap(Effect.context<never>(), (context) => Effect.map(Effect.all([Started, Given]), ([started, before]) => {

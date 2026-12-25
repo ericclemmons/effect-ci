@@ -51,7 +51,7 @@ import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provid
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
-import { isStepSetting, Signed, type StepSetting, Trusted, type TrustedKeys } from "./signed.ts"
+import { trustedKeys, type TrustedKeys, untrustable } from "./signed.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
@@ -73,7 +73,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
-export { signed, trust, type StepSetting, type TrustedKeys } from "./signed.ts"
+export type { TrustedKeys } from "./signed.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
@@ -180,21 +180,28 @@ const StepEnvironment = Context.Reference<{
 
 type InternalStepOptions = StepOptions
 
-type Body<A, Args extends ReadonlyArray<unknown>> =
+type Body<A, Args extends ReadonlyArray<unknown>, Each = any> =
   | Effect.Effect<A, any, any>
   | ((...args: Args) =>
       | A
-      | Generator<any, A, any>
+      | Generator<Each, A, any>
       | Effect.Effect<A, any, any>
       | Promise<A>)
 
 export type WorkflowBody<A> = Body<A, [context: { readonly event: Event }]> | StepBody<A>
 
-type StepBody<A> = Body<A, []>
+type StepBody<A, Each = any> = Body<A, [], Each>
+
+declare const uses: unique symbol
+/** A step. `Uses`: what TypeScript sees in it that keeps its pass on the machine it ran on (`CI.trusted`). */
+export interface Step<A, Uses = never> extends Effect.Effect<A, unknown, Runtime | CurrentStep> { readonly [uses]?: Uses }
+type UsesOf<Each> = Each extends Effect.Effect<any, any, infer R> ? (SecretStore extends R ? "a secret" : never) | (Approval extends R ? "an approval" : never) : never
 
 interface StepDefinition<A = unknown> {
   /** `CI.always`: runs every time, with no receipt, Vite+ cache or step replay. */
   readonly always?: true
+  /** `CI.trusted`: whose signed passes of it count. */
+  readonly trusted?: TrustedKeys
   readonly concurrency?: StepConcurrency
   readonly identity?: object
   readonly id: string
@@ -275,9 +282,7 @@ export interface PlanNode {
   readonly always?: true
   /** The size of its Container on a host (`CI.container`). Absent: the host's own. */
   readonly container?: ContainerSize
-  /** A local pass of it is signed (`CI.signed`). */
-  readonly signed?: true
-  /** Whose signed passes a host takes for it (`CI.trust`). */
+  /** Whose signed passes a host takes for it (`CI.trusted`). */
   readonly trusted?: TrustedKeys
   readonly options: InternalStepOptions
   /** Secret names required by the step. Values are never part of the plan. */
@@ -493,8 +498,6 @@ export interface RuntimeShape {
   readonly sizesContainers: boolean
   /** The size of each step's Container: the largest it was asked for with. `started`: a host started it. */
   readonly sizes: { readonly asked: Map<string, ContainerSize>; readonly started: Map<string, ContainerSize | undefined>; undoing?: true }
-  /** The steps asked for with `CI.signed`, and whose passes `CI.trust` says count for them. */
-  readonly signing: { readonly signed: Set<string>; readonly trusted: Map<string, TrustedKeys> }
   /** The fields of the event the workflow's own code used so far. */
   readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
@@ -2502,10 +2505,6 @@ const runStep = <A>(
     const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
     to.set(id, [...to.get(id) ?? [], { parent, services }])
     if (!isInstall(definition)) yield* sized(runtime, id, yield* Container)
-    // Whoever asks for the step says it: one that does is enough.
-    if (!isInstall(definition) && (yield* Signed)) runtime.signing.signed.add(id)
-    const trusted = isInstall(definition) ? undefined : yield* Trusted
-    if (trusted) runtime.signing.trusted.set(id, { ...runtime.signing.trusted.get(id), ...trusted })
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
       if (!(yield* Instead)) {
@@ -2852,11 +2851,11 @@ export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupR
  * A step with `concurrency` runs one at a time with every other step in its
  * group, first come first served, across runs that share a coordinator.
  */
-export const step = <A>(
+export const step = <A, Each = any>(
   id: string,
-  body: StepBody<A>,
+  body: StepBody<A, Each>,
   options: StepOptions & { readonly concurrency?: StepConcurrency } = {},
-): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
+): Step<A, UsesOf<Each>> => {
   const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
@@ -2872,8 +2871,8 @@ export const step = <A>(
  * The undo step runs once if the step fails after its retries, or a later step fails.
  */
 export const rollback: {
-  (undo: Effect.Effect<unknown, unknown, any>): <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>) => Effect.Effect<A, unknown, Runtime | CurrentStep>
-  <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep>
+  (undo: Effect.Effect<unknown, unknown, any>): <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>) => Step<A, "CI.rollback">
+  <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Step<A, "CI.rollback">
 } = dual(2, <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
   const piped = stepOf(self), definition = actionDefinitions.get(piped)
   if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.rollback expects a CI step, or what a step was piped through (step.pipe(…))")
@@ -2890,13 +2889,34 @@ export const rollback: {
  * step is cached, signed and reused when its traced inputs are unchanged, outputs included.
  * An always step gets no receipt, no Vite+ cache hit and no step replay.
  */
-export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
+export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Step<A, "CI.always"> => {
   const piped = stepOf(self), definition = actionDefinitions.get(piped)
   if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.always expects a CI step, or what a step was piped through (step.pipe(…))")
   const effect = runStep<A>({ ...definition, always: true })
   loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
   return again(self, pipes(effect))
+}
+
+/**
+ * A pass of this step counts wherever it ran, once one of these people signed it with their SSH key:
+ *
+ *     export const lint = CI.step("lint", …).pipe(CI.trusted({ sam: "ssh-ed25519 AAAA…" }))
+ *
+ * `ci run` signs, and the host then doesn't run the step on the same files. The `ci.ts` that `main` is at decides whose signature counts.
+ * Only for a step that checks and leaves nothing behind. One with a secret, an approval, `CI.always`, `CI.when` or a rollback is refused, and so is
+ * one that another step uses. What its commands do to the world outside nobody sees: that is the project's word.
+ */
+export const trusted = (people: TrustedKeys) => {
+  const keys = trustedKeys(people)
+  return <A>(self: Step<A> & ([A] extends [void] ? unknown : "a trusted check returns nothing: what it returns is for another step")): Step<A> => {
+    const piped = stepOf(self), definition = actionDefinitions.get(piped)
+    if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.trusted expects a CI step, or what a step was piped through (step.pipe(…))")
+    const effect = runStep<A>({ ...definition, trusted: keys })
+    loadedSteps.set(definition.id, undefined)
+    stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
+    return again(self, pipes(effect))
+  }
 }
 
 export const workflow = <A>(
@@ -2979,12 +2999,11 @@ const defineWorkflow = <A>(
 /**
  * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
  * Each notifier gets every event of a run. A notifier never fails the run.
- * `CI.signed` and `CI.trust` then count for all its steps.
  */
-export const provide = (...layers: ReadonlyArray<NotifierLayer | StepSetting>) =>
+export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
     if (layers.some((layer) => containerLayers.has(layer))) throw new Error("CI.provide gives a workflow its notifiers. A Container's size goes around steps: CI.all([test, build]).pipe(Effect.provide(CI.container({ memory: \"8 GiB\" })))")
-    const provided = defineWorkflow(self.id, layers.filter(isStepSetting).reduce((effect, layer) => Effect.provide(effect, layer), self.effect), [...notifiersOf(self), ...layers.filter((layer): layer is NotifierLayer => !isStepSetting(layer))])
+    const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)
     if (routes) workflowRoutes.set(provided, routes)
@@ -3839,7 +3858,6 @@ const makeRuntime = (
       provided: { before: new Map(), to: new Map(), looked: new Map() },
       sizesContainers: commandExecutor.prepareStep !== undefined,
       sizes: { asked: new Map(), started: new Map() },
-      signing: { signed: new Set(), trusted: new Map() },
       usedByWorkflow: () => [...usedFields.get("$workflow") ?? []],
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
@@ -4423,8 +4441,7 @@ const toPlan = (
       ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       ...(runtime.sizes.asked.has(node.id) ? { container: runtime.sizes.asked.get(node.id)! } : {}),
-      ...(runtime.signing.signed.has(node.id) ? { signed: true as const } : {}),
-      ...(runtime.signing.trusted.has(node.id) ? { trusted: runtime.signing.trusted.get(node.id)! } : {}),
+      ...(runtime.definitions.get(node.id)?.trusted ? { trusted: runtime.definitions.get(node.id)!.trusted! } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),
@@ -4700,6 +4717,10 @@ const interpret = <A>(
     )
     const plan: WorkflowPlan = { ...planned, ...(next ? { next } : {}), nodes: planned.nodes.map(node => timings.durations.has(node.id)
       ? { ...node, durationMs: timings.durations.get(node.id)! } : node) }
+    if (mode === "plan") for (const { id, trusted } of plan.nodes) {
+      const no = trusted && untrustable(plan.nodes, id)
+      if (no) return yield* Effect.fail(new WorkflowPlanError(`A pass of ${id} can't count from another machine: ${no}. Take CI.trusted off it`))
+    }
     const completedAt = new Date().toISOString()
     // Without it, no step after the answer may use what these wrote.
     const files = hosted && waits?.error() ? yield* Effect.promise(() => hosted.record().catch(() => undefined)) : undefined

@@ -326,7 +326,7 @@ export interface PlannedCheck {
   readonly secrets: ReadonlyArray<string>;
   /** The largest size any of its steps is asked for with (`CI.container`), prerequisites included: its Container's. */
   readonly container?: CI.ContainerSize;
-  /** A pass its people signed may stand in for it (`CI.trust`): the landed `ci.ts` says whose. */
+  /** A pass its people signed may stand in for it (`CI.trusted`): the landed `ci.ts` says whose. */
   readonly trusts?: true;
   /** What it does, by hash, when a check that starts with it may use the files it wrote (`keptWork`). */
   readonly work?: string;
@@ -631,10 +631,8 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
-    // Never what is given a secret, asks, decides, always runs, or runs on some events only. A deploy that does none of those is
-    // skipped on a signature, as any other step: nothing here knows that it ships.
-    ...(byId.get(id)?.trusted && !answers && !asks && !needs && !runs.some((node: string) => { const { always, condition, approvals } = byId.get(node) ?? {}; return always || condition || approvals?.length; })
-      && !declaredSecrets(byId, runs).length ? { trusts: true as const } : {}),
+    // The plan refuses these too. One that does something outside anyway, nothing here knows: the project says it doesn't.
+    ...(byId.get(id)?.trusted && !answers && !asks && !needs && !recovers && CIInternal.untrustable([...byId.values()], id) === undefined ? { trusts: true as const } : {}),
     ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
     ...(largestContainer(byId, withUndo(runs)) ? { container: largestContainer(byId, withUndo(runs))! } : {}),
     ...(!needs && !asks ? keptWork(id, runs) : {}), ...(opens && keptWork(opens, used(opens)).work ? { brings: checkOf({ id: opens, after: [], runs: used(opens) }) } : {}) });

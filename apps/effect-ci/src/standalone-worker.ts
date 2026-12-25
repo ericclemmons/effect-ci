@@ -595,7 +595,7 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
     image, failed, loader, artifacts, repo, revision: parameters.revision });
 };
 
-/** Whether a signed pass stands in for a check of this run's commit (`CI.trust`). Whose counts, the commit `main` is at says, planned for the same
+/** Whether a signed pass stands in for a check of this run's commit (`CI.trusted`). Whose counts, the commit `main` is at says, planned for the same
  * event: a push can't trust itself. One that can't be planned here trusts nobody. */
 const signedAnswer = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
   const repo = artifactsRepoName(environment, parameters.repository), store = imageStore(exports);

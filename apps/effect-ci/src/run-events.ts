@@ -22,7 +22,7 @@ export interface CheckEnd {
   readonly dependencies?: "ready" | "installed";
   /** Why it was cancelled, reused, or why it installed. */
   readonly why?: string;
-  /** Why no signed pass (`CI.trust`) stood in for it. */
+  /** Why no signed pass (`CI.trusted`) stood in for it. */
   readonly unsigned?: string;
   /** The commit whose run a reused check's pass is. */
   readonly commit?: string;

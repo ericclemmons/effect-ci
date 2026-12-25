@@ -788,4 +788,4 @@ export const installsNothing = (workspace: Pick<Workspace, "readFile" | "exists"
   for (const file of [...Object.values(lockfileNames).flat(), "pnpm-workspace.yaml"]) if (yield* workspace.exists(file)) return false
   return true
 }).pipe(Effect.provideService(OwnLookup, true))
-export { passesOf, signatureNamespace, statementOf, type SignedPasses, type SignedStatement, type TrustedKeys } from "./signed.ts"
+export { keyOf, passesOf, signatureNamespace, statementOf, untrustable, type SignedPasses, type SignedStatement, type TrustedKeys } from "./signed.ts"

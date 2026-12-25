@@ -1561,7 +1561,7 @@ export const main = async (
     if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost,
       Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(CIInternal.pipedStep(step) ?? step ?? {}); return id ? [[name, id]] : [] })))
     // Taken before a check may change a file: a signature is of the files the checks started with.
-    const signs = invocation.command === "run" && !onHost && [...CIInternal.modules(workflowPath, root).values()].some(text => /\bsigned\b/.test(text))
+    const signs = invocation.command === "run" && !onHost && [...CIInternal.modules(workflowPath, root).values()].some(text => /\btrusted\b/.test(text))
     const signedTree = signs ? filesTree(root) : undefined
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, CIInternal.startsBody(workflow.effect).pipe(
