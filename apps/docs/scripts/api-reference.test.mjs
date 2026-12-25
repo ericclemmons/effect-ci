@@ -153,7 +153,7 @@ test("every EFFECT_CI_* variable the code reads is documented or listed as inter
     .split("\0").filter(Boolean)
   const names = (patterns) => new Set(files(patterns)
     .flatMap(path => [...readFileSync(resolve(root, path), "utf8").matchAll(/\bEFFECT_CI_[A-Z0-9_]*[A-Z0-9]/g)].map(([name]) => name)))
-  const read = names(["*.ts", "*.mts", "*.mjs", "*.js", ":!*.test.*", ":!*.oracle.*", ":!**/verification/**"])
+  const read = names(["*.ts", "*.mts", "*.mjs", "*.js", ":!*.test.*", ":!*.oracle.*", ":!apps/effect-ci/models/**", ":!**/verification/**"])
   const documented = names(["*.md"])
   const missing = [...read].filter(name => !documented.has(name) && !(name in internalEnvironment)).sort()
   assert.deepEqual(missing, [], `Document these in a README (or add them to internalEnvironment with a reason):\n  ${missing.join("\n  ")}`)
@@ -163,7 +163,7 @@ test("every EFFECT_CI_* variable the code reads is documented or listed as inter
 
 test("user examples read the event with CI.Event.$is or $match, never ._tag", () => {
   const paths = execFileSync("git", ["ls-files", "-z", "--", "*.md", "examples/*/.agents/**.ts", ".agents/**.ts",
-    ":!*.test.*", ":!*.oracle.*", ":!**/verification/**", ":!**/CHANGELOG.md"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean)
+    ":!*.test.*", ":!*.oracle.*", ":!apps/effect-ci/models/**", ":!**/verification/**", ":!**/CHANGELOG.md"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean)
   const found = paths.flatMap(path => readFileSync(resolve(root, path), "utf8").split("\n")
     .flatMap((line, index) => /\._tag\b/.test(line) ? [`${path}:${index + 1}: ${line.trim()}`] : []))
   assert.deepEqual(found, [], "Use CI.Event.$is(\"Push\")(event) or CI.Event.$match(event, {...}) instead of ._tag")

@@ -149,7 +149,6 @@ It was **not remotely redispatched** for a prettier result. Both original and
 fixed fixture histories are retained; never merge its deliberate failing package
 script into the normal demo or replay the consumed public incident for evidence.
 
-
 ```sh
 node --test packages/ci/src/command-diagnostics.test.ts packages/cli/src/remote-diagnostics.test.ts
 node --test packages/cli/src/remote-cli.test.ts test/apps/example-runner/src/command-diagnostics-runtime.test.ts
