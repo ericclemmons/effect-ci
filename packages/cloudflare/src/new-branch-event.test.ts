@@ -104,7 +104,7 @@ for (const [name, looks] of [["reads a field", "event.base"], ["asks whether it 
     assert.match(queued?.stdout ?? "the push's pass stood in", /^.*\bfull$/m)
   })
 
-// `CI.landFirst`: no queue ran for the commit, so the default branch's own run asks what the queue would have.
+// Without `CI.mergeQueue` no queue ran for the commit, so the default branch's own run asks what the queue would have.
 for (const [name, body, onMain] of [["the same on both", `yield* w.exec("echo same")`, undefined], ["reads the branch's name", `const event = yield* CI.WorkflowEvent; ${quickOnMain('event.ref === "refs/heads/main"')}`, "quick"]] as const)
   test(`main's run of a commit that landed first takes its branch's pass of a check that ${onMain ? `doesn't: it ${name}` : `does ${name}`}`, { timeout: 120_000 }, async t => {
     const run = project(t, body), commit = "a".repeat(40), on = (branch: string) => ({ GITHUB_REF: `refs/heads/${branch}`, EFFECT_CI_EVENT: "push", EFFECT_CI_REVISION: commit })

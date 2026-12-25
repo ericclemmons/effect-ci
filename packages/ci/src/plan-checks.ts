@@ -165,15 +165,15 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: Gate): Ef
 export const planChecks = <R>(down: ReadonlyArray<FailedCheck>, first: ReadonlyArray<string>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
   // A check may have started before the last failure, so a later plan never counts on more from it than an earlier one asked.
   const deadline = Date.now() + 10_000
-  let plan = yield* planOnce([], bodies, run, undefined, deadline)
+  let plan = yield* planOnce([], bodies, run, undefined, [], deadline)
   // Whatever the reason: each step the plan itself asked for is run by a check, or there are no checks.
   if (plan.varies || !same(plan.asked, first) || !first.every((id) => plan.checks.some(({ runs }) => runs.includes(id)))) return { ...plan, varies: true }
-  for (let count = 1; count <= down.length && !plan.varies; count++) plan = yield* planOnce(down.slice(0, count), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])), deadline)
+  for (let count = 1; count <= down.length && !plan.varies; count++) plan = yield* planOnce(down.slice(0, count), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])), plan.checks.flatMap((check) => check.fails ? [check.id] : []), deadline)
   return plan
 })
 const same = (some: ReadonlyArray<string>, others: ReadonlyArray<string>) => some.length === others.length && some.every((id) => others.includes(id))
 interface Bodies { readonly opens: (from: string, id: string, earlier: (other: string) => boolean) => boolean; readonly runs: (id: string) => ReadonlySet<string> }
-const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
+const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, failsBefore: ReadonlyArray<string>, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
   const failed = new Map(down.flatMap((check) => check.stuck ? [] : [[check.id, check] as const])), stuck = new Set(down.flatMap((check) => check.stuck ? [check.id] : []))
   const looked = new Set<string>()
   let gaveUp = false
@@ -199,14 +199,15 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
     if (!(yield* evaluate((other) => !before.has(other))).reached.has(id))
       for (const other of ids.slice(0, index)) before.add(other)
   }
-  const recovers = new Map<string, "own" | "any">(), fails = new Set<string>(), looks = new Set<string>(), twice: Array<readonly [reached: ReadonlySet<string>, also: ReadonlyArray<FailedCheck>]> = [[whole.reached, []]]
+  const recovers = new Map<string, "own" | "any">(), fails = new Set(failsBefore), looks = new Set<string>(), twice: Array<readonly [reached: ReadonlySet<string>, also: ReadonlyArray<FailedCheck>]> = [[whole.reached, []]]
   for (const id of ids) for (const own of [true, false]) {
     const { passed, reached, ...saw } = yield* evaluate(() => false, [{ id, own }])
     twice.push([reached, [{ id, own }]])
     if (saw.looked) { looks.add(id); break }
     if (!passed && ![...reached].some((other) => other !== id && !failed.has(other) && !stuck.has(other) && (!after.has(other) || after.get(other)!.has(id)))) break
     recovers.set(id, own ? "own" : "any")
-    if (!passed) fails.add(id)
+    // Beside another failure the code fails anyway: then what it said before that one counts.
+    if (own && !passed && whole.passed) fails.add(id)
   }
   // Whatever the reason, one that waits for itself would never start.
   const loops = (id: string, from = id, seen = new Set<string>()): boolean => [...after.get(from) ?? []].some((other) => other === id || (!seen.has(other) && !!seen.add(other) && loops(id, other, seen)))

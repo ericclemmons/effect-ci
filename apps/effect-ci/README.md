@@ -101,8 +101,8 @@ Cloudflare Access and forwards it to the repository in the host's Artifacts
 namespace (the Worker name) with tokens that expire within 10 minutes; the first push
 creates the repository. After a push the host starts each pushed commit's run
 (`artifacts-<repo>-<commit>-<hash>`) and streams it on Git's progress channel, so `git push`
-and `effect-ci push` are the same thing. The default branch is protected: its push
-waits in the branch's merge queue on `refs/effect-ci/queue/<branch>/<sha>` and runs as a
+and `effect-ci push` are the same thing. Nobody deletes or force-pushes the default branch, and its pushes land one
+at a time, rebased when it moved. With `CI.mergeQueue()` in `ci.ts`, a push waits in the branch's merge queue on `refs/effect-ci/queue/<branch>/<sha>` and runs as a
 `MergeQueue` event (no deploy credentials; `ref` is the queue ref). The host moves the
 branch only when that run passed, then starts the branch's own `Push` run
 (`artifacts-landed-<repo>-<commit>-<hash>`): it takes the queue's passes, and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
@@ -123,8 +123,7 @@ A push to a feature branch supersedes per check, by inputs: a `BranchCoordinator
 Durable Object per repository and branch hands the new commit to the run in flight.
 Each check runs traced (`effect-ci-trace`), so a new commit cancels only the checks
 whose reads it changed; the others keep running and count for it, and a passed check
-whose traced reads are unchanged can be reused. The default branch never cancels; its commits go
-through the merge queue. See [supersede by inputs](../../examples/supersede-by-inputs/README.md#on-the-effect-ci-host). See the [push dispatcher](./src/artifacts-push.ts "source")
+whose traced reads are unchanged can be reused. The default branch never cancels. See [supersede by inputs](../../examples/supersede-by-inputs/README.md#on-the-effect-ci-host). See the [push dispatcher](./src/artifacts-push.ts "source")
 and the [CLI push](../../packages/cli/src/push.ts "source").
 
 For Vite+ task caching, prefer pnpm. The default transport restores

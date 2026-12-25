@@ -27,7 +27,7 @@ import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, runPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
-import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
+import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
 
 import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
 import { SshAsk, sshKey, sshOf, sshRunId, sshStep, type SshStarted } from "./ssh.ts";
