@@ -19,6 +19,7 @@ import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
 import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
+import { mainFailedRunId } from "./event-ingest.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
 import { imageProgress } from "./image-build.ts";
@@ -663,9 +664,12 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         // never a rejection.
         const main = landedRunId(repo, branch, landed);
         if (status.done.by) answered(status.done.by);
-        if (!status.done.answered && await mayExist(context.workflow, main))
-          await follow(context, main, progress, `${short(landed)} on ${branch}`, { branch, commit: landed, protected: true }, context.unwatched ? {} : undefined, undefined, async () => await context.waiting?.(repo, branch, main) ?? [])
+        if (!status.done.answered && await mayExist(context.workflow, main)) {
+          const outcome = await follow(context, main, progress, `${short(landed)} on ${branch}`, { branch, commit: landed, protected: true }, context.unwatched ? {} : undefined, undefined, async () => await context.waiting?.(repo, branch, main) ?? [])
             .catch(error => progress(`✗ ${short(landed)} on ${branch}: couldn't follow its run: ${String(error).slice(0, 120)}`));
+          const told = mainFailedRunId(repo, main);
+          if (outcome === "failed") progress(`${branch} stays at ${short(landed)}${await runState(context.workflow, told).catch(() => undefined) ? `; its MainFailed handler has it: ${context.runUrl(told)}` : ""}`);
+        }
         return undefined;
       }
       return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;

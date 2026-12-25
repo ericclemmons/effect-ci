@@ -6,6 +6,7 @@ import test from "node:test"
 import * as Schema from "effect/Schema"
 import { eventFromName } from "./event.ts"
 import * as CI from "./index.ts"
+import { landingOf } from "./landing.ts"
 
 const event = (name: string, ref?: string) => eventFromName(name, { provider: "local", ...(ref ? { ref } : {}) })
 const ran = async (workflow: CI.Workflow<void>, on: CI.Event, options: CI.RunOptions = {}) =>
@@ -45,4 +46,14 @@ test("readJson decodes a file or names what is wrong with it, and a plan gets it
     await ran(read, event("push"))
     assert.deepEqual(seen, ["planned", "2.0.0"])
   } finally { rmSync(cwd, { recursive: true, force: true }) }
+})
+
+test("CI.landFirst and CI.mergeQueue say how main lands, the last one counts, and a workflow keeps its events", async () => {
+  const checks = CI.on({ Push: check, MainFailed: ({ commit, inARow }) => CI.step(`fix ${commit} ${inARow}`, function* () {}) })
+  assert.equal(landingOf(checks), "queue")
+  assert.equal(landingOf(checks.pipe(CI.provide(CI.landFirst))), "first")
+  assert.equal(landingOf(checks.pipe(CI.provide(CI.landFirst), CI.provide(CI.notifier("n", () => {})))), "first")
+  assert.equal(landingOf(checks.pipe(CI.provide(CI.landFirst), CI.provide(CI.mergeQueue))), "queue")
+  const failed = eventFromName("main_failed", { provider: "cloudflare", payload: { commit: "abc", run: "run-1", inARow: 2, failed: [{ check: "test", error: "broke" }] } })
+  assert.deepEqual(await ran(checks.pipe(CI.provide(CI.landFirst)), failed), ["fix abc 2: complete"])
 })

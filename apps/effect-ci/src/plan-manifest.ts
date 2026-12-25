@@ -17,6 +17,8 @@ import { projectCliVersion } from "./standalone-program.ts";
 export interface WorkflowManifest extends IsolatePlan {
   /** Which event tags each exported workflow handles: its `CI.on({ … })` keys, or "all" (CI.workflow). */
   readonly on: Readonly<Record<string, ReadonlyArray<string> | "all">>;
+  /** What the default workflow was given: `CI.landFirst`, or the merge queue. */
+  readonly landing: "queue" | "first";
 }
 
 /** The event a run's plan is for: what runEnvironment gives a plan Container. */
@@ -100,5 +102,6 @@ export const workflowManifest = async (options: {
     goals: options.goals, cwd: options.cwd, ...(options.event ? { event: options.event } : {}), ...(options.image ? { image: options.image } : {}), ...(options.failed ? { failed: options.failed } : {}) });
   console.info("[phase] manifest", { revision: options.revision, ms: Date.now() - started,
     ...("refused" in plan ? { refused: plan.refused } : { reads: plan.reads.length, ...plan.timings }) });
-  return "refused" in plan ? plan : { ...plan, on: (plan.planned as { on?: WorkflowManifest["on"] }).on ?? {} };
+  return "refused" in plan ? plan : { ...plan, on: (plan.planned as { on?: WorkflowManifest["on"] }).on ?? {},
+    landing: (plan.planned as { landing?: WorkflowManifest["landing"] }).landing ?? "queue" };
 };

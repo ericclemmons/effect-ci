@@ -118,7 +118,20 @@ export class Host extends DurableObject<HostEnvironment> {
   async landed(repo: string, branch: string, revision: string): Promise<boolean> {
     return (await this.ctx.storage.get<number>(`#landed/${repo}/${branch}/${revision}`)) !== undefined;
   }
-  async setLanded(repo: string, branch: string, revision: string): Promise<void> {
+  /** What `commit`'s `ci.ts` says a push to the default branch does, read once for the commit that branch is at. */
+  async landing(repo: string, commit: string): Promise<"queue" | "first" | undefined> {
+    const kept = await this.ctx.storage.get<{ readonly commit: string; readonly landing: "queue" | "first" }>(`#landing/${repo}`);
+    return kept?.commit === commit ? kept.landing : undefined;
+  }
+  async keepLanding(repo: string, commit: string, landing: "queue" | "first"): Promise<void> {
+    await this.ctx.storage.put(`#landing/${repo}`, { commit, landing });
+  }
+  /** Whether that was before any check of it ran (`CI.landFirst`). */
+  async landedFirst(repo: string, branch: string, revision: string): Promise<boolean> {
+    return (await this.ctx.storage.get(`#landed-first/${repo}/${branch}/${revision}`)) === true;
+  }
+  async setLanded(repo: string, branch: string, revision: string, first = false): Promise<void> {
+    if (first) await this.ctx.storage.put(`#landed-first/${repo}/${branch}/${revision}`, true);
     // Only now may its queue run answer the next commit in the queue (queueRef's key, in artifacts-push.ts).
     const kept = `#kept-plan/${repo}/refs/effect-ci/queue/${branch}/`, plan = await this.ctx.storage.get<KeptPlan>(kept + revision);
     if (plan) { await this.ctx.storage.put(kept + "landed", plan); await this.ctx.storage.delete(kept + revision); }

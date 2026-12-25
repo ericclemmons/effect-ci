@@ -51,6 +51,7 @@ import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provid
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
+import { giveSettings, isSetting, settingsOf, type SettingLayer } from "./landing.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
@@ -73,6 +74,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
 export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
+export { landFirst, mergeQueue, type SettingLayer } from "./landing.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export type { CommandDiagnostics } from "./command-diagnostics.ts"
@@ -2967,11 +2969,13 @@ const defineWorkflow = <A>(
 /**
  * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
  * Each notifier gets every event of a run. A notifier never fails the run.
+ * And how `main` lands on a host: `CI.on(…).pipe(CI.provide(CI.landFirst))`.
  */
-export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
+export const provide = (...layers: ReadonlyArray<NotifierLayer | SettingLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
     if (layers.some((layer) => containerLayers.has(layer))) throw new Error("CI.provide gives a workflow its notifiers. A Container's size goes around steps: CI.all([test, build]).pipe(Effect.provide(CI.container({ memory: \"8 GiB\" })))")
-    const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
+    const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers.filter((layer): layer is NotifierLayer => !isSetting(layer))])
+    giveSettings(provided, [...settingsOf(self), ...layers.filter(isSetting)])
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)
     if (routes) workflowRoutes.set(provided, routes)

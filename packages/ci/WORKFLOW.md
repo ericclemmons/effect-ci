@@ -111,6 +111,28 @@ nothing was checked, so nothing lands: ci.ts runs no step in the merge queue. Ad
 deploy: skipped, only on main
 ```
 
+### Land first
+
+`CI.provide(CI.landFirst)`: a push to `main` lands at once, its `Push` checks run after it, and a red one goes to `MainFailed`.
+`CI.provide(CI.mergeQueue)` is the default.
+
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/land-first.ts#symbol=default "source {3-5}")
+
+```
+remote: effect-ci: landing ef8bf9f on main (d74e81b): lands first, checks run after
+remote: effect-ci: ✓ main → ef8bf9f (0.2 s)
+remote: effect-ci: × test: failed (exit 1), src/index.js changed
+remote: effect-ci: ↷ deploy: cancelled, test failed
+remote: effect-ci: main stays at ef8bf9f; its MainFailed handler has it: https://ci.example.com/runs/event-greeter-main_failed-…
+```
+
+- The `ci.ts` that `main` is at decides, not the one you push.
+- `main` can be red. Put the deploy after the checks, as above: only that order keeps a red commit from shipping.
+- A push that conflicts with `main` is still refused.
+- `MainFailed` starts once for a red commit, and not when something landed since. A step hands it to your agent:
+
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/land-first.ts#symbol=askAgent "source {4-5}")
+
 | Kind | When | Extra fields |
 | --- | --- | --- |
 | `Push` | A push to a branch or tag, or a plain `effect-ci run` of your branch | `before` |
@@ -119,12 +141,13 @@ deploy: skipped, only on main
 | `Dispatch` | A manual run: GitHub's `workflow_dispatch`, or `EFFECT_CI_EVENT=workflow_dispatch effect-ci run` | |
 | `Schedule` | A [nightly run](#nightly-runs) | `cron`, `scheduledTime` |
 | `FlagChanged` | A feature flag changed ([`CI.on`](#on)) | `flag`, `enabled`, `environment`, `delivery` |
+| `MainFailed` | `main`'s own run of a commit that landed failed ([Land first](#land-first)) | `commit`, `failed` (`check`, `error`), `run`, `inARow` |
 | `WorkersAlert` | A Cloudflare Workers alert | `worker`, `alert`, `url`, `delivery` |
 | `SlackReaction` | A reaction to a Slack message | `reaction`, `user`, `message`, `delivery` |
 | `Webhook` | Any other signed POST to the host's events endpoint | `name`, `body`, `delivery` |
 | `Other` | Any other provider event, such as `release` | `name` |
 
-`FlagChanged`, `WorkersAlert`, `SlackReaction` and `Webhook` are not about Git:
+`FlagChanged`, `MainFailed`, `WorkersAlert`, `SlackReaction` and `Webhook` are not pushes:
 they run the default branch's landed code with no `ref`.
 
 Every event has `ref` (the branch or tag), `sha` (the commit), `source`,

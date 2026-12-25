@@ -46,7 +46,7 @@ const host = () => {
     landed: async (_r: string, b: string, rev: string) => kv.get(`landed:${b}:${rev}`) === true,
     setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); await comesTo("landing recorded", undefined); },
     startPlan: async () => { await comesTo("main's run announced", undefined); },
-    landings: async () => [], answeredBy: async () => undefined, setAnswered: async () => {}, budgetNotice: async () => ({ lines: [] }),
+    landedFirst: async () => false, landings: async () => [], answeredBy: async () => undefined, setAnswered: async () => {}, budgetNotice: async () => ({ lines: [] }),
   };
   const ARTIFACTS = {
     get: async () => ({

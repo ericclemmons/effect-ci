@@ -5,6 +5,9 @@
 // lands entries in order with a compare-and-swap. A failed entry leaves the line;
 // everything behind it is rebuilt without it.
 //
+// A project may say that a push lands first (`CI.landFirst`): it takes its turn and is
+// rebased all the same, but no run comes before it lands. The branch's own run checks it.
+//
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
@@ -31,6 +34,8 @@ export interface QueueEntry {
   runId?: string;
   /** No check would run for it: `runId` is the earlier green run that answers it. */
   answered?: AnsweredBy;
+  /** The branch's `ci.ts` lands first (`CI.landFirst`): it has no `runId`, and no check ran for it. */
+  first?: true;
   /** The path it conflicts on with the queue ahead, while it waits for that to land. */
   blocked?: string;
   /** The run ahead that it was told waits for an approval. */
@@ -76,6 +81,8 @@ export interface QueueDependencies {
   readonly workflow: Workflow<WorkflowParameters>;
   readonly index?: RunIndex;
   readonly answered?: Answered;
+  /** What the `ci.ts` of a commit the branch is at says a push does. Without it, or without an answer: its checks first. */
+  readonly landing?: (repo: string, commit: string) => Promise<"queue" | "first">;
   readonly repo: string;
   readonly branch: string;
   /** How many entries at the front run their checks at once, each stacked on the ones ahead. */
@@ -223,7 +230,7 @@ export class BranchQueue implements MergeQueue {
 
   /** `at`: what the pass before this one just read. The branch only moves from the head it is said to be at, so an old one moves nothing. */
   async #advance(state: QueueState, at?: { readonly remote: string; readonly head: string; readonly opened?: Opened | undefined }) {
-    const { environment, workflow, index, repo, branch, answered, later } = this.#dependencies;
+    const { environment, workflow, index, repo, branch, answered, landing, later } = this.#dependencies;
     if (!state.entries.length) return;
     const [front] = state.entries;
     // One that passed lands on the commit it was checked on, or not at all: the move itself finds out whether the branch is still there.
@@ -253,9 +260,9 @@ export class BranchQueue implements MergeQueue {
       // Moved there by this queue, which then stopped: the branch's own run wasn't started, or it isn't known.
       const moved = !!entry.landing && entry.built === head;
       if (entry.after === head && !moved) { finish(entry, { landed: head }); continue; }
-      if (!entry.runId || entry.onto !== head && !moved) break;
-      const outcome = moved || entry.answered || this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
-      if (outcome === "waiting") {
+      if (!entry.runId && !entry.first || entry.onto !== head && !moved) break;
+      const outcome = moved || entry.answered || !entry.runId || this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
+      if (outcome === "waiting" && entry.runId) {
         const url = this.#dependencies.runUrl?.(entry.runId) ?? entry.runId;
         for (const behind of state.entries.slice(1)) {
           if (behind.waitingOn === entry.runId) continue;
@@ -268,12 +275,12 @@ export class BranchQueue implements MergeQueue {
         entry.lines.push(`✗ ${branch} was not updated: ${short(entry.built!)} did not pass`);
         // Their checks ran on top of it: any failure they saw may be this one's.
         for (const behind of state.entries.slice(1)) if (behind.runId) behind.failedAhead = { after: entry.after, built: entry.built! };
-        finish(entry, { error: "checks failed", runId: entry.runId });
+        finish(entry, { error: "checks failed", ...(entry.runId ? { runId: entry.runId } : {}) });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      if (moved) await index?.setLanded?.(repo, branch, head);
+      if (moved) await index?.setLanded?.(repo, branch, head, entry.first);
       else { entry.landing = true; await this.#store.save(state); }
-      const moving = Date.now(), landed = moved ? "ok" : await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls, at?.opened);
+      const moving = Date.now(), landed = moved ? "ok" : await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls, at?.opened, entry.first);
       // Read before this move ended: it says nothing about where the branch is now.
       this.#ahead = undefined;
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
@@ -281,6 +288,9 @@ export class BranchQueue implements MergeQueue {
       head = entry.built!;
       entry.lines.push(`✓ ${branch} → ${short(head)} (${since(moving)})`);
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
+      // For the next push, which then doesn't wait for it.
+      const reads = landing?.(repo, head).catch(() => undefined);
+      if (reads) later?.(reads);
       const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered, known);
       // It stays in line: the next pass starts it.
       if (!landedRun) { entry.lines.push(`could not start ${branch}'s run of ${short(head)}; trying again`); await Promise.all(cleanup); return; }
@@ -295,6 +305,10 @@ export class BranchQueue implements MergeQueue {
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.
     let onto = head, opened: Opened | undefined;
+    // By the commit the branch is at, never by the one that wants to land: a push can't free itself from the checks.
+    // The branch's first commit has only its own to go by.
+    const next = state.entries[0], first = !!landing && !!next && !next.runId &&
+      await landing(repo, head === zero ? next.after : head).catch(error => { console.warn("[merge-queue] checks first", String(error)); return "queue"; }) === "first";
     for (const entry of [...state.entries].slice(0, this.#dependencies.depth ?? 8)) {
       if (entry.runId && entry.onto === onto) { onto = entry.built!; continue; }
       const stale = entry.built;
@@ -330,6 +344,14 @@ export class BranchQueue implements MergeQueue {
       if (index) await rebased(index, repo, entry.after, result.built);
       // Only opened: the token that may move the branch is made once the pass was found.
       if (answered && entry === state.entries[0]) opened = environment.ARTIFACTS.get(repo).catch(() => undefined);
+      // Nothing to wait for. What is behind it takes its turn once it landed.
+      if (first && entry === state.entries[0]) {
+        Object.assign(entry, { onto, built: result.built, first: true });
+        delete entry.landing;
+        entry.lines.push(`${result.built === entry.after ? `landing ${short(entry.after)} on ${branch} (${onto === zero ? "nothing yet" : short(onto)})` : `rebased ${short(entry.after)} onto ${short(onto)} (${branch}) as ${short(result.built)}`}: lands first, checks run after`);
+        break;
+      }
+      delete entry.first;
       const run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered, known);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
@@ -352,7 +374,7 @@ export class BranchQueue implements MergeQueue {
     await Promise.all(cleanup);
     // Nothing to wait for: it lands now.
     try {
-      if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state, { remote: known.remote, head, opened });
+      if ((state.entries[0]?.answered || state.entries[0]?.first) && state.entries[0].onto === head) await this.#advance(state, { remote: known.remote, head, opened });
     } finally { void opened?.then(artifacts => artifacts?.[Symbol.dispose]?.()); }
   }
 

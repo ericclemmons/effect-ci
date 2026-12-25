@@ -494,6 +494,9 @@ export const lint = CI.step("lint", function* () {
 });
 ```
 
+A project may land first and check after ([Land first](../../packages/ci/WORKFLOW.md#land-first)): then the default branch's
+run takes the branch's passes, by the same rules as the queue below.
+
 When the merge queue lands a commit, the default branch's run of it takes the queue's passes:
 
 ```

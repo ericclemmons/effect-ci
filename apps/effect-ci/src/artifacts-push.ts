@@ -35,10 +35,12 @@ export interface RunIndex {
   setPendingMerge?(repo: string, revision: string, merge: PendingMerge): Promise<void>;
   pendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
   takePendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
-  /** Commits the host itself landed on `branch` after their MergeQueue run passed. Only these
+  /** Commits the host itself landed on `branch`, after their MergeQueue run passed or because the branch's `ci.ts` lands first. Only these
    * run as the branch with its deploy token and its receipt namespace. */
   landed?(repo: string, branch: string, revision: string): Promise<boolean>;
-  setLanded?(repo: string, branch: string, revision: string): Promise<void>;
+  /** `first`: before any check of it ran (`CI.landFirst`). */
+  setLanded?(repo: string, branch: string, revision: string, first?: boolean): Promise<void>;
+  landedFirst?(repo: string, branch: string, revision: string): Promise<boolean>;
   /** The last of them, newest first. */
   landings?(repo: string, branch: string): Promise<ReadonlyArray<string>>;
   /** The earlier run that answered a commit, by the id its own run would have had (`artifactsRunId`, `queueRunId`, `landedRunId`). */
@@ -603,12 +605,12 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
  * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
-  branch: string, base: string, revision: string, calls?: Calls, opened?: Promise<ArtifactsRepo | undefined>): Promise<"ok" | "moved" | string> => {
+  branch: string, base: string, revision: string, calls?: Calls, opened?: Promise<ArtifactsRepo | undefined>, first?: boolean): Promise<"ok" | "moved" | string> => {
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, calls, opened);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
-  if (moved === "ok") await index?.setLanded?.(repo, branch, revision);
+  if (moved === "ok") await index?.setLanded?.(repo, branch, revision, first);
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
 };
