@@ -525,6 +525,8 @@ export const broughtVariable = "EFFECT_CI_BROUGHT"
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */
 export const approvalCheckMarker = "EFFECT_CI_APPROVAL_CHECK=1"
+/** In a host check's command: it waits for a check that is given a secret, which may have shipped something that this one looks at. */
+export const afterSecretsMarker = "EFFECT_CI_AFTER_SECRETS=1"
 
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()

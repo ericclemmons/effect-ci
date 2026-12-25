@@ -515,17 +515,19 @@ The branch's pass doesn't count for a check that uses the event, reads the commi
 or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.
 
-A rollback deploys. Land A, land B, then revert to A's files: A's pass matches again, but B
-changed what the deploy read in between, so the deploy runs and B doesn't stay live.
+A rollback deploys. Land A, land B, then revert to A's files: A's checks and builds are reused, but the
+deploy runs, and so does what comes after it, so B doesn't stay live. On main that goes for every step that
+may have shipped something: one with a secret, and one the queue didn't check first.
 
 A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
 Only there can Vite+ trace a package script itself: inside a check the host traces, it can't. For such a
 script the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
 that same commit reads it.
 
-A check whose inputs no commit changed still starts no container. The host keeps
-each check's last pass per branch, with the files it read, and compares every
-commit the branch ran since then. A check that asks Git only for its commit's name is
+A pass belongs to the content the check read, not to a commit. The host keeps each check's
+latest results per branch, with the files it read. When a commit has the same content as one of them, that
+pass is reused and no container starts, whatever was pushed in between: change something and change it back,
+and nothing runs. When a check ran more than once on the same content, its last result counts. A check that asks Git only for its commit's name is
 reused too, and its output keeps the earlier name. It runs on every commit if it reads the
 commit's message or history, is granted a secret, asks for an approval or waits for one.
 

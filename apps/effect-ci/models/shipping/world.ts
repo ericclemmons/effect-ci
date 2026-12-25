@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { BranchState, runSuperseded, supersededExitCode, type BranchEvent } from "../../../../packages/cloudflare/src/branch-supersede.ts";
 import { commitChecks } from "../../src/commit-checks.ts";
-import { landedRunId, startLandedRun, type RunIndex } from "../../src/artifacts-push.ts";
+import { landedRunId, queueRef, startLandedRun, type RunIndex } from "../../src/artifacts-push.ts";
 import { plannedSteps } from "../../src/plan.test-support.ts";
 import { answering, Host, run, type Platform } from "../../src/standalone-run.test-support.ts";
 
@@ -145,7 +145,8 @@ export const world = (main = "main") => {
     /** What main's records say of why a step waits. */
     log: async () => (await Promise.all([...branches.values()].map(each => each.timeline()))).flat(),
     commit: (by: string, app: string, readme = "") => { commits.set(idOf(by), { by, files: { app, readme } }); return idOf(by); },
-    lands: async (by: string) => { outside.head = idOf(by); await index.setLanded(repo, main, idOf(by)); },
+    /** The queue checks it first, once. */
+    lands: async (by: string) => { const revision = idOf(by); await start(`queue-${revision}`, { ref: queueRef(main, revision), revision, queue: { base: main } }); outside.head = revision; await index.setLanded(repo, main, revision); },
     /** Main's own run of a commit that landed, unless the host says that nothing has to run. */
     mainRuns: async (by: string) => {
       const made = await startLandedRun(environment(), workflow as never, index, repo, main, idOf(by), answering(platform()));
