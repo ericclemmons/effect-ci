@@ -1,0 +1,24 @@
+# A pull request that changes what the host decides carries a page that shows how that works.
+# It is unzipped, so GitHub opens it in the browser: the link is in the run's summary.
+name: Domain
+on:
+  pull_request:
+    paths: ["apps/effect-ci/domain/**", ".github/workflows/domain.yml"]
+permissions:
+  contents: read
+jobs:
+  explainer:
+    name: Explainer
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - id: page
+        uses: actions/upload-artifact@v7
+        with:
+          path: apps/effect-ci/domain/explainer.html
+          archive: false
+          if-no-files-found: error
+      - run: echo "[Open the explainer]($URL)" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          URL: ${{ steps.page.outputs.artifact-url }}

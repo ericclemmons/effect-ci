@@ -1,6 +1,6 @@
 # What the host decides
 
-Each folder here is one thing the host decides, in words anybody can read. People own these files. Agents own the code that keeps to them.
+Each folder here is one thing the host decides, in words anybody can read. People own these files. Agents own the code that keeps to them. See it at work: [`explainer.html`](explainer.html), also attached to each pull request that changes this folder.
 
 | Folder | The question it answers |
 | --- | --- |
