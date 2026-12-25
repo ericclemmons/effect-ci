@@ -494,7 +494,10 @@ export const lint = CI.step("lint", function* () {
 });
 ```
 
-When the merge queue lands a commit, the default branch's run of it takes the queue's passes:
+Without a [merge queue](../../packages/ci/WORKFLOW.md#merge-queue) the default branch's run takes the branch's passes, by the same
+rules as the queue below.
+
+When a merge queue lands a commit, the default branch's run of it takes the queue's passes:
 
 ```
 remote: effect-ci: ⚡ lint: reused from 1de112c: same commit

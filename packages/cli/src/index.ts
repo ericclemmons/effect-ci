@@ -440,7 +440,7 @@ const commitRuns = async (connection: ReturnType<typeof hostConnection>, root: s
   const { artifactsRunId, landedRunId, queueRunId } = await import("@effect-ci/app/run-ids")
   const repo = hostRemote(root, hostRemoteName(root, connection), new URL(connection.remoteUrl).origin)?.repo ?? projectRemote(root, new URL(connection.remoteUrl).origin).repo
   const branches = new Set(["main", clonedDefaultBranch(root), gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")])
-  const ids = [artifactsRunId(repo, revision), queueRunId(repo, revision), ...[...branches].flatMap(branch => branch ? [landedRunId(repo, branch, revision)] : [])]
+  const ids = [artifactsRunId(repo, revision), ...[...branches].flatMap(branch => branch ? [queueRunId(repo, branch, revision), landedRunId(repo, branch, revision)] : [])]
   return (await Promise.all(ids.map(async id => ({ id, events: await runEvents(connection, id, AbortSignal.timeout(10_000)).catch(() => []) })))).filter(run => run.events.length)
 }
 

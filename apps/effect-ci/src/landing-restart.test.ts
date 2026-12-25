@@ -46,7 +46,7 @@ const host = () => {
     landed: async (_r: string, b: string, rev: string) => kv.get(`landed:${b}:${rev}`) === true,
     setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); await comesTo("landing recorded", undefined); },
     startPlan: async () => { await comesTo("main's run announced", undefined); },
-    landings: async () => [], answeredBy: async () => undefined, setAnswered: async () => {}, budgetNotice: async () => ({ lines: [] }),
+    landedFirst: async () => false, landings: async () => [], answeredBy: async () => undefined, setAnswered: async () => {}, budgetNotice: async () => ({ lines: [] }),
   };
   const ARTIFACTS = {
     get: async () => ({
@@ -71,7 +71,7 @@ const host = () => {
     /** The queue's Object as it starts: with what was saved, and nothing it remembered. */
     open: () => new BranchQueue({ environment, workflow, index, repo: "demo", branch: "main", ...(h.answered ? { answered: h.answered } : {}) },
       { load: async () => saved === undefined ? undefined : JSON.parse(saved) as QueueState, save: async state => { saved = JSON.stringify(state); } }),
-    queueRun: (revision: string) => push.queueRunId("demo", revision),
+    queueRun: (revision: string) => push.queueRunId("demo", "main", revision),
     complete: (id: string) => { runs.get(id)!.status = "complete"; },
     /** `work`, whose process dies (or whose call fails) at this point; `skip` times it gets past it first. */
     interrupted: async (at: Point, does: "dies" | "fails", work: () => Promise<unknown>, skip = 0) => {

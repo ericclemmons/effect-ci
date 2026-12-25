@@ -532,7 +532,7 @@ export interface SupersedeOptions {
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
   /** A branch other than the default one: the same, with this run's commit if it landed (`mainResult`). */
   readonly mainLandings?: SupersedeOptions["landings"]
-  /** A merge queue run: the coordinator of the branch its commit, or one with the very same files, was pushed to, and the runs the host itself
+  /** A merge queue run, or the default branch's of a commit that landed before its checks: the coordinator of the branch its commit, or one with the very same files, was pushed to, and the runs the host itself
    * started for that push; or `commit`'s, an earlier one. Only a check one of them ran on this very commit, or on one with
    * the very same files, counts here (`pushedResult`). */
   readonly pushed?: (commit?: string) => Promise<{ readonly coordinator: BranchCoordinatorApi; readonly runs: ReadonlyArray<string> } | undefined>
@@ -603,10 +603,12 @@ export const branchSupersede = (options: {
   /** The commits the host landed on the default branch, newest first (`SupersedeOptions.landed`). */
   readonly landed?: SupersedeOptions["landed"]
   readonly mainRun?: SupersedeOptions["mainRun"]
-  /** The branch the queued commit (or `commit`) was pushed to, and the runs the host started for that push. */
+  /** The branch the queued commit, one that landed before its checks, or `commit` was pushed to, and the runs the host started for that push. */
   readonly pushed?: (commit?: string) => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> } | undefined>
   readonly alive?: SupersedeOptions["alive"]
   readonly defaultBranch: string
+  /** The run's commit landed on this branch, not the default one, through the branch's own merge queue. */
+  readonly fromQueue?: boolean
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
   readonly installed?: InstalledFrom
@@ -643,10 +645,10 @@ export const branchSupersede = (options: {
     ...(options.alive ? { alive: options.alive } : {}),
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
-    ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
+    ...((isDefault || options.fromQueue) && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: () => candidates(queue.base, landings, revision) } : {}),
     ...(!isDefault && !queue && options.landed ? { mainLandings: () => candidates(options.defaultBranch, options.landed!) } : {}),
-    ...(queue && pushed ? { pushed: async commit => {
+    ...((queue || isDefault) && pushed ? { pushed: async commit => {
       const found = await pushed(commit)
       return found && { coordinator: branchCoordinator(options.namespace, options.repository, found.branch), runs: found.runs }
     } } : {}),
@@ -1063,7 +1065,8 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck,
   const landed = await landedResult(options, check)
   if (landed) { already?.(); return landed }
   const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
-  const pushed = earlier ? undefined : await pushedResult(options, check)
+  // On the default branch its own earlier attempt says nothing about what the branch passed since.
+  const pushed = earlier && !options.landedFrom ? undefined : await pushedResult(options, check)
   if (pushed) { already?.(); return pushed }
   if (!earlier) return await queuedResult(options, check) ?? await mainResult(options, check)
   if (runs && earlier.state === "running" && ownRun(earlier.run) !== ownRun(check.run) && changedRead(earlier.prediction, await changesFor(options, check, earlier.commit, check.commit)) === undefined) runs(earlier)
@@ -1185,7 +1188,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const latest = await coordinator.latest(key, check.run)
   if (fresh && latest?.state === "running") (await endIfDead(options, latest, say))()
   const earlier = fresh ? undefined : latest, first = lookedUpOnce(options)
-  const pushed = options.pushed && !earlier && !fresh ? await pushedResult(first, check) : undefined
+  const pushed = options.pushed && (!earlier || options.landedFrom) && !fresh ? await pushedResult(first, check) : undefined
   if (pushed) return pushed
   const queued = options.landings && !earlier && !fresh ? await queuedResult(first, check) : undefined
   if (queued) return queued

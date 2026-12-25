@@ -24,8 +24,11 @@ export const eventVariables: ReadonlySet<string> = new Set([
 /** What a host says about itself, no secret: a step that names one is compared by it, like by the event's. */
 export const hostNames: ReadonlySet<string> = new Set(["EFFECT_CI_HOST_NAME", "EFFECT_CI_HOST_REPOSITORY", "EFFECT_CI_DEPLOY_ACCOUNT_ID"])
 
+/** For a step the workflow asks for once a check failed, as JSON: `{ run, checks: [{ check, error, lines }] }`. */
+export const failureVariable = "EFFECT_CI_FAILURE"
+
 /** Whether `CI.env(name)` is a value the host compares, and no secret. */
-export const isInput = (name: string): boolean => eventVariables.has(name) || hostNames.has(name)
+export const isInput = (name: string): boolean => eventVariables.has(name) || hostNames.has(name) || name === failureVariable
 
 /** The deploy token's account is compared too. `CI.env` doesn't take it for the host's: somebody may have stored it as a secret. */
 const isCompared = (name: string): boolean => isInput(name) || name === "CLOUDFLARE_ACCOUNT_ID"

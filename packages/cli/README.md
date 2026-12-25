@@ -402,10 +402,10 @@ Where you push decides what a failed check does:
 
 | | When checks run | When one fails |
 |---|---|---|
-| `main`, the protected branch | before the push | Git rejects the push |
-| Any other branch | after the push: the commit is stored | `git push` still exits 0, `ci push` exits 1 |
+| A branch with a [merge queue](../ci/WORKFLOW.md#merge-queue) | before the push | Git rejects the push |
+| `main` without one, or any other branch ([protected](../ci/WORKFLOW.md#protect-a-branch) or not) | after the push: the commit is stored | `git push` still exits 0, `ci push` exits 1 |
 
-On such a branch you can press Ctrl-C once the output shows the run: it carries on. A failed one ends with both facts, and the first error of each failed check:
+There you can press Ctrl-C once the output shows the run: it carries on. A failed one ends with both facts, and the first error of each failed check:
 
 ```console
 $ git push cloudflare my-branch
@@ -413,15 +413,15 @@ $ git push cloudflare my-branch
 remote: effect-ci: CI <seconds> · ci profile artifacts-my-app-5df4365…
 remote: effect-ci: ✗ my-branch 5df4365: checks failed: test
 remote: effect-ci:   test: ✖ greets by name (1.2ms)
-remote: effect-ci: my-branch is stored all the same: failed checks only stop main
+remote: effect-ci: my-branch is stored all the same: its checks run after the push
    7ffcb8d..5df4365  my-branch -> my-branch
 ```
 
 ### Land on main
 
-Pushes to the default branch wait in one queue per branch. The host rebases
-your commit onto the commits ahead of it, checks it, and moves `main` only when
-it passed:
+A push to `main` lands at once, rebased if another push landed just before it, and its checks run after it. With `CI.provide(CI.mergeQueue())` in
+`ci.ts`, pushes wait in [one queue per branch](../ci/WORKFLOW.md#merge-queue): the host rebases your commit onto those ahead of
+it, checks it, and moves `main` only when it passed:
 
 ```console
 $ git push cloudflare main          # 8 agents at once; this one was 6th in line

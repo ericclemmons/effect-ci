@@ -182,7 +182,7 @@ for (const [name, other] of [["app", "queue-app"], ["my-app", "my.app"], ["acme-
       setPendingMerge: async (repo, revision, merge) => { values.set(key("pending", repo, revision), merge); },
       pendingMerge: async (repo, revision) => values.get(key("pending", repo, revision)) as PendingMerge | undefined,
       landed: async (...commit) => values.get(key("landed", ...commit)) === true,
-      setLanded: async (...commit) => { values.set(key("landed", ...commit), true); },
+      setLanded: async (repo, branch, commit) => { values.set(key("landed", repo, branch, commit), true); },
     };
     // The dispatch takes only Artifacts' own URLs: the same storage, by the name it has live.
     const live = `https://${"0".repeat(32)}.artifacts.cloudflare.net/git/acme-ci/`, local = s.repository.replace(/app\.git$/, "");

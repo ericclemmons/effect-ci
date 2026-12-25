@@ -1,3 +1,4 @@
+import type * as CIInternal from "@effect-ci/ci/internal";
 import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotAhead, slotEnds, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
@@ -31,6 +32,9 @@ interface DependencyBuilds { readonly last?: string; readonly unusedImages: Read
  * and built images, and the Container budget (container-budget.ts). Receipts' integrity
  * comes from the host's signature, not from this store. Receipts are `${repo}/` keys; everything
  * else is a `#` key, so none collide. */
+/** The queues that `commit`'s `ci.ts` provides (`CI.mergeQueue`), and the branches it protects (`CI.protect`, and those with a queue). */
+export interface QueuesRead { readonly commit: string; readonly queues: ReadonlyArray<CIInternal.MergeQueueSettings>; readonly protects: ReadonlyArray<string>; /** It provides none, and handles `MergeQueue`. */ readonly unused?: true }
+
 export class Host extends DurableObject<HostEnvironment> {
   async forRepository(repo: string): Promise<ReadonlyArray<CheckReceipt>> {
     const lists = await this.ctx.storage.list<ReadonlyArray<CheckReceipt>>({ prefix: `${repo}/` });
@@ -118,7 +122,18 @@ export class Host extends DurableObject<HostEnvironment> {
   async landed(repo: string, branch: string, revision: string): Promise<boolean> {
     return (await this.ctx.storage.get<number>(`#landed/${repo}/${branch}/${revision}`)) !== undefined;
   }
-  async setLanded(repo: string, branch: string, revision: string): Promise<void> {
+  /** The queues the default branch's `ci.ts` provides, as last read, and the commit that branch is at. */
+  async queues(repo: string, defaultBranch: string): Promise<{ readonly landed?: string; readonly read?: QueuesRead }> {
+    const [[landed], read] = await Promise.all([this.landings(repo, defaultBranch), this.ctx.storage.get<QueuesRead>(`#queues/${repo}`)]);
+    return { ...(landed ? { landed } : {}), ...(read ? { read } : {}) };
+  }
+  async keepQueues(repo: string, read: QueuesRead): Promise<void> { await this.ctx.storage.put(`#queues/${repo}`, read); }
+  /** Whether that was before any check of it ran: the branch had no queue. */
+  async landedFirst(repo: string, branch: string, revision: string): Promise<boolean> {
+    return (await this.ctx.storage.get(`#landed-first/${repo}/${branch}/${revision}`)) === true;
+  }
+  async setLanded(repo: string, branch: string, revision: string, first = false): Promise<void> {
+    if (first) await this.ctx.storage.put(`#landed-first/${repo}/${branch}/${revision}`, true);
     // Only now may its queue run answer the next commit in the queue (queueRef's key, in artifacts-push.ts).
     const kept = `#kept-plan/${repo}/refs/effect-ci/queue/${branch}/`, plan = await this.ctx.storage.get<KeptPlan>(kept + revision);
     if (plan) { await this.ctx.storage.put(kept + "landed", plan); await this.ctx.storage.delete(kept + revision); }

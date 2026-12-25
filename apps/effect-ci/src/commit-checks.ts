@@ -1,7 +1,7 @@
 // What Effect CI says about each commit the repository browser shows: the run
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
 import { supersededBy } from "./superseded.ts";
-import { artifactsRunId, queueRunId, queueRunKey, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, landedRunId, landedRunKey, queueRunId, queueRunKey, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
 import type { LatestRun } from "./host-object.ts";
 import type { CheckEnd } from "./run-events.ts";
 
@@ -64,11 +64,12 @@ export const commitChecks = (run: string, instance: { readonly status: string; r
   return { run, status, checks, ...(replaced ? { replacedBy: replaced } : {}), ...(superseded ? { supersededBy: superseded } : {}) };
 };
 
-/** Each commit's run, read together; commits without a run are left out. */
-export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: string, commits: ReadonlyArray<string>) => {
+/** Each commit's run, read together; commits without a run are left out. `branches`: the default one, then the others that move through the host. */
+export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: string, commits: ReadonlyArray<string>, branches: ReadonlyArray<string>) => {
   const entries = await Promise.all(commits.map(async (commit): Promise<readonly [string, CommitChecks] | undefined> => {
-    // Its push run, else (a commit only ever pushed to the protected branch) its MergeQueue run.
-    for (const [key, own] of [[commit, artifactsRunId(repo, commit)], [queueRunKey(commit), queueRunId(repo, commit)]] as const) {
+    // Its push run, else (a commit only ever pushed to a protected branch) its MergeQueue run there, or that branch's own.
+    for (const [key, own] of [[commit, artifactsRunId(repo, commit)] as const, ...branches.flatMap(branch =>
+      [[queueRunKey(branch, commit), queueRunId(repo, branch, commit)], [landedRunKey(branch, commit), landedRunId(repo, branch, commit)]] as const)]) {
       const of = async (run: string) => commitChecks(run, await (await workflow.get(run)).status());
       try { return [commit, await of((await index.runFor(repo, key).catch(() => undefined)) ?? own)]; } catch { /* no run */ }
       const by: AnsweredBy | undefined = await index.answeredBy?.(own).catch(() => undefined);
@@ -92,7 +93,7 @@ export const latestChecks = async (workflow: Workflow, latest: Readonly<Record<s
 const repoName = /^[A-Za-z0-9._-]{1,100}$/;
 /** `GET /api/checks?repo=<name>&commits=<sha>,<sha>`: at most 100 full commit hashes. `?repos=<name>,<name>`: the newest run of each. */
 export const checksRoute = async (request: Request, workflow: () => Workflow, index: () => RunIndex,
-  latestRuns: (repos: ReadonlyArray<string>) => Promise<Readonly<Record<string, LatestRun>>>): Promise<Response> => {
+  latestRuns: (repos: ReadonlyArray<string>) => Promise<Readonly<Record<string, LatestRun>>>, branches: (repo: string) => Promise<ReadonlyArray<string>>): Promise<Response> => {
   const url = new URL(request.url), repos = url.searchParams.get("repos")?.split(",");
   if (repos) return repos.length > 100 || !repos.every(repo => repoName.test(repo)) ? new Response("Pass ?repos=<name>,<name> (at most 100)\n", { status: 400 })
     : Response.json({ repos: await latestChecks(workflow(), await latestRuns(repos)) }, { headers: { "cache-control": "no-store" } });
@@ -100,5 +101,5 @@ export const checksRoute = async (request: Request, workflow: () => Workflow, in
   const commits = (url.searchParams.get("commits") ?? "").split(",").filter(Boolean);
   if (!repoName.test(repo) || commits.length > 100 || !commits.every(commit => /^[0-9a-f]{40,64}$/.test(commit)))
     return new Response("Pass ?repo=<name>&commits=<sha>,<sha> (at most 100)\n", { status: 400 });
-  return Response.json({ commits: await commitsChecks(workflow(), index(), repo, commits) }, { headers: { "cache-control": "no-store" } });
+  return Response.json({ commits: await commitsChecks(workflow(), index(), repo, commits, await branches(repo)) }, { headers: { "cache-control": "no-store" } });
 };

@@ -18,7 +18,7 @@ test("a project on master: its first push makes master the protected branch, and
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(result.output.match(protects)?.slice(1), ["app", "master"], result.output);
   assert.match(result.output, /remote: effect-ci: ✓ master → \w{7}/);
-  assert.ok(started.includes(queueRunId("app", first)), "it went through the queue");
+  assert.ok(started.includes(queueRunId("app", "master", first)), "it went through the queue");
   assert.equal(storageHead("refs/heads/master"), first);
 
   // Protected: a red commit doesn't land, and nobody deletes it.
@@ -245,7 +245,7 @@ test("an existing repository that protects main tells a project on trunk that tr
   for (const change of ["good", "broken change"]) {
     const red = commit(change), { output } = await ciPush(context);
     assert.equal(context.storageHead("refs/heads/trunk"), red);
-    assert.match(output, /trunk isn't protected, so failing commits move it too: this repository's protected branch is main, and that can't be changed later/);
+    assert.match(output, /trunk isn't protected: this repository's protected branch is main, and that can't be changed later/);
   }
   // Any other branch, and the protected one, say nothing of it.
   git(work, "checkout", "-q", "-b", "feature");

@@ -102,9 +102,63 @@ The run's name is the project's: the `name` in its `package.json`.
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {3}")
 
-Always handle `MergeQueue` with your checks. The host's protected `main` lands
-a commit only after its `MergeQueue` run passes. A run there that reaches no
-step fails, and nothing lands:
+### How main lands
+
+A push to the host's `main` lands at once, and its checks run after it. `main` can be red then, and `git push` still exits 0: put a
+deploy after the checks. The host still refuses to delete `main`, to force-push it, and a commit that conflicts with it: `main` is [protected](#protect-a-branch).
+
+```
+remote: effect-ci: landing 084a210 on main (ab8e2db): its checks run once it landed
+remote: effect-ci: ✓ main → 084a210 (0.2 s)
+remote: effect-ci: × test: failed (exit 1), src/index.js changed
+remote: effect-ci: main stays at 084a210: this landed, and its checks failed
+```
+
+#### Hand a failed check to an agent
+
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/agent-on-red.ts#symbol=main "source {2}")
+
+`Effect.tapError` asks, and the run stays red, so `deploy` never starts. `Effect.catch` would let it go on.
+The step reads which checks failed from `EFFECT_CI_FAILURE`, though each ran in its own Container:
+
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/agent-on-red.ts#symbol=askAgent "source {3-5}")
+
+`run` is the run's page, and `lines` what the failed command printed. Make the step outside the handler, and don't look at the error
+there. A red fix asks again: the script that calls your agent sets the limit.
+
+#### Protect a branch
+
+```ts
+export default CI.on(["Push"], checks).pipe(CI.provide(CI.protect({ branches: ["staging"] })))
+```
+
+Nobody deletes or force-pushes `staging` then, and a commit that conflicts with it is refused. Its checks still run after a push
+landed, red or green. `main` is protected without a line, and so is each branch with a merge queue.
+
+| A push to | Delete, force-push, conflict | Red checks |
+| --- | --- | --- |
+| `main`, or a branch in `CI.protect` | refused | it landed |
+| A branch in `CI.mergeQueue` | refused | refused |
+| Any other branch | taken | it is stored |
+
+#### Merge queue
+
+`CI.mergeQueue()` lets only what passed on `main`:
+
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/merge-queue.ts#symbol=queue "source")
+
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/merge-queue.ts#symbol=default "source {4-5}")
+
+| `CI.mergeQueue({ … })` | Default | |
+| --- | --- | --- |
+| `branches` | the default branch | Each has a line of its own. Give several layers for different settings: the last one that names a branch counts |
+| `atOnce` | `8` | How many are checked at once, each on top of those ahead. With `1`, each waits until the one ahead landed |
+| `afterFailure` | `"continue"` | Those behind a failure are checked again without it. `"stop"` refuses them too |
+
+The `ci.ts` that `main` is at decides, for every branch, not the one you push: for `CI.protect` too. The order, one run for each commit and how
+commits are joined can't be changed.
+
+A run in the queue that reaches no step fails, and nothing lands:
 
 ```
 nothing was checked, so nothing lands: ci.ts runs no step in the merge queue. Add your checks there: CI.on(["Push", "MergeQueue"], checks)
@@ -115,7 +169,7 @@ deploy: skipped, only on main
 | --- | --- | --- |
 | `Push` | A push to a branch or tag, or a plain `effect-ci run` of your branch | `before` |
 | `PullRequest` | A pull request opens or updates | `number`, `base`, `action` |
-| `MergeQueue` | A commit waiting in a merge queue to land on `base`: GitHub's `merge_group`, or a push to the host's protected branch. Its `ref` is the queue's (`refs/effect-ci/queue/main/<sha>`), never the branch's; once it lands, the branch runs it as a `Push` | `base` |
+| `MergeQueue` | A commit waiting in a merge queue to land on `base`: GitHub's `merge_group`, or a push to a branch with a [`CI.mergeQueue`](#merge-queue). Its `ref` is the queue's (`refs/effect-ci/queue/main/<sha>`), never the branch's; once it lands, the branch runs it as a `Push` | `base` |
 | `Dispatch` | A manual run: GitHub's `workflow_dispatch`, or `EFFECT_CI_EVENT=workflow_dispatch effect-ci run` | |
 | `Schedule` | A [nightly run](#nightly-runs) | `cron`, `scheduledTime` |
 | `FlagChanged` | A feature flag changed ([`CI.on`](#on)) | `flag`, `enabled`, `environment`, `delivery` |
@@ -124,7 +178,7 @@ deploy: skipped, only on main
 | `Webhook` | Any other signed POST to the host's events endpoint | `name`, `body`, `delivery` |
 | `Other` | Any other provider event, such as `release` | `name` |
 
-`FlagChanged`, `WorkersAlert`, `SlackReaction` and `Webhook` are not about Git:
+`FlagChanged`, `WorkersAlert`, `SlackReaction` and `Webhook` are not pushes:
 they run the default branch's landed code with no `ref`.
 
 Every event has `ref` (the branch or tag), `sha` (the commit), `source`,

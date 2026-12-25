@@ -40,7 +40,7 @@ test("ci profile looks back: the last push with all its runs, by ci push or git 
   })
   const shown = (output: string) => [...output.matchAll(/^run (\S+)$/gm)].map(match => match[1])
 
-  const first = commit("first"), queue = queueRunId("demo", first), landed = landedRunId("demo", "main", first)
+  const first = commit("first"), queue = queueRunId("demo", "main", first), landed = landedRunId("demo", "main", first)
   runs.set(queue, 100).set(landed, 106)
   await ci(["push"], [`main ${first.slice(0, 7)}: run ${origin}/runs/${queue}`, `${first.slice(0, 7)} on main: run ${origin}/runs/${landed}`, "CI 11.4 s · ci profile"])
   const last = await ci(["profile"])

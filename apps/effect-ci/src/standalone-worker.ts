@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { endsAfterUpdate, runAgain } from "./run-again.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex, repositoryAt } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -26,8 +26,9 @@ import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, t
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, runPage } from "./repo-browser.ts";
+import { landingSettings, type LandingSettings } from "./landing-settings.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
-import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
+import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
 
 import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
 import { SshAsk, sshKey, sshOf, sshRunId, sshStep, type SshStarted } from "./ssh.ts";
@@ -103,16 +104,19 @@ const defaultBranches = new Map<string, Promise<string>>();
 /** The repository's default branch ref (`refs/heads/main`), or undefined off Artifacts. */
 const defaultRef = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<string | undefined> => {
   const repo = artifactsRepoName(environment, parameters.repository);
-  const binding = environment.ARTIFACTS;
-  if (!repo || !binding) return undefined;
+  if (!repo || !environment.ARTIFACTS) return undefined;
+  const name = await repositoryBranch(environment, repo).catch(() => "");
+  return name ? `refs/heads/${name}` : undefined;
+};
+const repositoryBranch = (environment: Environment, repo: string): Promise<string> => {
+  const binding = environment.ARTIFACTS!;
   let branch = defaultBranches.get(repo);
   if (!branch) {
     branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
     branch.catch(() => defaultBranches.delete(repo));
     defaultBranches.set(repo, branch);
   }
-  const name = await branch.catch(() => "");
-  return name ? `refs/heads/${name}` : undefined;
+  return branch;
 };
 
 /** Whether this run is its default branch's run of a commit the host landed there (artifacts-push.ts
@@ -287,6 +291,7 @@ async function route(request: Request, environment: Environment, context: Execut
         prepare: (repo, repository, landing) => Promise.all([
           calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
           landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
+        protects: async (repo, defaultBranch) => landingOf(environment, context.exports, repo, defaultBranch),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
@@ -376,7 +381,10 @@ async function route(request: Request, environment: Environment, context: Execut
     // Each commit's run and checks, for the repository browser's commit list (commit-checks.ts).
     if (path === "/api/checks" && request.method === "GET") {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
-      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports), repos => imageStore(context.exports).latestRuns(repos));
+      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports), repos => imageStore(context.exports).latestRuns(repos), async repo => {
+        const main = await repositoryBranch(environment, repo).catch(() => "main"), { read } = await imageStore(context.exports).queues(repo, main);
+        return [...new Set([main, ...read?.protects ?? []])];
+      });
     }
     // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
     if (isRepoBrowserRoute(path)) {
@@ -545,7 +553,11 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
-    ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [],
+    ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [] } : {}),
+    // The branch's own run of what its queue landed: that queue's passes count.
+    ...(!queue && defaultBranch && parameters.ref?.startsWith("refs/heads/") && parameters.ref !== `refs/heads/${defaultBranch}` && await runIndex(exports).landed?.(repo, parameters.ref.slice(11), parameters.revision).catch(() => false) ? { fromQueue: true } : {}),
+    // Before it landed, one of them asks: the queue, or, where none ran, the default branch's own run.
+    ...(queue || defaultBranch && parameters.ref === `refs/heads/${defaultBranch}` && await runIndex(exports).landedFirst?.(repo, defaultBranch, parameters.revision).catch(() => false) ? {
       pushed: commit => (commit ? pushedRuns(runIndex(exports), repo, commit) : pushedRunsLike(host, runIndex(exports), repo, parameters.revision)).catch(() => undefined) } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
@@ -574,12 +586,22 @@ HostContainer.prepareWith = async (environment, repository, revision) => {
 };
 
 /** The landed head's workflow manifest: which events its CI.on workflows handle (event-ingest.ts). */
-const eventRoutes = (environment: Environment): EventRoutes => async (repo, revision) => {
+const eventRoutes = (environment: Environment) => async (repo: string, revision: string): ReturnType<typeof workflowManifest> => {
   const loader = (environment as unknown as { LOADER?: WorkerLoader }).LOADER;
   if (!loader || !environment.ARTIFACTS || (environment.EFFECT_CI_PROJECT_ROOT ?? ".") !== ".") return { refused: "this host has no plan sandbox for it" };
   const manifest = await workflowManifest({ loader, artifacts: environment.ARTIFACTS, repo, revision, workflowPath: ".agents/ci.ts", goals: [], cwd: checkoutDirectory });
   return manifest;
 };
+
+const landingOf = async (environment: Environment, exports: unknown, repo: string, defaultBranch: string, pushed?: string): Promise<LandingSettings> => {
+  const store = imageStore(exports);
+  return landingSettings({ kept: () => store.queues(repo, defaultBranch), keep: read => store.keepQueues(repo, read), plan: commit => eventRoutes(environment)(repo, commit),
+    head: async () => (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${defaultBranch}`)).head }, pushed);
+};
+Branch.settings = ((environment: Environment, exports: unknown, repo: string, branch: string) => async ({ pushed }: { readonly pushed: string }) => {
+  const defaultBranch = await repositoryBranch(environment, repo);
+  return CIInternal.queueOf((await landingOf(environment, exports, repo, defaultBranch, pushed)).queues, branch, defaultBranch);
+}) as unknown as NonNullable<typeof Branch.settings>;
 
 /** Plans the run's commit with no Container (plan-manifest.ts). */
 const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
@@ -660,7 +682,7 @@ const keptBranch = async (environment: Environment, parameters: GitHubCloudflare
   if (!repo || parameters.trigger !== "remote" || sshOf(parameters) || !parameters.ref || parameters.schedule || parameters.event || parameters.targets || parameters.target
     || projectSelection(parameters)) return undefined;
   const { ref, revision, queue } = parameters;
-  if (queue) return { repo, ref: queueRef(queue.base, "landed"), keep: queueRef(queue.base, revision), run: queueRunId(repo, revision) };
+  if (queue) return { repo, ref: queueRef(queue.base, "landed"), keep: queueRef(queue.base, revision), run: queueRunId(repo, queue.base, revision) };
   if (!ref.startsWith("refs/heads/")) return undefined;
   const main = ref === await defaultRef(environment, parameters) ? ref.slice("refs/heads/".length) : undefined;
   return { repo, ref, keep: ref, run: main ? landedRunId(repo, main, revision) : artifactsRunId(repo, revision), ...(main ? { main } : {}) };
@@ -907,7 +929,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       },
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged check, by what it read, starts no Container at all.
-      { containers: runContainers(environment as unknown as Environment), memoryMib: Cloudflare.instanceMemoryMib(instance(environment as unknown as Environment)),
+      { runUrl: (environment as unknown as { readonly EFFECT_CI_PUBLIC_URL?: string }).EFFECT_CI_PUBLIC_URL ? `${new URL((environment as unknown as { readonly EFFECT_CI_PUBLIC_URL: string }).EFFECT_CI_PUBLIC_URL).origin}/runs/${instanceId}` : instanceId,
+        containers: runContainers(environment as unknown as Environment), memoryMib: Cloudflare.instanceMemoryMib(instance(environment as unknown as Environment)),
         ...(signsReceipts(parameters) ? {} : { unsigned: true }),
         ...(sshOf(parameters) ? { ssh: { ...sshOf(parameters)!,
           say: says => attemptSteps.get(parameters)!.do(sshStep(says), async () => ({ ...says })),

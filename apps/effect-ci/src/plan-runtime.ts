@@ -74,5 +74,7 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   // Which events each exported workflow handles (EVENTS-1 routing): its CI.on keys, or every event.
   const on = Object.fromEntries(Object.entries(module).flatMap(([name, value]) => CIInternal.isWorkflow(value)
     ? [[name, CIInternal.routesOf(value as CI.Workflow<unknown>).length ? [...CIInternal.routesOf(value as CI.Workflow<unknown>)] : "all"] as const] : []));
-  return { plan: { plan, ...(message === undefined ? {} : { error: { message } }) }, ...(imaged ? { imaged } : {}), on };
+  return { plan: { plan, ...(message === undefined ? {} : { error: { message } }) }, ...(imaged ? { imaged } : {}), on,
+    // Which branches have a merge queue, and which are protected, by the workflow a push runs.
+    queues: CIInternal.queuesOf(workflow as object), protects: CIInternal.protectedOf(workflow as object) };
 };

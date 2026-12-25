@@ -152,7 +152,7 @@ test("an empty commit and a README change land with no run, in the queue or on m
   assert.deepEqual(await push(commit({ "README.md": "2", "smoke.txt": "2" })), ["answered", ["smoke"]], "what the queue checks didn't change");
   assert.deepEqual(await push(commit({ "README.md": "3", "smoke.txt": "2" })), none, "answered by the newest");
   assert.deepEqual(live, ["v1"]);
-  const list = await commitsChecks(workflow, index, "app", [first, empty, readme]);
+  const list = await commitsChecks(workflow, index, "app", [first, empty, readme], ["main"]);
   assert.deepEqual([first, empty, readme].map(id => [list[id]?.status, list[id]?.sameAs, list[id]?.checks.length]), [["passed", undefined, 1], ["passed", first, 1], ["passed", first, 1]]);
   assert.deepEqual([first, empty, readme].map(id => list[id]?.why), [undefined, `reused from ${first.slice(0, 7)}: only the commit id changed`, undefined]);
 });
@@ -739,7 +739,7 @@ test("a new branch's first push that needs nothing starts no run: planned for it
   assert.equal(created.length, runs);
   assert.deepEqual(plans, ["push refs/heads/feature", "push refs/heads/feature"]);
   // Main's run answers, and it shipped. This commit didn't.
-  const { [empty]: shown } = await commitsChecks(workflow, index, "app", [empty]);
+  const { [empty]: shown } = await commitsChecks(workflow, index, "app", [empty], ["main"]);
   assert.deepEqual(shown?.checks, [{ name: "test", status: "passed" }]);
   assert.equal(shown?.why, "checks passed on main, nothing they read changed; ship: skipped, only on main; smoke: skipped, only on main");
   // Step, folder, command, what it runs in: a run of the same push asks the very same.
