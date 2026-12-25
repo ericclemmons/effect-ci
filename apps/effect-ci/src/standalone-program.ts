@@ -631,7 +631,8 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
-    // Never what ships, asks, decides, or runs on some events only: a laptop says nothing about those.
+    // Never what is given a secret, asks, decides, always runs, or runs on some events only. A deploy that does none of those is
+    // skipped on a signature, as any other step: nothing here knows that it ships.
     ...(byId.get(id)?.trusted && !answers && !asks && !needs && !runs.some((node: string) => { const { always, condition, approvals } = byId.get(node) ?? {}; return always || condition || approvals?.length; })
       && !declaredSecrets(byId, runs).length ? { trusts: true as const } : {}),
     ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
