@@ -607,6 +607,8 @@ export const branchSupersede = (options: {
   readonly pushed?: (commit?: string) => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> } | undefined>
   readonly alive?: SupersedeOptions["alive"]
   readonly defaultBranch: string
+  /** The run's commit landed on this branch, not the default one, through the branch's own merge queue. */
+  readonly fromQueue?: boolean
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
   readonly installed?: InstalledFrom
@@ -643,7 +645,7 @@ export const branchSupersede = (options: {
     ...(options.alive ? { alive: options.alive } : {}),
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
-    ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
+    ...((isDefault || options.fromQueue) && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: () => candidates(queue.base, landings, revision) } : {}),
     ...(!isDefault && !queue && options.landed ? { mainLandings: () => candidates(options.defaultBranch, options.landed!) } : {}),
     ...((queue || isDefault) && pushed ? { pushed: async commit => {

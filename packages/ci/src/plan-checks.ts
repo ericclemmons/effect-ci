@@ -14,6 +14,8 @@ export interface PlanCheck {
   /** When it fails, the code goes on to other steps, or passes, so ask again with what failed: only when the step failed
    * itself (`CI.optional`), or also when something it needs did (`Effect.catch`). */
   readonly recovers?: "own" | "any"
+  /** It goes on, and fails all the same (`Effect.tapError`): the check is no optional one. */
+  readonly fails?: true
   /** When it fails, the code looks at why (`e.exitCode === 2`), which only the run of that step knew: nothing goes on. */
   readonly looks?: true
   /** Steps the workflow asks for that no other Container runs: this one runs them, and fails when one of them does,
@@ -197,13 +199,14 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
     if (!(yield* evaluate((other) => !before.has(other))).reached.has(id))
       for (const other of ids.slice(0, index)) before.add(other)
   }
-  const recovers = new Map<string, "own" | "any">(), looks = new Set<string>(), twice: Array<readonly [reached: ReadonlySet<string>, also: ReadonlyArray<FailedCheck>]> = [[whole.reached, []]]
+  const recovers = new Map<string, "own" | "any">(), fails = new Set<string>(), looks = new Set<string>(), twice: Array<readonly [reached: ReadonlySet<string>, also: ReadonlyArray<FailedCheck>]> = [[whole.reached, []]]
   for (const id of ids) for (const own of [true, false]) {
     const { passed, reached, ...saw } = yield* evaluate(() => false, [{ id, own }])
     twice.push([reached, [{ id, own }]])
     if (saw.looked) { looks.add(id); break }
     if (!passed && ![...reached].some((other) => other !== id && !failed.has(other) && !stuck.has(other) && (!after.has(other) || after.get(other)!.has(id)))) break
     recovers.set(id, own ? "own" : "any")
+    if (!passed) fails.add(id)
   }
   // Whatever the reason, one that waits for itself would never start.
   const loops = (id: string, from = id, seen = new Set<string>()): boolean => [...after.get(from) ?? []].some((other) => other === id || (!seen.has(other) && !!seen.add(other) && loops(id, other, seen)))
@@ -232,7 +235,7 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   const nearest = (id: string) => [...after.get(id)!].filter((other) => kept.has(other)).filter((other, _, all) => !all.some((between) => after.get(between)!.has(other)))
   return { checks: ids.filter((id) => kept.has(id)).map((id) => {
     const needed = needs(id)
-    return { id, after: nearest(id), runs: [id, ...bodies.runs(id)], ...(recovers.has(id) ? { recovers: recovers.get(id)! } : {}), ...(looks.has(id) ? { looks: true as const } : {}), ...(needed.length ? { needs: needed } : {}) }
+    return { id, after: nearest(id), runs: [id, ...bodies.runs(id)], ...(recovers.has(id) ? { recovers: recovers.get(id)! } : {}), ...(fails.has(id) ? { fails: true as const } : {}), ...(looks.has(id) ? { looks: true as const } : {}), ...(needed.length ? { needs: needed } : {}) }
   }),
     asked: [...whole.reached], ...(limits.size ? { limited: [...limits] } : {}), passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}) }
 })

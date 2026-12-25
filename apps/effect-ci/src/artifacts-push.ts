@@ -35,10 +35,10 @@ export interface RunIndex {
   setPendingMerge?(repo: string, revision: string, merge: PendingMerge): Promise<void>;
   pendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
   takePendingMerge?(repo: string, revision: string): Promise<PendingMerge | undefined>;
-  /** Commits the host itself landed on `branch`, after their MergeQueue run passed or because the branch's `ci.ts` lands first. Only these
+  /** Commits the host itself landed on `branch`, after their MergeQueue run passed, or at once where the branch has no queue (`CI.mergeQueue`). Only these
    * run as the branch with its deploy token and its receipt namespace. */
   landed?(repo: string, branch: string, revision: string): Promise<boolean>;
-  /** `first`: before any check of it ran (`CI.landFirst`). */
+  /** `first`: before any check of it ran, on a branch without a queue. */
   setLanded?(repo: string, branch: string, revision: string, first?: boolean): Promise<void>;
   landedFirst?(repo: string, branch: string, revision: string): Promise<boolean>;
   /** The last of them, newest first. */

@@ -43,11 +43,6 @@ export type Event = Data.TaggedEnum<{
    * that is not a push, it runs the default branch's landed head, with no `ref`.
    */
   FlagChanged: EventFields & { readonly flag: string; readonly enabled: boolean; readonly environment?: string; readonly delivery?: string }
-  /**
-   * The default branch's own run of `commit`, which landed, failed, and nothing landed since. `failed` says which checks and what
-   * broke first in each, `run` is its page, and `inARow` counts the red commits up to this one: stop an agent that isn't getting anywhere.
-   */
-  MainFailed: EventFields & { readonly commit: string; readonly failed: ReadonlyArray<{ readonly check: string; readonly error: string }>; readonly run: string; readonly inARow: number }
   /** A Cloudflare Workers alert, such as an error-rate notification, about `worker`. */
   WorkersAlert: EventFields & { readonly worker: string; readonly alert: string; readonly url?: string; readonly delivery?: string }
   /** Someone reacted to a Slack message: `reaction` is the emoji name, such as `"repeat"`. */
@@ -124,12 +119,6 @@ export const eventFromName = (
       if (!flag || typeof body.enabled !== "boolean") return Event.Other({ ...shared, name })
       const environment = text(body.environment), delivery = text(body.delivery)
       return Event.FlagChanged({ ...shared, flag, enabled: body.enabled, ...(environment ? { environment } : {}), ...(delivery ? { delivery } : {}) })
-    }
-    case "main_failed": {
-      const commit = text(body.commit), run = text(body.run), inARow = count(body.inARow)
-      if (!commit || !run || !inARow) return Event.Other({ ...shared, name })
-      const failed = (Array.isArray(body.failed) ? body.failed : []).map(record).map(({ check, error }) => ({ check: text(check) ?? "", error: text(error) ?? "" }))
-      return Event.MainFailed({ ...shared, commit, run, inARow, failed })
     }
     case "workers_alert": {
       const worker = text(body.worker), alert = text(body.alert)

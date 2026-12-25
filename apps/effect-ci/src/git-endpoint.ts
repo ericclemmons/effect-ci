@@ -19,7 +19,6 @@ import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
 import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
-import { mainFailedRunId } from "./event-ingest.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
 import { imageProgress } from "./image-build.ts";
@@ -164,6 +163,8 @@ const endRound = (haves: boolean) => {
 };
 
 export interface GitHost {
+  /** The branches with a merge queue (`CI.mergeQueue`). A push to one waits there, as one to the default branch does. */
+  readonly queued?: (repo: string, defaultBranch: string) => Promise<ReadonlyArray<string>>;
   /** This request's calls, each with its time; `log` writes them down once a push heard its answer. */
   readonly calls?: Calls & { readonly log: (request: string, more?: Readonly<Record<string, number>>) => RequestCalls };
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
@@ -425,6 +426,9 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   const { repo, defaultBranch } = context;
   if (!updates.length) return receivedNothing();
   const protectedRef = `refs/heads/${defaultBranch}`;
+  // Beside the default branch, those with a merge queue: they never move here either.
+  const others = updates.some(({ ref }) => ref.startsWith("refs/heads/") && ref !== protectedRef) ? await context.queued?.(repo, defaultBranch).catch(() => []) ?? [] : [];
+  const protectedRefs = new Set([protectedRef, ...others.map(branch => `refs/heads/${branch}`)]), branchOf = (ref: string) => ref.slice(11);
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
   // Once the budget is used, a push that would start a run is refused whole, so the same push works later.
@@ -435,25 +439,25 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   const gated: RefUpdate[] = [];
   for (const update of updates) {
     if (results.has(update.ref) || update.ref.startsWith(followRefs)) continue;
-    if (update.ref !== protectedRef) forwarded.push(update);
-    else if (update.after === zero) results.set(update.ref, `${defaultBranch} is protected: it cannot be deleted`);
-    else { gated.push(update); forwarded.push({ before: zero, after: update.after, ref: queueRef(defaultBranch, update.after) }); }
+    if (!protectedRefs.has(update.ref)) forwarded.push(update);
+    else if (update.after === zero) results.set(update.ref, `${branchOf(update.ref)} is protected: it cannot be deleted`);
+    else { gated.push(update); forwarded.push({ before: zero, after: update.after, ref: queueRef(branchOf(update.ref), update.after) }); }
   }
   // `git push --atomic`: all or nothing. The other refs wait for the default branch's checks.
   const atomic = capabilities.includes("atomic");
   if (atomic && results.size) for (const update of updates) if (!results.has(update.ref)) results.set(update.ref, atomicFailure);
-  const held = atomic && gated.length ? forwarded.filter(update => !gated.some(entry => queueRef(defaultBranch, entry.after) === update.ref)) : [];
+  const held = atomic && gated.length ? forwarded.filter(update => !gated.some(entry => queueRef(branchOf(entry.ref), entry.after) === update.ref)) : [];
   let unpack = "ok";
   if (atomic && results.size) forwarded.length = 0;
   const now = forwarded.filter(update => !held.includes(update));
   if (now.length) {
     // Nobody waits for it, and without it the push goes on as well, only later.
-    if (running.length && !budget.refused) void context.prepare?.(repo, context.remote, gated[0] && { branch: defaultBranch, commit: gated[0].after }).catch(error => console.warn("[git] not prepared", String(error)));
+    if (running.length && !budget.refused) void context.prepare?.(repo, context.remote, gated[0] && { branch: branchOf(gated[0].ref), commit: gated[0].after }).catch(error => console.warn("[git] not prepared", String(error)));
     const answer = await forward(context, now, capabilities, pack, shallow);
     unpack = answer.unpack;
     for (const update of now) {
       const error = answer.errors.get(update.ref);
-      const candidate = gated.find(entry => queueRef(defaultBranch, entry.after) === update.ref);
+      const candidate = gated.find(entry => queueRef(branchOf(entry.ref), entry.after) === update.ref);
       // A candidate ref left by an earlier push of the same commit is fine: its objects are here.
       if (candidate) { if (error && !/stale|exists|reject/.test(error)) results.set(candidate.ref, error); }
       else results.set(update.ref, error);
@@ -467,7 +471,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     let earlier: AnsweredBy | undefined;
     budget.lines.forEach(note);
     if (context.made) {
-      note(`${repo} is new, and ${context.made.branch} is its protected branch: commits pass its checks before they land there, unless ci.ts says CI.landFirst`);
+      note(`${repo} is new, and ${context.made.branch} is its protected branch: a push lands there at once and its checks run after it, unless ci.ts provides CI.mergeQueue()`);
       if (context.made.guessed) note(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
         : `If your project's main branch is ${context.made.other ? `${context.made.other}, as this clone says` : "another, such as master"}, push that one first, to a new repository name`}`);
     }
@@ -481,10 +485,10 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     let checked = gated.some(update => !results.get(update.ref));
     /** What a stored branch's failed checks come to: the push's last lines, where `tail` finds them. */
     const failed: string[] = [];
-    const of = (branch: string, commit: string) => ({ branch, commit, protected: branch === defaultBranch });
+    const of = (branch: string, commit: string) => ({ branch, commit, protected: protectedRefs.has(`refs/heads/${branch}`) });
     // Pushed branches: start each commit's run and stream it; the branch already moved.
     const runBranch = (update: RefUpdate) => {
-      if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
+      if (protectedRefs.has(update.ref) || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
       checked = true;
       tasks.push((async () => {
         const run = await (context.calls ?? untimed).time("worker", "startArtifactsBranchRun", () =>
@@ -504,7 +508,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     };
     updates.filter(update => !held.includes(update)).forEach(runBranch);
     // A project on `master`, in a repository whose default branch is `main`: without a word, nothing would ever land.
-    const branches = updates.filter(({ ref, after }) => ref.startsWith("refs/heads/") && ref !== protectedRef && after !== zero && !results.get(ref));
+    const branches = updates.filter(({ ref, after }) => ref.startsWith("refs/heads/") && !protectedRefs.has(ref) && after !== zero && !results.get(ref));
     // One the pusher's clone calls the default is told so on every push: its red commits move it.
     const theirs = context.project !== defaultBranch && branches.some(({ ref }) => ref === `refs/heads/${context.project}`);
     if (branches.length && (!gated.length || theirs) && !context.made?.guessed) tasks.push((async () => {
@@ -530,7 +534,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     })().catch(error => { results.set(ref, `could not follow it: ${String(error).slice(0, 120)}`); }));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, pushedParents(pack, update.after), progress, queued, by => { earlier = by; ran.reused(by.reused ?? []); }));
+      results.set(update.ref, await gate({ ...context, defaultBranch: branchOf(update.ref) }, update, pushedParents(pack, update.after), progress, queued, by => { earlier = by; ran.reused(by.reused ?? []); }));
     })().catch(error => { results.set(update.ref, isNotAnswering(error) ? notAnswering : `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -667,8 +671,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         if (!status.done.answered && await mayExist(context.workflow, main)) {
           const outcome = await follow(context, main, progress, `${short(landed)} on ${branch}`, { branch, commit: landed, protected: true }, context.unwatched ? {} : undefined, undefined, async () => await context.waiting?.(repo, branch, main) ?? [])
             .catch(error => progress(`✗ ${short(landed)} on ${branch}: couldn't follow its run: ${String(error).slice(0, 120)}`));
-          const told = mainFailedRunId(repo, main);
-          if (outcome === "failed") progress(`${branch} stays at ${short(landed)}${await runState(context.workflow, told).catch(() => undefined) ? `; its MainFailed handler has it: ${context.runUrl(told)}` : ""}`);
+          if (outcome === "failed") progress(`${branch} stays at ${short(landed)}: this landed, and its checks failed`);
         }
         return undefined;
       }

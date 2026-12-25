@@ -15,29 +15,27 @@ const test = CI.step("test", function* () {
 
 const checks = CI.all([lint, test])
 
-// Only after the checks: a red main deploys nothing.
 const deploy = CI.step("deploy", function* () {
   const workspace = yield* CI.workspace
 
   yield* workspace.exec("npm run build")
 })
 
-const release = CI.workflow("release", function* () {
-  yield* checks
-  yield* deploy
-})
-
-const askAgent = CI.step("ask the agent to fix main", function* () {
+const askAgent = CI.step("ask agent", function* () {
   const workspace = yield* CI.workspace
-  // { commit, failed: [{ check, error }], run, inARow }
-  yield* CI.env("EFFECT_CI_EVENT_PAYLOAD")
+  // { run, checks: [{ check, error, lines }] }
+  yield* CI.env("EFFECT_CI_FAILURE")
   yield* CI.env("AGENT_URL")
 
   yield* workspace.exec("node scripts/ask-agent.mjs")
 })
 
+const main = CI.workflow("main", function* () {
+  yield* checks.pipe(Effect.tapError(() => askAgent))
+  // Still red after the agent was asked, so this waits for its fix.
+  yield* deploy
+})
+
 export default CI.on({
-  Push: ({ branch }) => (branch === "main" ? release : checks),
-  // Three red commits in a row: a person's turn.
-  MainFailed: ({ inARow }) => (inARow < 3 ? askAgent : Effect.void),
-}).pipe(CI.provide(CI.landFirst))
+  Push: ({ ref }) => (ref === "refs/heads/main" ? main : checks),
+})

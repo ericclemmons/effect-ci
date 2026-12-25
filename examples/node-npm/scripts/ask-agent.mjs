@@ -1,12 +1,12 @@
-const { commit, failed, run } = JSON.parse(process.env.EFFECT_CI_EVENT_PAYLOAD)
+const { run, checks } = JSON.parse(process.env.EFFECT_CI_FAILURE)
 
 const prompt = [
-  `main is red at ${commit}, which has landed. Fix it with a new commit and push that to main.`,
-  ...failed.map(({ check, error }) => `${check}: ${error}`),
-  `Everything about the run: ci profile ${run} --format=json`,
-].join("\n")
+  `These checks failed. Fix them with a new commit on main.`,
+  ...checks.map(({ check, lines }) => `${check}:\n${lines.join("\n")}`),
+  `The whole run: ${run}`,
+].join("\n\n")
 
 const response = await fetch(process.env.AGENT_URL, { method: "POST", body: prompt })
 if (!response.ok) throw new Error(`The agent answered ${response.status}`)
 
-console.log(prompt)
+console.log("asked the agent")

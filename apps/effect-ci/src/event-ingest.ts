@@ -1,8 +1,6 @@
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
-import { hostRunId, landedRunId, landedRunKey, refusedByBudget, runPhase, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
-import { firstError } from "./failure-lines.ts";
-import type { CheckEnd } from "./run-events.ts";
+import { hostRunId, refusedByBudget, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 
 // Events that are not pushes: a flag going live, a Workers alert, a Slack reaction, any signed
 // webhook. `POST /events/<repo>` with a body `{ "type": "flag_changed", … }`, signed with the
@@ -161,40 +159,4 @@ export const ingestEvent = async (
     try { await workflow.get(instanceId); } catch { throw error; }
   }
   return { status: "started", instanceId, tag, revision: head.hash };
-};
-
-/** The run that a red run of the default branch starts, if any. */
-export const mainFailedRunId = (repo: string, run: string) => hostRunId("event", repo, "main_failed", run);
-/** An agent that made this many red commits in a row needs a person: no count goes further. */
-const countedReds = 10;
-
-/** The default branch's own run of a landed commit failed: `MainFailed`, for the `ci.ts` the branch is at. The host's own event, so it
- * is no name the events endpoint takes. Nothing when something landed since: that commit's run says how the branch is now. */
-export const tellMainFailed = async (
-  environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts },
-  workflow: Workflow<WorkflowParameters>,
-  index: RunIndex,
-  routes: EventRoutes,
-  red: { readonly repo: string; readonly branch: string; readonly repository: string; readonly revision: string; readonly run: string; readonly failed: ReadonlyArray<CheckEnd> },
-): Promise<Exclude<IngestResult, { readonly status: "rejected" }>> => {
-  const { repo, branch, revision, run } = red, [newest, ...before] = await index.landings?.(repo, branch) ?? [];
-  if (newest !== revision) return { status: "ignored", reason: `${revision.slice(0, 7)} is not what ${branch} is at` };
-  const planned = await routes(repo, revision);
-  if ("refused" in planned) return { status: "ignored", reason: `${branch}'s .agents/ci.ts can't be planned without a Container, so its MainFailed handler isn't known: ${planned.refused}` };
-  if (!handles(planned.on, "MainFailed")) return { status: "ignored", reason: `no MainFailed handler in ${branch}'s .agents/ci.ts` };
-  const { refused } = await refusedByBudget(index);
-  if (refused) return { status: "ignored", reason: refused };
-  let inARow = 1;
-  for (const commit of before.slice(0, countedReds - 1)) {
-    // A commit that an earlier pass answered has no run: it was green.
-    const own = await index.runFor(repo, landedRunKey(branch, commit)) ?? landedRunId(repo, branch, commit);
-    if (await index.answeredBy?.(own) || await runPhase(workflow, own) !== "failed") break;
-    inARow++;
-  }
-  const failed = red.failed.map(({ check, failure }) => ({ check, error: firstError(failure?.lines ?? []) ?? failure?.lines.at(-1) ?? "" }));
-  const params: RemoteWorkflowParameters = { trigger: "remote", repository: red.repository, revision, event: { type: "main_failed", payload: { commit: revision, run, failed, inARow } } };
-  const instanceId = mainFailedRunId(repo, run);
-  try { await workflow.create({ id: instanceId, params }); }
-  catch (error) { try { await workflow.get(instanceId); } catch { throw error; } }
-  return { status: "started", instanceId, tag: "MainFailed", revision };
 };

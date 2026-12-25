@@ -36,7 +36,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import { isOwnQuestion } from "./slack-card.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { given as ownService, Given, givenSteps, startsBody } from "./given-services.ts"
-import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
+import { boundedCommandOutput, namesFailure, plainText, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, LimitAroundStep, lockfileNames, matchesCondition, OwnLookup, planGuesses, ReadStepsAhead, Brought, planRerun,
@@ -51,7 +51,7 @@ import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provid
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
-import { giveSettings, isSetting, settingsOf, type SettingLayer } from "./landing.ts"
+import { giveSettings, isSetting, settingsOf, type SettingLayer } from "./merge-queue.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
@@ -74,7 +74,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
 export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
-export { landFirst, mergeQueue, type SettingLayer } from "./landing.ts"
+export { mergeQueue, type MergeQueueSettings, type SettingLayer } from "./merge-queue.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export type { CommandDiagnostics } from "./command-diagnostics.ts"
@@ -273,6 +273,8 @@ export interface PlanNode {
   readonly sets?: string
   /** `CI.always`: it runs every time. */
   readonly always?: true
+  /** It asks for `CI.env("EFFECT_CI_FAILURE")`: which checks of this run failed, and how. */
+  readonly failure?: true
   /** The size of its Container on a host (`CI.container`). Absent: the host's own. */
   readonly container?: ContainerSize
   readonly options: InternalStepOptions
@@ -437,9 +439,18 @@ interface RuntimeNode {
   tasks?: { readonly reused: number; readonly total: number }
   codeRan?: true
   checkedOut?: true
+  failure?: true
   /** One command did the work of several steps, and says when this one ended and whether it was reused. */
   shared?: { readonly endedAt?: number; readonly reused?: boolean }
   status: PlanNode["status"]
+}
+
+/** A failed check as `EFFECT_CI_FAILURE` names it. */
+interface FailedStep { readonly check: string; readonly error: string; readonly lines: ReadonlyArray<string> }
+const failedStep = (check: string, error: unknown): FailedStep => {
+  const text = error instanceof CommandError && error.output ? `${error.output.stderr}\n${error.output.stdout}` : error instanceof Error ? error.message : String(error)
+  const lines = plainText(text).split("\n").filter((line) => line.trim()).slice(-60)
+  return { check, error: (lines.find(namesFailure) ?? lines.at(-1) ?? "").trim().slice(0, 200), lines }
 }
 
 /** @internal Runtime service shape; exported only so declarations can name it. */
@@ -451,6 +462,8 @@ export interface RuntimeShape {
   readonly force: boolean
   readonly coordinator: StepCoordinator | undefined
   readonly nodes: Map<string, RuntimeNode>
+  /** The steps of this run that failed, for `CI.env("EFFECT_CI_FAILURE")`. */
+  readonly failures: Array<FailedStep>
   readonly afterEdges: Set<string>
   readonly edges: Set<string>
   readonly optionalSteps: Set<string>
@@ -970,9 +983,10 @@ const resolveSecret = (
 /** Gives the step's next commands a value the host compares. Planning gives none. */
 const bindInput = (scope: { readonly stepId: string; readonly declared: Map<string, string> }, name: string, mayBeUnset = false) => Effect.gen(function* () {
   const runtime = yield* Runtime
+  if (name === EventInputs.failureVariable) runtime.nodes.get(scope.stepId)!.failure = true
   if (runtime.mode === "plan") return
   runtime.readEvent(scope.stepId, name)
-  const value = givenVariable(name)
+  const value = givenVariable(name) ?? (name === EventInputs.failureVariable && !onHost() ? JSON.stringify({ checks: runtime.failures }) : undefined)
   if (value !== undefined) scope.declared.set(name, value)
   else if (!mayBeUnset && EventInputs.hostNames.has(name)) return yield* Effect.fail(new SecretError(name, `${name} isn't set. A host sets it for the steps it runs.`))
 })
@@ -2969,13 +2983,16 @@ const defineWorkflow = <A>(
 /**
  * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
  * Each notifier gets every event of a run. A notifier never fails the run.
- * And how `main` lands on a host: `CI.on(…).pipe(CI.provide(CI.landFirst))`.
+ * And the merge queue of a host: `CI.on(…).pipe(CI.provide(CI.mergeQueue()))`.
  */
 export const provide = (...layers: ReadonlyArray<NotifierLayer | SettingLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
     if (layers.some((layer) => containerLayers.has(layer))) throw new Error("CI.provide gives a workflow its notifiers. A Container's size goes around steps: CI.all([test, build]).pipe(Effect.provide(CI.container({ memory: \"8 GiB\" })))")
     const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers.filter((layer): layer is NotifierLayer => !isSetting(layer))])
     giveSettings(provided, [...settingsOf(self), ...layers.filter(isSetting)])
+    const handled = workflowRoutes.get(self)
+    if (settingsOf(provided).length && handled && !handled.includes("MergeQueue"))
+      throw new Error("CI.mergeQueue: this workflow has no MergeQueue handler, so nothing would be checked in the queue. Say which checks a commit passes before it lands: CI.on({ …, MergeQueue: checks })")
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)
     if (routes) workflowRoutes.set(provided, routes)
@@ -3717,6 +3734,7 @@ const makeRuntime = (
             const theirs = origin ? origin !== id : unmet.has(id) && !(error instanceof CommandError && error.stepId === id)
             node.status = interrupted || error instanceof StepCanceled || error instanceof TaskStopped || theirs ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
+            if (node.status === "failed") runtime.failures.push(failedStep(id, error))
 
             const started = node.status === "failed" && !ran ? startedOnce(id) : Effect.void
             const status = emitEvent({
@@ -3783,6 +3801,7 @@ const makeRuntime = (
       force,
       coordinator,
       nodes,
+      failures: [],
       afterEdges,
       edges,
       optionalSteps,
@@ -4412,6 +4431,7 @@ const toPlan = (
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
       ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
+      ...(node.failure ? { failure: true as const } : {}),
       ...(runtime.sizes.asked.has(node.id) ? { container: runtime.sizes.asked.get(node.id)! } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),

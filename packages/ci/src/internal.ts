@@ -12,7 +12,7 @@ import type { NotifierLayer, StepAhead } from "./notify.ts"
 export type { StepAhead }
 import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
-export { landingOf } from "./landing.ts"
+export { queueOf, queuesOf, type MergeQueueSettings } from "./merge-queue.ts"
 /** The event tags a `CI.on` workflow handles: the host starts a run only for these. Empty for `CI.workflow` (every event). */
 export const routesOf = (workflow: Workflow<unknown>): ReadonlyArray<Event["_tag"]> => workflowRoutes.get(workflow) ?? []
 /** The event tags each `CI.on` workflow handles. */

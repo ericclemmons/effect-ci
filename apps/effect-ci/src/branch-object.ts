@@ -8,7 +8,7 @@ import * as Cron from "effect/Cron";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import type { Answered, ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
 import type { Host } from "./host-object.ts";
-import { BranchQueue, type MergeQueue, type QueueState, type QueueWait } from "./merge-queue.ts";
+import { BranchQueue, type MergeQueue, type QueueState, type QueueWait, type QueueDependencies } from "./merge-queue.ts";
 import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
 import { nextTick, startScheduledRun, type ScheduleAlarm, type ScheduleState } from "./repository-schedule.ts";
 
@@ -19,8 +19,8 @@ const dues: ReadonlyArray<Due> = ["queue", "schedule"];
 export class Branch extends BranchCoordinator implements ScheduleAlarm {
   /** standalone-worker.ts `answered`, which sets it. */
   static answered: ((environment: never, exports: unknown, calls: Calls, later: (work: Promise<unknown>) => void) => Answered) | undefined;
-  /** standalone-worker.ts `landingOf`, which sets it. */
-  static landing: ((environment: never, exports: unknown) => (repo: string, commit: string) => Promise<"queue" | "first">) | undefined;
+  /** standalone-worker.ts `queueFor`, which sets it. */
+  static settings: ((environment: never, exports: unknown, repo: string, branch: string) => NonNullable<QueueDependencies["settings"]>) | undefined;
   /** The queue's calls since the last time they were written down. */
   readonly #calls = new SpanLog();
   #queue: BranchQueue | undefined;
@@ -63,7 +63,8 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
       workflow: timedCalls(this.#calls, "workflow", this.#exports.EffectCIWorkflow, { get: "workflow" }), repo, branch,
       index: timedCalls(this.#calls, "host", this.#exports.Host.getByName("host")) as unknown as RunIndex,
       ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls, work => this.ctx.waitUntil(work)) } : {}),
-      ...(Branch.landing ? { landing: Branch.landing(this.env as never, this.ctx.exports) } : {}),
+      ...(Branch.settings ? { settings: Branch.settings(this.env as never, this.ctx.exports, repo, branch) } : {}),
+      unused: async () => !!(await (this.#exports.Host.getByName("host") as unknown as Host).queues(repo, branch)).read?.unused,
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
       later: work => this.ctx.waitUntil(work), calls: this.#calls,
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.

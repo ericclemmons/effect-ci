@@ -1,3 +1,4 @@
+import { firstError } from "./failure-lines.ts";
 import { createHash } from "node:crypto";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -296,6 +297,10 @@ export interface PlannedCheck {
   readonly followed?: true;
   /** When it fails, the workflow may go on: asked again, with what failed (packages/ci plan-checks.ts). */
   readonly recovers?: "own" | "any";
+  /** The workflow goes on then, and fails all the same (`Effect.tapError`). */
+  readonly fails?: true;
+  /** One of its steps asks which checks failed, and how (`CI.env("EFFECT_CI_FAILURE")`). */
+  readonly failure?: true;
   /** When it fails, the workflow looks at why, which a host can't tell it: nothing goes on. */
   readonly looks?: true;
   /** Steps only its Container runs, and the workflow asks for: it fails with them (`--needs`). */
@@ -335,12 +340,18 @@ export interface PlannedCheck {
 type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "loaded" | "followed" | "needs" | "approval" | "answers" | "asks" | "given" | "why" | "noReceipts" | "work" | "brings">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
+  /** What `EFFECT_CI_FAILURE` says, for a check that asks. */
+  readonly failures?: RunFailure;
   /** The checks that wait for it, maybe through others; undefined when what comes next can change. */
   readonly later?: ReadonlyArray<PlannedCheck> | undefined;
 };
 
+/** What failed in a run, for the step that does something about it. */
+export interface RunFailure { readonly run?: string; readonly checks: ReadonlyArray<{ readonly check: string; readonly error: string; readonly lines: ReadonlyArray<string> }> }
+
 interface PlanNodeShape {
   readonly id: string;
+  readonly failure?: boolean;
   readonly target?: unknown;
   readonly inline?: boolean;
   readonly loaded?: boolean;
@@ -620,9 +631,9 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   };
   /** `runs`, and what undoes them in the same Container when it fails. */
   const withUndo = (runs: ReadonlyArray<string>) => [...runs, ...[...byId.values()].filter(({ rollbackFor }) => rollbackFor && runs.includes(rollbackFor)).flatMap(({ id }) => used(id))];
-  const checkOf = ({ id, after, runs, recovers, looks, needs, answers, asks, opens }: CIInternal.PlanChecks["checks"][number]): PlannedCheck => ({
+  const checkOf = ({ id, after, runs, recovers, fails, looks, needs, answers, asks, opens }: CIInternal.PlanChecks["checks"][number]): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const, ...([id, ...needs ?? []].every(each => targetOf(each) || byId.get(each)?.loaded) ? { loaded: true as const } : {}) }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const, ...([id, ...needs ?? []].every(each => targetOf(each) || byId.get(each)?.loaded) ? { loaded: true as const } : {}) }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(fails ? { fails } : {}), ...(runs.some((node: string) => byId.get(node)?.failure) ? { failure: true as const } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
@@ -791,6 +802,8 @@ export interface StandaloneOptions {
   readonly landedLater?: () => Promise<string | undefined>;
   /** Called once for each check as it ends. Never throws. */
   readonly ended?: (end: CheckEnd) => void;
+  /** Where this run's page is. */
+  readonly runUrl?: string;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
@@ -897,6 +910,7 @@ export const checkCommands = ({ root, targets = [], workflow, verbose, force, re
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
       ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
+      ...(marks.failures ? [`EFFECT_CI_FAILURE=${shellQuote(JSON.stringify(marks.failures))}`] : []),
       "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...(marks.loaded ? ["--loaded"] : []), ...flags,
       "--format=text"].join(" ");
   /** The folder a check's command runs in. */
@@ -1397,6 +1411,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planning = (yield* CI.executionMode) === "plan", replaced: Record<string, string> = {}, errors: Array<Cause.Cause<unknown>> = [], stopped: Array<Cause.Cause<unknown>> = [];
       const slots = yield* Semaphore.make(Math.max(1, options.containers ?? defaultRunContainers));
       let next = planned, lost = false;
+      const failures = (): RunFailure => ({ ...(options.runUrl ? { run: options.runUrl } : {}), checks: failed.flatMap(({ id }) => {
+        const end = seen.get(hostStep(id)) ?? seen.get(id), lines = end?.failure?.lines ?? [];
+        return end?.failure ? [{ check: id, error: firstError(lines) ?? lines.at(-1) ?? "", lines }] : [];
+      }).slice(0, 10) });
       const runCheck = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>) => Effect.gen(function* () {
         const exit = yield* Effect.exit(slots.withPermits(1)(checkAction(check, all)));
         const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } : undefined, own = ownFailures.has(check.stepId);
@@ -1406,7 +1424,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
           options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...(check.after.length ? { after: check.after } : {}), ...what,
-            ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}),
+            ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers && !check.fails ? { optional: true as const } : {}),
             ...(what.failure && opensToSsh(check) && (!options.event || ["Push", "MergeQueue"].includes(options.event._tag)) ? { debug: { command: sshCommand(check.stepId) } } : {}) });
         }
         if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }
@@ -1426,12 +1444,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // Another failed meanwhile: what comes after both is on its way.
         if (count === failed.length) next = now.value;
         // Shows it as a warning.
-        yield* CI.optional(checkAction(check, all));
+        if (!check.fails) yield* CI.optional(checkAction(check, all));
       });
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       const go: Effect.Effect<void, unknown, any> = Effect.suspend(() => {
-        const checks = next.checks!.filter(check => !options.checked?.includes(check.stepId)).map(check => ({ ...check, after: check.after.filter(id => !options.checked?.includes(id)), ...(failed.length ? { failed: [...failed] } : {}) }));
+        const checks = next.checks!.filter(check => !options.checked?.includes(check.stepId)).map(check => ({ ...check, after: check.after.filter(id => !options.checked?.includes(id)), ...(failed.length ? { failed: [...failed], ...(check.failure ? { failures: failures() } : {}) } : {}) }));
         const ready = checks.filter(check => !started.has(check.stepId) && check.after.every(id => passed.has(id)));
         for (const check of ready) started.add(check.stepId);
         const all = new Map(checks.map(check => [check.stepId, check] as const));

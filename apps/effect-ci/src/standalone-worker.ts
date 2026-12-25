@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { endsAfterUpdate, runAgain } from "./run-again.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex, repositoryAt } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -27,7 +27,7 @@ import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, runPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
-import { ingestEvent, isEventsRoute, tellMainFailed } from "./event-ingest.ts";
+import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
 import { SshAsk, sshKey, sshOf, sshRunId, sshStep, type SshStarted } from "./ssh.ts";
@@ -103,16 +103,19 @@ const defaultBranches = new Map<string, Promise<string>>();
 /** The repository's default branch ref (`refs/heads/main`), or undefined off Artifacts. */
 const defaultRef = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Promise<string | undefined> => {
   const repo = artifactsRepoName(environment, parameters.repository);
-  const binding = environment.ARTIFACTS;
-  if (!repo || !binding) return undefined;
+  if (!repo || !environment.ARTIFACTS) return undefined;
+  const name = await repositoryBranch(environment, repo).catch(() => "");
+  return name ? `refs/heads/${name}` : undefined;
+};
+const repositoryBranch = (environment: Environment, repo: string): Promise<string> => {
+  const binding = environment.ARTIFACTS!;
   let branch = defaultBranches.get(repo);
   if (!branch) {
     branch = (async () => { using artifacts = await binding.get(repo); return (await artifacts.info()).defaultBranch || "main"; })();
     branch.catch(() => defaultBranches.delete(repo));
     defaultBranches.set(repo, branch);
   }
-  const name = await branch.catch(() => "");
-  return name ? `refs/heads/${name}` : undefined;
+  return branch;
 };
 
 /** Whether this run is its default branch's run of a commit the host landed there (artifacts-push.ts
@@ -287,6 +290,7 @@ async function route(request: Request, environment: Environment, context: Execut
         prepare: (repo, repository, landing) => Promise.all([
           calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
           landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
+        queued: async (repo, defaultBranch) => (await queuesOf(environment, context.exports, repo, defaultBranch)).flatMap(({ branches }) => branches ?? []),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
@@ -546,6 +550,8 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
     ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [] } : {}),
+    // The branch's own run of what its queue landed: that queue's passes count.
+    ...(!queue && defaultBranch && parameters.ref?.startsWith("refs/heads/") && parameters.ref !== `refs/heads/${defaultBranch}` && await runIndex(exports).landed?.(repo, parameters.ref.slice(11), parameters.revision).catch(() => false) ? { fromQueue: true } : {}),
     // Before it landed, one of them asks: the queue, or, where none ran, the default branch's own run.
     ...(queue || defaultBranch && parameters.ref === `refs/heads/${defaultBranch}` && await runIndex(exports).landedFirst?.(repo, defaultBranch, parameters.revision).catch(() => false) ? {
       pushed: commit => (commit ? pushedRuns(runIndex(exports), repo, commit) : pushedRunsLike(host, runIndex(exports), repo, parameters.revision)).catch(() => undefined) } : {}),
@@ -583,16 +589,23 @@ const eventRoutes = (environment: Environment) => async (repo: string, revision:
   return manifest;
 };
 
-/** What a push to the default branch does while it is at `commit`: that commit's own `ci.ts` says (`CI.landFirst`).
- * One that can't be planned here says nothing, so its checks come first. */
-const landingOf = (environment: Environment, exports: unknown) => async (repo: string, commit: string): Promise<"queue" | "first"> => {
-  const store = imageStore(exports), kept = await store.landing(repo, commit);
-  if (kept) return kept;
-  const manifest = await eventRoutes(environment)(repo, commit), landing = "refused" in manifest ? "queue" : manifest.landing;
-  await store.keepLanding(repo, commit, landing);
-  return landing;
+/** The queues of a repository: what the `ci.ts` its default branch is at provides (`CI.mergeQueue`), and no other commit's. Its first commit
+ * goes by its own. One that can't be planned here changes nothing; where none could be read yet, the default branch has a queue. */
+const queuesOf = async (environment: Environment, exports: unknown, repo: string, defaultBranch: string, pushed?: string): Promise<ReadonlyArray<CIInternal.MergeQueueSettings>> => {
+  const store = imageStore(exports), { landed, read } = await store.queues(repo, defaultBranch);
+  const at = landed ?? (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${defaultBranch}`)).head, commit = at ?? pushed;
+  if (read && read.commit === commit) return read.queues;
+  if (!commit) return [];
+  const manifest = await eventRoutes(environment)(repo, commit);
+  if ("refused" in manifest) return read?.queues ?? [{}];
+  const { queues, on } = manifest;
+  if (at) await store.keepQueues(repo, { commit, queues, ...(!queues.length && Array.isArray(on.default) && on.default.includes("MergeQueue") ? { unused: true as const } : {}) });
+  return manifest.queues;
 };
-Branch.landing = landingOf as unknown as NonNullable<typeof Branch.landing>;
+Branch.settings = ((environment: Environment, exports: unknown, repo: string, branch: string) => async ({ pushed }: { readonly pushed: string }) => {
+  const defaultBranch = await repositoryBranch(environment, repo);
+  return CIInternal.queueOf(await queuesOf(environment, exports, repo, defaultBranch, pushed), branch, defaultBranch);
+}) as unknown as NonNullable<typeof Branch.settings>;
 
 /** Plans the run's commit with no Container (plan-manifest.ts). */
 const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
@@ -920,7 +933,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       },
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged check, by what it read, starts no Container at all.
-      { containers: runContainers(environment as unknown as Environment), memoryMib: Cloudflare.instanceMemoryMib(instance(environment as unknown as Environment)),
+      { runUrl: (environment as unknown as { readonly EFFECT_CI_PUBLIC_URL?: string }).EFFECT_CI_PUBLIC_URL ? `${new URL((environment as unknown as { readonly EFFECT_CI_PUBLIC_URL: string }).EFFECT_CI_PUBLIC_URL).origin}/runs/${instanceId}` : instanceId,
+        containers: runContainers(environment as unknown as Environment), memoryMib: Cloudflare.instanceMemoryMib(instance(environment as unknown as Environment)),
         ...(signsReceipts(parameters) ? {} : { unsigned: true }),
         ...(sshOf(parameters) ? { ssh: { ...sshOf(parameters)!,
           say: says => attemptSteps.get(parameters)!.do(sshStep(says), async () => ({ ...says })),
@@ -1240,7 +1254,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
 export class EffectCIWorkflow extends RunWorkflow {
   /** The run once: as pushed, in its CI.image, or building one. A failed one may leave the Container
    * that planned it, and a build its own. Released beside what follows: it delays no revocation. */
-  async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep, keeping: Array<Promise<unknown>>, failed: Array<CheckEnd> = []) {
+  async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep, keeping: Array<Promise<unknown>>) {
     let done = false;
     // A step of its own for each check's end: a push, and /runs/<id>/events, read it there.
     const ends: Array<Promise<unknown>> = [], ended: Array<CheckEnd> = [];
@@ -1248,7 +1262,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       // Kept for the whole run: a host deploy meanwhile changes nothing it already started.
       const imageContents = await step.do("identify the image", () => identifyContents(this.env as unknown as Environment, event.payload, event.instanceId));
       const payload = { ...event.payload, imageContents } as unknown as GitHubCloudflare.WorkflowParameters;
-      checkEnds.set(payload, end => { ended.push(end); if (end.result === "failed" && !end.optional) failed.push(end); ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
+      checkEnds.set(payload, end => { ended.push(end); ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
       const planned: { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
       plans.set(payload, planned);
       attemptSteps.set(payload, step);
@@ -1276,7 +1290,6 @@ export class EffectCIWorkflow extends RunWorkflow {
   override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, steps: WorkflowStep) {
     const step = Cloudflare.spanSteps(steps, { "ci.run": event.instanceId, "ci.commit": event.payload.revision });
     let passed = false, main: string | undefined;
-    const failed: Array<CheckEnd> = [];
     /** Ends beside the run's last steps, and before anything lands: a landing takes the plan along (host-object.ts `setLanded`). */
     const keeping: Array<Promise<unknown>> = [];
     try {
@@ -1323,7 +1336,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, checked: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
-        (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step, keeping, failed),
+        (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step, keeping),
         // An image whose content wasn't readable has a name of this run alone: no later run could use one built on it.
         async (needed): Promise<DependencyChoice> => needed.name === await unreadImageName(event.instanceId, needed.path) ? { reason: "the host couldn't read its CI.image's files" }
           : choose(`${needed.image}: dependencies`, needed));
@@ -1348,7 +1361,6 @@ export class EffectCIWorkflow extends RunWorkflow {
         ...keeping]);
       // Never lost for good: whoever asks whether it still goes asks its instance too.
       if (repo && main) await store.endPlan(repo, main, event.instanceId).catch(error => console.warn("[answer] end not recorded", String(error)));
-      const red = !passed && !!main;
       await settleRun({
         passed,
         revoke: async () => {
@@ -1370,14 +1382,6 @@ export class EffectCIWorkflow extends RunWorkflow {
           }
         },
         nudge: async passed => {
-          // Its own push run, and nothing landed since: the newer commit's run says how main is.
-          if (red && repo && main && event.payload.trigger === "remote" && !event.payload.schedule && !event.payload.event)
-            await step.do("say that main failed", async () => {
-              const told = await tellMainFailed(environment as typeof environment & { ARTIFACTS: Artifacts }, effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof tellMainFailed>[1], runIndex(this.ctx.exports),
-                eventRoutes(environment), { repo, branch: main!.slice("refs/heads/".length), revision: event.payload.revision, repository: event.payload.repository, run: event.instanceId, failed });
-              console.info("[events]", told);
-              return told;
-            }).catch(error => console.warn("[events] main's failure not told", { repo, error: String(error) }));
           if (repo && typeof queue === "string")
             await nudgeQueue((this.ctx.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, queue, passed ? event.instanceId : undefined)
               .catch(error => console.warn("[merge-queue] nudge failed", { repo, queue, error: String(error) }));

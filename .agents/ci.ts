@@ -142,4 +142,6 @@ export default CI.on({
   PullRequest: validate,
   MergeQueue: validate,
   Dispatch: afterRelease,
-});
+  // The host deploys itself from main, so only what passed gets there. A host before CI.mergeQueue always has a queue, and
+  // can't read a ci.ts that asks for one: the condition goes once this repository's host has it.
+}).pipe(CI.provide(...("mergeQueue" in CI ? [CI.mergeQueue()] : [])));

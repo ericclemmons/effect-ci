@@ -18,13 +18,12 @@ const names: Readonly<Record<EventTag, ReadonlyArray<readonly [title: string, na
   Dispatch: [["Manual run", "workflow_dispatch", "refs/heads/main"]],
   Schedule: [["Schedule", "schedule", "refs/heads/main"]],
   FlagChanged: [["Flag changed", "flag_changed", undefined, { flag: "example", enabled: true }]],
-  MainFailed: [["Main failed", "main_failed", undefined, { commit: "0".repeat(40), failed: [{ check: "test", error: "example" }], run: "https://example.com/runs/example", inARow: 1 }]],
   WorkersAlert: [["Workers alert", "workers_alert", undefined, { worker: "example", alert: "example" }]],
   SlackReaction: [["Slack reaction", "slack_reaction", undefined, { reaction: "example", message: { channel: "example", ts: "0" } }]],
   Webhook: [["Webhook", "webhook", undefined, { name: "example", body: {} }]],
   Other: [["Other event", "example", undefined]],
 }
-const examples = new Set<EventTag>(["FlagChanged", "MainFailed", "WorkersAlert", "SlackReaction", "Webhook", "Other"])
+const examples = new Set<EventTag>(["FlagChanged", "WorkersAlert", "SlackReaction", "Webhook", "Other"])
 
 /** What to plan for each of the workflow's handlers, in ci.ts's order. A fixed set: what a handler asks its event isn't looked at. */
 export const plannedEvents = (routes: ReadonlyArray<EventTag>, checkout: { readonly sha?: string; readonly dirty?: boolean }): ReadonlyArray<PlannedEvent> =>
