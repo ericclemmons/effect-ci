@@ -52,7 +52,7 @@ import { armRepositorySchedule } from "./repository-schedule.ts";
 import { Branch, mergeQueue, nudgeQueue, scheduleAlarm, wakeQueue } from "./branch-object.ts";
 import { settleRun } from "./merge-queue.ts";
 import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
-import type { Host } from "./host-object.ts";
+import type { Host, QueuesRead } from "./host-object.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
 // Worker. Cloudflare Access on the whole Worker is the operator boundary.
@@ -290,7 +290,7 @@ async function route(request: Request, environment: Environment, context: Execut
         prepare: (repo, repository, landing) => Promise.all([
           calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
           landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
-        queued: async (repo, defaultBranch) => (await queuesOf(environment, context.exports, repo, defaultBranch)).flatMap(({ branches }) => branches ?? []),
+        protects: async (repo, defaultBranch) => (await landingOf(environment, context.exports, repo, defaultBranch)).protects,
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
@@ -589,22 +589,22 @@ const eventRoutes = (environment: Environment) => async (repo: string, revision:
   return manifest;
 };
 
-/** The queues of a repository: what the `ci.ts` its default branch is at provides (`CI.mergeQueue`), and no other commit's. Its first commit
+/** How a repository's branches move: what the `ci.ts` its default branch is at provides (`CI.mergeQueue`, `CI.protect`), and no other commit's. Its first commit
  * goes by its own. One that can't be planned here changes nothing; where none could be read yet, the default branch has a queue. */
-const queuesOf = async (environment: Environment, exports: unknown, repo: string, defaultBranch: string, pushed?: string): Promise<ReadonlyArray<CIInternal.MergeQueueSettings>> => {
+const landingOf = async (environment: Environment, exports: unknown, repo: string, defaultBranch: string, pushed?: string): Promise<Pick<QueuesRead, "queues" | "protects">> => {
   const store = imageStore(exports), { landed, read } = await store.queues(repo, defaultBranch);
   const at = landed ?? (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${defaultBranch}`)).head, commit = at ?? pushed;
-  if (read && read.commit === commit) return read.queues;
-  if (!commit) return [];
+  if (read && read.commit === commit) return read;
+  if (!commit) return { queues: [], protects: [] };
   const manifest = await eventRoutes(environment)(repo, commit);
-  if ("refused" in manifest) return read?.queues ?? [{}];
-  const { queues, on } = manifest;
-  if (at) await store.keepQueues(repo, { commit, queues, ...(!queues.length && Array.isArray(on.default) && on.default.includes("MergeQueue") ? { unused: true as const } : {}) });
-  return manifest.queues;
+  if ("refused" in manifest) return read ?? { queues: [{}], protects: [] };
+  const { queues, protects, on } = manifest;
+  if (at) await store.keepQueues(repo, { commit, queues, protects, ...(!queues.length && Array.isArray(on.default) && on.default.includes("MergeQueue") ? { unused: true as const } : {}) });
+  return { queues, protects };
 };
 Branch.settings = ((environment: Environment, exports: unknown, repo: string, branch: string) => async ({ pushed }: { readonly pushed: string }) => {
   const defaultBranch = await repositoryBranch(environment, repo);
-  return CIInternal.queueOf(await queuesOf(environment, exports, repo, defaultBranch, pushed), branch, defaultBranch);
+  return CIInternal.queueOf((await landingOf(environment, exports, repo, defaultBranch, pushed)).queues, branch, defaultBranch);
 }) as unknown as NonNullable<typeof Branch.settings>;
 
 /** Plans the run's commit with no Container (plan-manifest.ts). */

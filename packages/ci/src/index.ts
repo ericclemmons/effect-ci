@@ -51,7 +51,7 @@ import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provid
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
-import { giveSettings, isSetting, settingsOf, type SettingLayer } from "./merge-queue.ts"
+import { giveSettings, isSetting, queuesOf, settingsOf, type SettingLayer } from "./merge-queue.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
@@ -74,7 +74,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
 export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
-export { mergeQueue, type MergeQueueSettings, type SettingLayer } from "./merge-queue.ts"
+export { mergeQueue, protect, type MergeQueueSettings, type SettingLayer } from "./merge-queue.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
 export type { CommandDiagnostics } from "./command-diagnostics.ts"
@@ -2983,7 +2983,7 @@ const defineWorkflow = <A>(
 /**
  * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
  * Each notifier gets every event of a run. A notifier never fails the run.
- * And the merge queue of a host: `CI.on(…).pipe(CI.provide(CI.mergeQueue()))`.
+ * And how a host's branches move: `CI.on(…).pipe(CI.provide(CI.mergeQueue(), CI.protect({ branches: ["staging"] })))`.
  */
 export const provide = (...layers: ReadonlyArray<NotifierLayer | SettingLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
@@ -2991,7 +2991,7 @@ export const provide = (...layers: ReadonlyArray<NotifierLayer | SettingLayer>) 
     const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers.filter((layer): layer is NotifierLayer => !isSetting(layer))])
     giveSettings(provided, [...settingsOf(self), ...layers.filter(isSetting)])
     const handled = workflowRoutes.get(self)
-    if (settingsOf(provided).length && handled && !handled.includes("MergeQueue"))
+    if (queuesOf(provided).length && handled && !handled.includes("MergeQueue"))
       throw new Error("CI.mergeQueue: this workflow has no MergeQueue handler, so nothing would be checked in the queue. Say which checks a commit passes before it lands: CI.on({ …, MergeQueue: checks })")
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)

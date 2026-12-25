@@ -163,8 +163,8 @@ const endRound = (haves: boolean) => {
 };
 
 export interface GitHost {
-  /** The branches with a merge queue (`CI.mergeQueue`). A push to one waits there, as one to the default branch does. */
-  readonly queued?: (repo: string, defaultBranch: string) => Promise<ReadonlyArray<string>>;
+  /** The branches that are protected as the default one is (`CI.protect`), or have a merge queue (`CI.mergeQueue`). */
+  readonly protects?: (repo: string, defaultBranch: string) => Promise<ReadonlyArray<string>>;
   /** This request's calls, each with its time; `log` writes them down once a push heard its answer. */
   readonly calls?: Calls & { readonly log: (request: string, more?: Readonly<Record<string, number>>) => RequestCalls };
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
@@ -426,8 +426,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   const { repo, defaultBranch } = context;
   if (!updates.length) return receivedNothing();
   const protectedRef = `refs/heads/${defaultBranch}`;
-  // Beside the default branch, those with a merge queue: they never move here either.
-  const others = updates.some(({ ref }) => ref.startsWith("refs/heads/") && ref !== protectedRef) ? await context.queued?.(repo, defaultBranch).catch(() => []) ?? [] : [];
+  // Beside the default branch, those its ci.ts protects or gives a merge queue: they never move here either.
+  const others = updates.some(({ ref }) => ref.startsWith("refs/heads/") && ref !== protectedRef) ? await context.protects?.(repo, defaultBranch).catch(() => []) ?? [] : [];
   const protectedRefs = new Set([protectedRef, ...others.map(branch => `refs/heads/${branch}`)]), branchOf = (ref: string) => ref.slice(11);
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
@@ -501,7 +501,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         const signal = gated.length ? decided.signal : undefined;
         const verdict = `✗ ${label}: checks failed`, last: string[] = [];
         const outcome = await follow(context, run.instanceId, line => line.startsWith(verdict) || last.length && line.startsWith("  ") ? void last.push(line) : progress(line), label, of(update.ref.slice(11), update.after), context.unwatched ? {} : undefined, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []);
-        if (last.length) failed.push(...last, `${update.ref.slice(11)} is stored all the same: failed checks only stop ${defaultBranch}`);
+        if (last.length) failed.push(...last, `${update.ref.slice(11)} is stored all the same: its checks run after the push`);
         if (outcome === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
@@ -513,7 +513,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     const theirs = context.project !== defaultBranch && branches.some(({ ref }) => ref === `refs/heads/${context.project}`);
     if (branches.length && (!gated.length || theirs) && !context.made?.guessed) tasks.push((async () => {
       if (gated.length || await branchHead(context.environment, repo, defaultBranch) !== zero)
-        return theirs ? note(`${context.project} isn't protected, so failing commits move it too: this repository's protected branch is ${defaultBranch}, and that can't be changed later. To protect ${context.project}, push it first, to a new repository name`) : undefined;
+        return theirs ? note(`${context.project} isn't protected: this repository's protected branch is ${defaultBranch}, and that can't be changed later. CI.protect in ${defaultBranch}'s ci.ts protects ${context.project} too. To have it as the default branch, push it first, to a new repository name`) : undefined;
       const pushed = branches[0]!.ref.slice(11);
       note(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
     })().catch(error => console.warn("[git] default branch not read", String(error))));

@@ -32,8 +32,8 @@ interface DependencyBuilds { readonly last?: string; readonly unusedImages: Read
  * and built images, and the Container budget (container-budget.ts). Receipts' integrity
  * comes from the host's signature, not from this store. Receipts are `${repo}/` keys; everything
  * else is a `#` key, so none collide. */
-/** The queues that `commit`'s `ci.ts` provides (`CI.mergeQueue`). */
-export interface QueuesRead { readonly commit: string; readonly queues: ReadonlyArray<CIInternal.MergeQueueSettings>; /** It provides none, and handles `MergeQueue`. */ readonly unused?: true }
+/** The queues that `commit`'s `ci.ts` provides (`CI.mergeQueue`), and the branches it protects (`CI.protect`, and those with a queue). */
+export interface QueuesRead { readonly commit: string; readonly queues: ReadonlyArray<CIInternal.MergeQueueSettings>; readonly protects: ReadonlyArray<string>; /** It provides none, and handles `MergeQueue`. */ readonly unused?: true }
 
 export class Host extends DurableObject<HostEnvironment> {
   async forRepository(repo: string): Promise<ReadonlyArray<CheckReceipt>> {

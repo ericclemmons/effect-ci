@@ -989,7 +989,7 @@ test("a push says how each check ended, once, and a failed run names every check
   assert.deepEqual(said.slice(at + 1, at + 5), ["   FAIL  src/a.test.ts > adds", "  ✗ 1 of 9 failed", "  Everything it prints: ci run testOne",
     "  dependencies installed: no image has these dependencies yet"]);
   assert.match(said.at(-4)!, /^CI [\d.]+ s · ci profile/);
-  assert.deepEqual(said.slice(-3), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "  test 1 of 2: FAIL  src/a.test.ts > adds", "feature is stored all the same: failed checks only stop main"]);
+  assert.deepEqual(said.slice(-3), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "  test 1 of 2: FAIL  src/a.test.ts > adds", "feature is stored all the same: its checks run after the push"]);
   assert.equal(said.filter(line => line.startsWith("✗")).length, 1);
 });
 
@@ -1009,7 +1009,7 @@ test("a failed check's output is shown once, and the end names its first error",
   // Its page on the host first, then with the failure the commands for this computer and for that machine.
   assert.match(started!, /^feature [0-9a-f]{7}: run https:\/\/\S+\/runs\/\S+$/);
   assert.deepEqual(rest, ["× typecheck: failed (exit 2)", `  ${ended}`, "  > tsc --noEmit", `  ${error}`, "  Everything it prints: ci run typecheck", "  look inside: ci ssh typecheck",
-    `✗ feature ${broken.slice(0, 7)}: checks failed: typecheck`, `  typecheck: ${error}`, "feature is stored all the same: failed checks only stop main"]);
+    `✗ feature ${broken.slice(0, 7)}: checks failed: typecheck`, `  typecheck: ${error}`, "feature is stored all the same: its checks run after the push"]);
   // No check said how it ended, such as a run that couldn't start any: the run's own error is all there is.
   const alone = await said("other", run);
   assert.equal(alone.filter(line => line.includes(error)).length, 1, alone.join("\n"));

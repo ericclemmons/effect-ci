@@ -47,7 +47,7 @@ test("real git: push to main through the host lands only green commits, with the
   assert.equal(result.status, 0, result.output);
   assert.equal(storageHead("refs/heads/feature"), redFeature);
   assert.match(result.output.trimEnd().split("\n").slice(-5).join("\n"),
-    /remote: effect-ci: ✗ feature \w{7}: checks failed *\nremote: effect-ci: feature is stored all the same: failed checks only stop main/, result.output);
+    /remote: effect-ci: ✗ feature \w{7}: checks failed *\nremote: effect-ci: feature is stored all the same: its checks run after the push/, result.output);
 
   // Clone and fetch through the host too.
   const clone = join(work, "..", "clone");
@@ -501,7 +501,7 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
     assert.equal(result.status, red ? 1 : 0, result.output);
     if (red) {
       // Said once by the host, then as the command's own error.
-      assert.match(result.output, new RegExp(`remote: effect-ci: ✗ release ${short}: checks failed: test *\nremote: effect-ci: release is stored all the same: failed checks only stop main`));
+      assert.match(result.output, new RegExp(`remote: effect-ci: ✗ release ${short}: checks failed: test *\nremote: effect-ci: release is stored all the same: its checks run after the push`));
       assert.equal(result.output.split("checks failed: test").length - 1, 2, result.output);
     }
     assert.doesNotMatch(result.output, /::effect-ci-push-approval::|Keep this push running/);

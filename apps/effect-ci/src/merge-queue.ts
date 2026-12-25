@@ -306,7 +306,7 @@ export class BranchQueue implements MergeQueue {
       if (!landedRun) { entry.lines.push(`could not start ${branch}'s run of ${short(head)}; trying again`); await Promise.all(cleanup); return; }
       const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
-      if (none) entry.lines.push(...answeredLines(`${short(head)} on ${branch}`, entry.answered ? none : { ...none, why: passedInQueue }, ` (${since(asked)})`, entry.lines));
+      if (none) entry.lines.push(...answeredLines(`${short(head)} on ${branch}`, entry.answered || entry.first && none.why !== passedInQueue ? none : { ...none, why: entry.first ? "already passed" : passedInQueue }, ` (${since(asked)})`, entry.lines));
       // The push sums up every check that counts for it: main's own (a deploy) too, answered here. After a queue run
       // that ran checks, main's answer alone: the push already shows the ones that ran, and keeps them as ran.
       const by = entry.answered && none ? { ...entry.answered, reused: [...entry.answered.reused ?? [], ...(none.reused ?? []).filter(({ check }) => !entry.answered!.reused?.some(said => said.check === check))] } : entry.answered ?? none;
@@ -358,7 +358,7 @@ export class BranchQueue implements MergeQueue {
         Object.assign(entry, { onto, built: result.built, first: true });
         delete entry.landing;
         entry.lines.push(`${result.built === entry.after ? `landing ${short(entry.after)} on ${branch} (${onto === zero ? "nothing yet" : short(onto)})` : `rebased ${short(entry.after)} onto ${short(onto)} (${branch}) as ${short(result.built)}`}: its checks run once it landed`);
-        if (await this.#dependencies.unused?.().catch(() => false)) entry.lines.push(`ci.ts says what to check in a merge queue, and provides none: with CI.provide(CI.mergeQueue()) a commit whose checks fail stays off ${branch}`);
+        if (await this.#dependencies.unused?.().catch(() => false)) entry.lines.push(`ci.ts says what to check in a merge queue, and provides none: with a CI.mergeQueue for ${branch} a commit whose checks fail stays off it`);
         break;
       }
       delete entry.first; delete entry.stops;
@@ -456,7 +456,7 @@ export const settleRun = async ({ passed, revoke, land, nudge }: {
 };
 
 /** Queues in this process, one per repository and branch: tests and local hosts. */
-export const memoryQueues = ({ settings, ...dependencies }: Omit<QueueDependencies, "repo" | "branch" | "settings"> & {
+export const memoryQueues = (dependencies: Omit<QueueDependencies, "repo" | "branch" | "settings"> & {
   readonly settings?: (repo: string, branch: string, ...at: Parameters<NonNullable<QueueDependencies["settings"]>>) => ReturnType<NonNullable<QueueDependencies["settings"]>> }) => {
   const queues = new Map<string, BranchQueue>();
   return (repo: string, branch: string): MergeQueue => {
@@ -464,7 +464,8 @@ export const memoryQueues = ({ settings, ...dependencies }: Omit<QueueDependenci
     let queue = queues.get(key);
     if (!queue) {
       let saved: QueueState | undefined;
-      queue = new BranchQueue({ ...dependencies, ...(settings ? { settings: at => settings(repo, branch, at) } : {}), repo, branch }, { load: async () => saved, save: async state => { saved = state; } });
+      const { settings, ...rest } = dependencies;
+      queue = new BranchQueue({ ...rest, ...(settings ? { settings: at => settings(repo, branch, at) } : {}), repo, branch }, { load: async () => saved, save: async state => { saved = state; } });
       queues.set(key, queue);
     }
     return queue;

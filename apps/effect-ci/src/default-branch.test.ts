@@ -245,7 +245,7 @@ test("an existing repository that protects main tells a project on trunk that tr
   for (const change of ["good", "broken change"]) {
     const red = commit(change), { output } = await ciPush(context);
     assert.equal(context.storageHead("refs/heads/trunk"), red);
-    assert.match(output, /trunk isn't protected, so failing commits move it too: this repository's protected branch is main, and that can't be changed later/);
+    assert.match(output, /trunk isn't protected: this repository's protected branch is main, and that can't be changed later/);
   }
   // Any other branch, and the protected one, say nothing of it.
   git(work, "checkout", "-q", "-b", "feature");

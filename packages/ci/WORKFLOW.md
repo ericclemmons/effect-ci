@@ -105,7 +105,7 @@ The run's name is the project's: the `name` in its `package.json`.
 ### How main lands
 
 A push to the host's `main` lands at once, and its checks run after it. `main` can be red then, and `git push` still exits 0: put a
-deploy after the checks. The host still refuses to delete `main`, to force-push it, and a commit that conflicts with it.
+deploy after the checks. The host still refuses to delete `main`, to force-push it, and a commit that conflicts with it: `main` is [protected](#protect-a-branch).
 
 ```
 remote: effect-ci: landing 084a210 on main (ab8e2db): its checks run once it landed
@@ -126,6 +126,21 @@ The step reads which checks failed from `EFFECT_CI_FAILURE`, though each ran in 
 `run` is the run's page, and `lines` what the failed command printed. Make the step outside the handler, and don't look at the error
 there. A red fix asks again: the script that calls your agent sets the limit.
 
+#### Protect a branch
+
+```ts
+export default CI.on(["Push"], checks).pipe(CI.provide(CI.protect({ branches: ["staging"] })))
+```
+
+Nobody deletes or force-pushes `staging` then, and a commit that conflicts with it is refused. Its checks still run after a push
+landed, red or green. `main` is protected without a line, and so is each branch with a merge queue.
+
+| A push to | Delete, force-push, conflict | Red checks |
+| --- | --- | --- |
+| `main`, or a branch in `CI.protect` | refused | it landed |
+| A branch in `CI.mergeQueue` | refused | refused |
+| Any other branch | taken | it is stored |
+
 #### Merge queue
 
 `CI.mergeQueue()` lets only what passed on `main`:
@@ -140,7 +155,7 @@ there. A red fix asks again: the script that calls your agent sets the limit.
 | `atOnce` | `8` | How many are checked at once, each on top of those ahead. With `1`, each waits until the one ahead landed |
 | `afterFailure` | `"continue"` | Those behind a failure are checked again without it. `"stop"` refuses them too |
 
-The `ci.ts` that `main` is at decides, for every branch, not the one you push. The order, one run for each commit and how
+The `ci.ts` that `main` is at decides, for every branch, not the one you push: for `CI.protect` too. The order, one run for each commit and how
 commits are joined can't be changed.
 
 A run in the queue that reaches no step fails, and nothing lands:
