@@ -71,7 +71,7 @@ const host = () => {
     /** The queue's Object as it starts: with what was saved, and nothing it remembered. */
     open: () => new BranchQueue({ environment, workflow, index, repo: "demo", branch: "main", ...(h.answered ? { answered: h.answered } : {}) },
       { load: async () => saved === undefined ? undefined : JSON.parse(saved) as QueueState, save: async state => { saved = JSON.stringify(state); } }),
-    queueRun: (revision: string) => push.queueRunId("demo", revision),
+    queueRun: (revision: string) => push.queueRunId("demo", "main", revision),
     complete: (id: string) => { runs.get(id)!.status = "complete"; },
     /** `work`, whose process dies (or whose call fails) at this point; `skip` times it gets past it first. */
     interrupted: async (at: Point, does: "dies" | "fails", work: () => Promise<unknown>, skip = 0) => {

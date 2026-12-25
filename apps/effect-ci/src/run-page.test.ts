@@ -67,7 +67,7 @@ test("a repository whose only runs are on a branch has its newest one in the lis
   const asked: string[] = [];
   const workflow = { get: async (id: string) => ({ status: async () => { asked.push(id); if (id === "gone") throw new Error("instance.not_found"); return { status: "errored", error: { message: "lint failed" } }; } }) } as unknown as Workflow;
   const route = (query: string) => checksRoute(new Request(`https://host.invalid/api/checks?${query}`), () => workflow, () => { throw new Error("reads no commits"); },
-    async repos => { assert.deepEqual(repos, ["app", "old", "new"]); return { app: { run: "artifacts-app-1", at: 5 }, old: { run: "gone", at: 1 } }; });
+    async repos => { assert.deepEqual(repos, ["app", "old", "new"]); return { app: { run: "artifacts-app-1", at: 5 }, old: { run: "gone", at: 1 } }; }, async () => ["main"]);
   assert.deepEqual(await (await route("repos=app,old,new")).json(), { repos: { app: { run: "artifacts-app-1", at: 5, status: "failed" } } });
   assert.deepEqual(asked, ["artifacts-app-1", "gone"]);
   assert.equal((await route("repos=app,../x")).status, 400);

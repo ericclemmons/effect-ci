@@ -186,7 +186,7 @@ test("real git: agents push to main at once; each waits its turn and lands, reba
   const landed = rebased.output.match(/landed as ([a-f0-9]{40})/)![1]!;
   assert.equal((await run(rebased.dir, ["fetch", "--quiet", "origin"])).status, 0);
   assert.equal(git(rebased.dir, "merge-base", "--is-ancestor", landed, "origin/main"), "");
-  assert.ok(started.includes(queueRunId("app", landed)), "the landed commit had its own MergeQueue run");
+  assert.ok(started.includes(queueRunId("app", "main", landed)), "the landed commit had its own MergeQueue run");
 });
 
 test("real git: a push the host can't put on main, as Artifacts lacks one of its folders, is refused and says so; the others land; pushed again, it lands", async t => {
@@ -214,7 +214,7 @@ test("real git: a push the host can't put on main, as Artifacts lacks one of its
   // Its checks are still running when the other two queue up behind it.
   let done!: () => void;
   checked = new Promise(resolve => { done = resolve; });
-  const id = queueRunId("app", commit("main moved")), first = push("main");
+  const id = queueRunId("app", "main", commit("main moved")), first = push("main");
   while (!started.includes(id)) await new Promise(resolve => setTimeout(resolve, 20));
   const behind = run(other, ["push", "origin", "main"]), refused = await run(unlucky, ["push", "origin", "main"]);
   done();
@@ -290,7 +290,7 @@ for (const tail of [20, 5]) test(`real git: an agent that pushes through \`tail 
   for (const decision of ["approved", "rejected"]) {
     const sha = commit(`ship it, ${decision}`);
     // This host's queue asks too, and main moves only once that is answered.
-    setTimeout(() => void decide(queueRunId("app", sha), "approved"), 500);
+    setTimeout(() => void decide(queueRunId("app", "main", sha), "approved"), 500);
     const pushed = await sh(`git push origin main 2>&1 | tail -${tail}`);
     assert.equal(pushed.status, 0, pushed.output);
     const said = pushed.output.replace(/ +$/gm, ""), short = sha.slice(0, 7), id = landedRunId("app", "main", sha);
@@ -599,7 +599,7 @@ test("ci approve never carries a yes to another run of the same commit: from the
     let queued: string[] | undefined;
     const pushed = await run(work, ["push", "origin", "main"], { onOutput: output => {
       if (queued || !(queued = yeses(output)[0])) return;
-      void answer(queueRunId("app", sha), "approved");
+      void answer(queueRunId("app", "main", sha), "approved");
     } });
     const [, landed] = yeses(pushed.output);
     assert.notDeepEqual(queued, landed, pushed.output);

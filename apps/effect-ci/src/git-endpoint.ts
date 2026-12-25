@@ -17,6 +17,7 @@ import { answeredLines, noteLines, reusedLine, branchHead, queueRef, descends, d
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
+import type { LandingSettings } from "./landing-settings.ts";
 import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
@@ -164,7 +165,7 @@ const endRound = (haves: boolean) => {
 
 export interface GitHost {
   /** The branches that are protected as the default one is (`CI.protect`), or have a merge queue (`CI.mergeQueue`). */
-  readonly protects?: (repo: string, defaultBranch: string) => Promise<ReadonlyArray<string>>;
+  readonly protects?: (repo: string, defaultBranch: string) => Promise<Pick<LandingSettings, "protects" | "unread">>;
   /** This request's calls, each with its time; `log` writes them down once a push heard its answer. */
   readonly calls?: Calls & { readonly log: (request: string, more?: Readonly<Record<string, number>>) => RequestCalls };
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
@@ -427,7 +428,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   if (!updates.length) return receivedNothing();
   const protectedRef = `refs/heads/${defaultBranch}`;
   // Beside the default branch, those its ci.ts protects or gives a merge queue: they never move here either.
-  const others = updates.some(({ ref }) => ref.startsWith("refs/heads/") && ref !== protectedRef) ? await context.protects?.(repo, defaultBranch).catch(() => []) ?? [] : [];
+  const asked = updates.some(({ ref }) => ref.startsWith("refs/heads/") && ref !== protectedRef) ? await context.protects?.(repo, defaultBranch).catch((error): Pick<LandingSettings, "protects" | "unread"> => ({ protects: [], unread: String(error) })) : undefined;
+  const others = asked?.protects ?? [];
   const protectedRefs = new Set([protectedRef, ...others.map(branch => `refs/heads/${branch}`)]), branchOf = (ref: string) => ref.slice(11);
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
@@ -470,6 +472,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     const notes: string[] = [], note = (line: string) => { notes.push(line); progress(line); };
     let earlier: AnsweredBy | undefined;
     budget.lines.forEach(note);
+    if (asked?.unread) note(`${defaultBranch}'s ci.ts couldn't be read here, so any CI.protect or CI.mergeQueue in it for another branch doesn't hold: ${asked.unread.split("\n")[0]!.slice(0, 200)}`);
     if (context.made) {
       note(`${repo} is new, and ${context.made.branch} is its protected branch: a push lands there at once and its checks run after it, unless ci.ts provides CI.mergeQueue()`);
       if (context.made.guessed) note(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`

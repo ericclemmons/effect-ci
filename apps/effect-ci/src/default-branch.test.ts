@@ -18,7 +18,7 @@ test("a project on master: its first push makes master the protected branch, and
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(result.output.match(protects)?.slice(1), ["app", "master"], result.output);
   assert.match(result.output, /remote: effect-ci: ✓ master → \w{7}/);
-  assert.ok(started.includes(queueRunId("app", first)), "it went through the queue");
+  assert.ok(started.includes(queueRunId("app", "main", first)), "it went through the queue");
   assert.equal(storageHead("refs/heads/master"), first);
 
   // Protected: a red commit doesn't land, and nobody deletes it.

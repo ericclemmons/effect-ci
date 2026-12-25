@@ -26,6 +26,7 @@ import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, t
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, runPage } from "./repo-browser.ts";
+import { landingSettings, type LandingSettings } from "./landing-settings.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
 
@@ -52,7 +53,7 @@ import { armRepositorySchedule } from "./repository-schedule.ts";
 import { Branch, mergeQueue, nudgeQueue, scheduleAlarm, wakeQueue } from "./branch-object.ts";
 import { settleRun } from "./merge-queue.ts";
 import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
-import type { Host, QueuesRead } from "./host-object.ts";
+import type { Host } from "./host-object.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
 // Worker. Cloudflare Access on the whole Worker is the operator boundary.
@@ -290,7 +291,7 @@ async function route(request: Request, environment: Environment, context: Execut
         prepare: (repo, repository, landing) => Promise.all([
           calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
           landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
-        protects: async (repo, defaultBranch) => (await landingOf(environment, context.exports, repo, defaultBranch)).protects,
+        protects: async (repo, defaultBranch) => landingOf(environment, context.exports, repo, defaultBranch),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
@@ -380,7 +381,10 @@ async function route(request: Request, environment: Environment, context: Execut
     // Each commit's run and checks, for the repository browser's commit list (commit-checks.ts).
     if (path === "/api/checks" && request.method === "GET") {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
-      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports), repos => imageStore(context.exports).latestRuns(repos));
+      return checksRoute(request, () => effectCIWorkflow(context), () => runIndex(context.exports), repos => imageStore(context.exports).latestRuns(repos), async repo => {
+        const main = await repositoryBranch(environment, repo).catch(() => "main"), { read } = await imageStore(context.exports).queues(repo, main);
+        return [...new Set([main, ...read?.protects ?? []])];
+      });
     }
     // The repository browser (repo-browser.ts): read-only, for the same signed-in callers.
     if (isRepoBrowserRoute(path)) {
@@ -589,18 +593,10 @@ const eventRoutes = (environment: Environment) => async (repo: string, revision:
   return manifest;
 };
 
-/** How a repository's branches move: what the `ci.ts` its default branch is at provides (`CI.mergeQueue`, `CI.protect`), and no other commit's. Its first commit
- * goes by its own. One that can't be planned here changes nothing; where none could be read yet, the default branch has a queue. */
-const landingOf = async (environment: Environment, exports: unknown, repo: string, defaultBranch: string, pushed?: string): Promise<Pick<QueuesRead, "queues" | "protects">> => {
-  const store = imageStore(exports), { landed, read } = await store.queues(repo, defaultBranch);
-  const at = landed ?? (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${defaultBranch}`)).head, commit = at ?? pushed;
-  if (read && read.commit === commit) return read;
-  if (!commit) return { queues: [], protects: [] };
-  const manifest = await eventRoutes(environment)(repo, commit);
-  if ("refused" in manifest) return read ?? { queues: [{}], protects: [] };
-  const { queues, protects, on } = manifest;
-  if (at) await store.keepQueues(repo, { commit, queues, protects, ...(!queues.length && Array.isArray(on.default) && on.default.includes("MergeQueue") ? { unused: true as const } : {}) });
-  return { queues, protects };
+const landingOf = async (environment: Environment, exports: unknown, repo: string, defaultBranch: string, pushed?: string): Promise<LandingSettings> => {
+  const store = imageStore(exports);
+  return landingSettings({ kept: () => store.queues(repo, defaultBranch), keep: read => store.keepQueues(repo, read), plan: commit => eventRoutes(environment)(repo, commit),
+    head: async () => (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${defaultBranch}`)).head }, pushed);
 };
 Branch.settings = ((environment: Environment, exports: unknown, repo: string, branch: string) => async ({ pushed }: { readonly pushed: string }) => {
   const defaultBranch = await repositoryBranch(environment, repo);
@@ -686,7 +682,7 @@ const keptBranch = async (environment: Environment, parameters: GitHubCloudflare
   if (!repo || parameters.trigger !== "remote" || sshOf(parameters) || !parameters.ref || parameters.schedule || parameters.event || parameters.targets || parameters.target
     || projectSelection(parameters)) return undefined;
   const { ref, revision, queue } = parameters;
-  if (queue) return { repo, ref: queueRef(queue.base, "landed"), keep: queueRef(queue.base, revision), run: queueRunId(repo, revision) };
+  if (queue) return { repo, ref: queueRef(queue.base, "landed"), keep: queueRef(queue.base, revision), run: queueRunId(repo, queue.base, revision) };
   if (!ref.startsWith("refs/heads/")) return undefined;
   const main = ref === await defaultRef(environment, parameters) ? ref.slice("refs/heads/".length) : undefined;
   return { repo, ref, keep: ref, run: main ? landedRunId(repo, main, revision) : artifactsRunId(repo, revision), ...(main ? { main } : {}) };

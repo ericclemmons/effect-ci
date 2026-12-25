@@ -101,7 +101,7 @@ test("a run that waited while the host was updated takes no answer, says why, an
     op({ op: "start", id, params: { trigger: "remote", repository, ref: "refs/heads/main", revision } });
   const [page, direct, older] = [commit("a"), commit("b"), commit("c")];
   for (const revision of [page, direct, older]) await start(main(revision), revision);
-  const [queued, dropped] = [queueRunId("app", commit("d")), queueRunId("app", commit("f"))];
+  const [queued, dropped] = [queueRunId("app", "main", commit("d")), queueRunId("app", "main", commit("f"))];
   for (const [id, revision] of [[queued, commit("d")], [dropped, commit("f")]] as const)
     await op({ op: "start", id, params: { trigger: "remote", repository, ref: "refs/heads/main", revision, queue: { base: "main", position: 1 } } });
   await op({ op: "start", id: "quiet", params: { trigger: "remote", repository, ref: "refs/heads/main", revision: commit("e") } });
