@@ -467,7 +467,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     let earlier: AnsweredBy | undefined;
     budget.lines.forEach(note);
     if (context.made) {
-      note(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
+      note(`${repo} is new, and ${context.made.branch} is its protected branch: commits pass its checks before they land there, unless ci.ts says CI.landFirst`);
       if (context.made.guessed) note(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
         : `If your project's main branch is ${context.made.other ? `${context.made.other}, as this clone says` : "another, such as master"}, push that one first, to a new repository name`}`);
     }

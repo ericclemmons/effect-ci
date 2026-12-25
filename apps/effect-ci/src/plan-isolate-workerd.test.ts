@@ -561,3 +561,15 @@ for (const name of examples)
     assert.ok(stdout.startsWith("{"), stderr);
     assert.deepEqual(planned.planned!.plan.plan.nodes.map(({ id }) => id), (JSON.parse(stdout) as { plan: { nodes: ReadonlyArray<{ id: string }> } }).plan.nodes.map(({ id }) => id));
   });
+
+test("the sandbox says how main lands, and that it handles a red main", async () => {
+  const { commit, push, dispose } = history();
+  try {
+    const example = readFileSync(new URL("../../../examples/node-npm/.agents/ci/land-first.ts", import.meta.url), "utf8");
+    const first = await push(commit({ ".agents/ci.ts": example, "package.json": "{}" })) as Planned & { readonly landing?: string; readonly on?: Record<string, ReadonlyArray<string>> };
+    assert.equal(first.refused, undefined);
+    assert.equal(first.landing, "first");
+    assert.deepEqual(first.on?.["default"], ["Push", "MainFailed"]);
+    assert.equal((await push(commit({ ".agents/ci.ts": example.replace("CI.landFirst", "CI.mergeQueue") })) as { readonly landing?: string }).landing, "queue");
+  } finally { dispose(); }
+});
