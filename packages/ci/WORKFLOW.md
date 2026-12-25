@@ -288,6 +288,37 @@ $ EFFECT_CI_EVENT=push effect-ci run
 `Effect.void` skips an event from inside its handler, as `FlagChanged` does when
 a flag is turned off.
 
+### Signed local checks
+
+`CI.signed` signs a pass on your machine, with your SSH key. `CI.trust` says whose signature the host takes instead of
+running the step:
+
+```ts
+const people = CI.trust({ sam: "ssh-ed25519 AAAA…" }) // ~/.ssh/id_ed25519.pub
+
+test.pipe(Effect.provide([CI.signed, people]))                                                // one check
+CI.all([lint, test]).pipe(Effect.provide([CI.signed, people]))                                // a group
+export default CI.on(["Push", "MergeQueue"], checks).pipe(CI.provide(CI.signed, people))      // a whole push
+```
+
+```
+$ ci run && git push
+Signed lint, test: ci.example.com has it, for exactly these files.
+remote: effect-ci: ⚡ lint: reused: signed by sam on darwin-arm64
+remote: effect-ci: ⚡ test: reused: signed by sam on darwin-arm64
+remote: effect-ci: ✓ build: ran, src/index.js changed
+```
+
+A signature is a person's word. It proves that someone with the key said the check passed on these files. It doesn't
+prove that the check ran, or that it passes on the host's Linux.
+
+- The `ci.ts` that `main` is at decides whose signature counts, never the one being pushed.
+- One changed file, and the host runs the check.
+- A step that is given a secret, asks for approval, always runs (`CI.always`) or runs on some events only (`CI.when`) is never signed or trusted.
+- Both are off unless `ci.ts` says them. Only ed25519 keys count.
+
+[Every line, in an npm project](../../examples/node-npm/.agents/ci/signed.ts).
+
 ## Nightly runs
 
 Export a five-field UTC cron string and the workflow to run on it. The

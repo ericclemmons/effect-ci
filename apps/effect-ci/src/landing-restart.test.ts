@@ -36,7 +36,7 @@ const host = () => {
     get: async (id: string) => { const r = runs.get(id); if (!r) throw Error("instance.not_found"); return { status: async () => ({ status: r.status }) }; },
   } as unknown as Workflow<never>;
   const kv = new Map<string, unknown>();
-  const index: Required<push.RunIndex> = {
+  const index: Required<Omit<push.RunIndex, "addSigned" | "signedFor">> = {
     runFor: async (_r: string, key: string) => kv.get(`run:${key}`) as string | undefined,
     setRunFor: async (_r: string, key: string, id: string) => { kv.set(`run:${key}`, id); },
     recordHostMove: async (_r: string, b: string, before: string, after: string) => { kv.set(`move:${b}:${before}:${after}`, true); },

@@ -51,6 +51,7 @@ import { differ, givenUnlike, notesLooked, servicesIn, withServices, type Provid
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
+import { isStepSetting, Signed, type StepSetting, Trusted, type TrustedKeys } from "./signed.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
@@ -72,6 +73,7 @@ const isTaggedError = (error: unknown): error is Error & { readonly _tag: string
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
 export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
+export { signed, trust, type StepSetting, type TrustedKeys } from "./signed.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
 export type { SourceQueries } from "./source-changes.ts"
 export { type RuntimeObservation, type RuntimeObserver, type RuntimeObservers, type ObservationReceipt } from "./observers.ts"
@@ -273,6 +275,10 @@ export interface PlanNode {
   readonly always?: true
   /** The size of its Container on a host (`CI.container`). Absent: the host's own. */
   readonly container?: ContainerSize
+  /** A local pass of it is signed (`CI.signed`). */
+  readonly signed?: true
+  /** Whose signed passes a host takes for it (`CI.trust`). */
+  readonly trusted?: TrustedKeys
   readonly options: InternalStepOptions
   /** Secret names required by the step. Values are never part of the plan. */
   readonly secrets: ReadonlyArray<string>
@@ -487,6 +493,8 @@ export interface RuntimeShape {
   readonly sizesContainers: boolean
   /** The size of each step's Container: the largest it was asked for with. `started`: a host started it. */
   readonly sizes: { readonly asked: Map<string, ContainerSize>; readonly started: Map<string, ContainerSize | undefined>; undoing?: true }
+  /** The steps asked for with `CI.signed`, and whose passes `CI.trust` says count for them. */
+  readonly signing: { readonly signed: Set<string>; readonly trusted: Map<string, TrustedKeys> }
   /** The fields of the event the workflow's own code used so far. */
   readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
@@ -2494,6 +2502,10 @@ const runStep = <A>(
     const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
     to.set(id, [...to.get(id) ?? [], { parent, services }])
     if (!isInstall(definition)) yield* sized(runtime, id, yield* Container)
+    // Whoever asks for the step says it: one that does is enough.
+    if (!isInstall(definition) && (yield* Signed)) runtime.signing.signed.add(id)
+    const trusted = isInstall(definition) ? undefined : yield* Trusted
+    if (trusted) runtime.signing.trusted.set(id, { ...runtime.signing.trusted.get(id), ...trusted })
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
       if (!(yield* Instead)) {
@@ -2967,11 +2979,12 @@ const defineWorkflow = <A>(
 /**
  * Gives a workflow notifiers: `CI.workflow(...).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`.
  * Each notifier gets every event of a run. A notifier never fails the run.
+ * `CI.signed` and `CI.trust` then count for all its steps.
  */
-export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
+export const provide = (...layers: ReadonlyArray<NotifierLayer | StepSetting>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
     if (layers.some((layer) => containerLayers.has(layer))) throw new Error("CI.provide gives a workflow its notifiers. A Container's size goes around steps: CI.all([test, build]).pipe(Effect.provide(CI.container({ memory: \"8 GiB\" })))")
-    const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
+    const provided = defineWorkflow(self.id, layers.filter(isStepSetting).reduce((effect, layer) => Effect.provide(effect, layer), self.effect), [...notifiersOf(self), ...layers.filter((layer): layer is NotifierLayer => !isStepSetting(layer))])
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)
     if (routes) workflowRoutes.set(provided, routes)
@@ -3826,6 +3839,7 @@ const makeRuntime = (
       provided: { before: new Map(), to: new Map(), looked: new Map() },
       sizesContainers: commandExecutor.prepareStep !== undefined,
       sizes: { asked: new Map(), started: new Map() },
+      signing: { signed: new Set(), trusted: new Map() },
       usedByWorkflow: () => [...usedFields.get("$workflow") ?? []],
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
@@ -4409,6 +4423,8 @@ const toPlan = (
       ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       ...(runtime.sizes.asked.has(node.id) ? { container: runtime.sizes.asked.get(node.id)! } : {}),
+      ...(runtime.signing.signed.has(node.id) ? { signed: true as const } : {}),
+      ...(runtime.signing.trusted.has(node.id) ? { trusted: runtime.signing.trusted.get(node.id)! } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),

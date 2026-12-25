@@ -27,7 +27,7 @@ const host = () => {
   } as unknown as Workflow<never>;
   const kv = new Map<string, unknown>();
   // Every RunIndex method the Durable Object store (host-object.ts) has.
-  const index: Required<push.RunIndex> = {
+  const index: Required<Omit<push.RunIndex, "addSigned" | "signedFor">> = {
     runFor: async (_r: string, key: string) => kv.get(`run:${key}`) as string | undefined,
     setRunFor: async (_r: string, key: string, id: string) => { kv.set(`run:${key}`, id); },
     recordHostMove: async (_r: string, b: string, before: string, after: string) => { kv.set(`move:${b}:${before}:${after}`, true); },

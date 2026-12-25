@@ -1,3 +1,4 @@
+import type { SignedAnswer } from "./signed-checks.ts";
 import { createHash } from "node:crypto";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -325,6 +326,8 @@ export interface PlannedCheck {
   readonly secrets: ReadonlyArray<string>;
   /** The largest size any of its steps is asked for with (`CI.container`), prerequisites included: its Container's. */
   readonly container?: CI.ContainerSize;
+  /** A pass its people signed may stand in for it (`CI.trust`): the landed `ci.ts` says whose. */
+  readonly trusts?: true;
   /** What it does, by hash, when a check that starts with it may use the files it wrote (`keptWork`). */
   readonly work?: string;
   /** The check it starts with, as a run that has it as a check of its own gives it. Its files may be brought instead of made again. */
@@ -358,6 +361,7 @@ interface PlanNodeShape {
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
   readonly container?: { readonly memory?: unknown };
+  readonly trusted?: CI.TrustedKeys;
 }
 
 /** The largest Container `ids` ask for: one runs them all. A malformed size asks for none. */
@@ -627,6 +631,9 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
+    // Never what ships, asks, decides, or runs on some events only: a laptop says nothing about those.
+    ...(byId.get(id)?.trusted && !answers && !asks && !needs && !runs.some((node: string) => { const { always, condition, approvals } = byId.get(node) ?? {}; return always || condition || approvals?.length; })
+      && !declaredSecrets(byId, runs).length ? { trusts: true as const } : {}),
     ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
     ...(largestContainer(byId, withUndo(runs)) ? { container: largestContainer(byId, withUndo(runs))! } : {}),
     ...(!needs && !asks ? keptWork(id, runs) : {}), ...(opens && keptWork(opens, used(opens)).work ? { brings: checkOf({ id: opens, after: [], runs: used(opens) }) } : {}) });
@@ -779,6 +786,8 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none.
    * `waits`: it is about to run, so while another run still checks the same, that one's result comes first. */
   readonly reuse?: (check: AskedCommand, waits?: true) => Promise<boolean | { readonly commit: string; readonly why: string; readonly notes?: ReadonlyArray<string> }>;
+  /** Whether a pass someone signed on their machine stands in for step `check` of this commit (signed-checks.ts). */
+  readonly signed?: (check: string) => Promise<SignedAnswer>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
    * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
@@ -1291,6 +1300,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
           saw(check, { result: "reused", ...(reused === true ? {} : reused) });
           return { check: check.target };
+        }
+        if (check.trusts && options.signed) {
+          const pass = yield* Effect.promise(() => options.signed!(check.id ?? check.stepId).catch((error): SignedAnswer => ({ no: `its signed pass couldn't be read: ${String(error)}` })));
+          yield* Effect.logInfo(`${check.stepId}: ${"by" in pass ? `signed by ${pass.by} on ${pass.machine}` : pass.no}`);
+          if ("by" in pass) { saw(check, { result: "reused", why: `signed by ${pass.by} on ${pass.machine}` }); return { check: check.target }; }
+          saw(check, { unsigned: pass.no });
         }
         if (check.question && (yield* Effect.promise(() => approvedBefore(check, all).catch(() => false)))) {
           yield* Effect.logInfo(`${check.stepId}: ⚡ previously approved: same request, inputs unchanged, reused`);

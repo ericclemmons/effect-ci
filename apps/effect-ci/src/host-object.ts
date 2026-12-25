@@ -1,3 +1,5 @@
+import { keptSignatures, keptTrees } from "./signed-checks.ts";
+import type { SignedStatement } from "@effect-ci/ci/internal";
 import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotAhead, slotEnds, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
@@ -125,6 +127,17 @@ export class Host extends DurableObject<HostEnvironment> {
     const landings = `#landings/${repo}/${branch}`;
     await this.ctx.storage.put({ [`#landed/${repo}/${branch}/${revision}`]: Date.now(),
       [landings]: [revision, ...(await this.landings(repo, branch)).filter(other => other !== revision)].slice(0, 100) });
+  }
+  /** A pass someone signed on their machine (signed-checks.ts), for the newest trees only. */
+  async addSigned(repo: string, tree: string, signed: SignedStatement): Promise<void> {
+    const trees = (await this.ctx.storage.get<ReadonlyArray<string>>(`#signed-trees/${repo}`) ?? []).filter(other => other !== tree);
+    const kept = (await this.signedFor(repo, tree)).filter(({ statement, signature }) => statement !== signed.statement || signature !== signed.signature);
+    const old = trees.slice(keptTrees - 1);
+    if (old.length) await this.ctx.storage.delete(old.map(other => `#signed/${repo}/${other}`));
+    await this.ctx.storage.put({ [`#signed-trees/${repo}`]: [tree, ...trees].slice(0, keptTrees), [`#signed/${repo}/${tree}`]: [signed, ...kept].slice(0, keptSignatures) });
+  }
+  async signedFor(repo: string, tree: string): Promise<ReadonlyArray<SignedStatement>> {
+    return await this.ctx.storage.get<ReadonlyArray<SignedStatement>>(`#signed/${repo}/${tree}`) ?? [];
   }
   /** The last of them, newest first: a queued commit's checks reuse what these passed. */
   async landings(repo: string, branch: string): Promise<ReadonlyArray<string>> {

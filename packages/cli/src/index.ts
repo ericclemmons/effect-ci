@@ -34,6 +34,7 @@ import { answerPushApproval, sendDecision, approvalEnvironmentNames, approvalId,
 import { broughtStep, keepPassedSteps, keepReturned, passedSteps, rollbacksOf } from "./passed-steps.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { runLogin } from "./login.ts"
+import { filesTree, signPasses } from "./sign-checks.ts"
 import { hostRepoName, projectHost } from "./project-host.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
@@ -1559,6 +1560,9 @@ export const main = async (
     const onHost = CIInternal.onHost(), followed = invocation.command === "run" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
     if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost,
       Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(CIInternal.pipedStep(step) ?? step ?? {}); return id ? [[name, id]] : [] })))
+    // Taken before a check may change a file: a signature is of the files the checks started with.
+    const signs = invocation.command === "run" && !onHost && [...CIInternal.modules(workflowPath, root).values()].some(text => /\bsigned\b/.test(text))
+    const signedTree = signs ? filesTree(root) : undefined
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, CIInternal.startsBody(workflow.effect).pipe(
       Effect.provideService(ProjectChecks, isolate.service),
@@ -1625,6 +1629,8 @@ export const main = async (
         throw error
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }
+        const signed = signs && ended ? await signPasses(root, ended.plan, signedTree) : undefined
+        if (signed) console.error(signed)
       }
     })()
 

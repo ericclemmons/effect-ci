@@ -19,6 +19,7 @@ import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
 import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
+import { receiveSigned, type SignedStore } from "./signed-checks.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
 import { imageProgress } from "./image-build.ts";
@@ -201,7 +202,7 @@ export interface GitHost {
 
 const untimed: Calls = { time: (_where, _name, work) => work() };
 
-const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack)$/;
+const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack|\/signed)$/;
 
 export const isGitRoute = (pathname: string) => route.test(pathname);
 
@@ -299,6 +300,10 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
   const url = new URL(request.url);
   const [, repo, suffix] = url.pathname.match(route) ?? [];
   if (!repo || !suffix) return new Response("Use https://<host>/git/<repo>.git as the Git remote\n", { status: 404 });
+  if (suffix === "/signed") {
+    if (request.method !== "POST" || !host.index?.addSigned || !await existing(host.environment.ARTIFACTS, repo, "read", 60)) return new Response(`No repository ${repo} here takes a signed pass\n`, { status: 404 });
+    return receiveSigned(request, repo, host.index as SignedStore);
+  }
   const service = suffix === "/info/refs" ? url.searchParams.get("service") : suffix.slice(1);
   if (service !== "git-upload-pack" && service !== "git-receive-pack" ||
       (suffix === "/info/refs") !== (request.method === "GET"))
@@ -899,7 +904,7 @@ export const checkEndLines = (end: CheckEnd): ReadonlyArray<string> => {
   return [first!, ...tasks.map(({ id, result, took }) => `  ${marks[result]} ${id.replace(/[\r\n]+/g, " ")}${result === "not run" ? ": not run" : `: ${result === "reused" ? "reused" : result === "failed" ? "failed" : "ran"}, ${(took / 1000).toFixed(1)} s`}`),
     ...(hidden > 0 ? [`  and ${hidden} more tasks: their results are in the run's output`] : []), ...more, ...noteLines(end.notes)];
 };
-const endLines = ({ check, result, optional, dependencies, why, commit, failure, because, rejected, debug }: CheckEnd): ReadonlyArray<string> => {
+const endLines = ({ check, result, optional, dependencies, why, commit, failure, because, unsigned, rejected, debug }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
@@ -907,7 +912,7 @@ const endLines = ({ check, result, optional, dependencies, why, commit, failure,
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
   if (result === "reused") return [reusedLine({ check, commit, why })];
   if (rejected) return [one(`${mark} ${check}: ${rejected}`)];
-  if (result !== "failed") return [one(`${mark} ${check}: ${[result === "passed" ? "ran" : result, ran, about].filter(Boolean).join(", ")}`)];
+  if (result !== "failed") return [one(`${mark} ${check}: ${[result === "passed" ? "ran" : result, ran, unsigned, about].filter(Boolean).join(", ")}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
   return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}${ran ? `, ${ran}` : ""}`),
     ...(failure ? [...(failure.lines.length ? failure.lines : ["It printed nothing."]), `Everything it prints: ci run ${failure.target}`, ...(debug ? [`look inside: ${debug.command}`] : [])] : []),

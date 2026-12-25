@@ -1,3 +1,4 @@
+import { signedPass, type SignedAnswer } from "./signed-checks.ts";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import type * as CI from "@effect-ci/ci";
 import * as Option from "effect/Option";
@@ -594,6 +595,27 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
     image, failed, loader, artifacts, repo, revision: parameters.revision });
 };
 
+/** Whether a signed pass stands in for a check of this run's commit (`CI.trust`). Whose counts, the commit `main` is at says, planned for the same
+ * event: a push can't trust itself. One that can't be planned here trusts nobody. */
+const signedAnswer = (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const repo = artifactsRepoName(environment, parameters.repository), store = imageStore(exports);
+  const files = async () => {
+    using artifacts = await environment.ARTIFACTS!.get(repo!);
+    return (await artifacts.readCommit(parameters.revision))?.treeHash;
+  };
+  const landed = async (): Promise<ReadonlyMap<string, CI.TrustedKeys>> => {
+    const main = (await defaultRef(environment, parameters))?.slice("refs/heads/".length), [commit] = main ? await store.landings(repo!, main) : [];
+    const manifest = commit ? await isolatePlanner(environment, { ...parameters, revision: commit })?.([], ".agents/ci.ts") : undefined;
+    const nodes = manifest && !("refused" in manifest) ? (manifest.planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<CI.PlanNode> } } }).plan?.plan?.nodes ?? [] : [];
+    return new Map(nodes.flatMap(({ id, trusted }) => trusted ? [[id, trusted] as const] : []));
+  };
+  let tree: ReturnType<typeof files> | undefined, people: ReturnType<typeof landed> | undefined;
+  return async (check: string): Promise<SignedAnswer> => {
+    const of = repo && environment.ARTIFACTS ? await (tree ??= files()) : undefined;
+    return of ? signedPass({ store, repo: repo!, tree: of, check, trusted: async () => (await (people ??= landed())).get(check) }) : { no: "this host can't tell which files a signature is of" };
+  };
+};
+
 /** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
 const cliVersions = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
   const host = environment.EFFECT_CI_CLI_VERSION, repo = artifactsRepoName(environment, parameters.repository), artifacts = environment.ARTIFACTS;
@@ -950,6 +972,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           if (earlier && startedAhead.get(instanceId)?.has(check.stepId)) await releaseCheck(exports, parameters, instanceId, check.stepId);
           return earlier?.reused ?? false;
         },
+        signed: signedAnswer(environment as unknown as Environment, exports, parameters),
         planned: plan => { const run = plans.get(parameters); if (run) run.plan = plan; },
         keptPlan: async () => {
           const host = environment as unknown as Environment, at = await keptBranch(host, parameters), kept = at && await imageStore(exports).keptPlan(at.repo, at.ref);

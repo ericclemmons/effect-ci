@@ -155,7 +155,7 @@ const stepView = (step: HostStep, end: CheckEnd | undefined, until: number, aske
   const why = step.status === "reused" ? reusedWhy(end?.why)
     : step.status === "skipped" ? `${step.waitsFor} failed`
     : step.status === "cancelled" ? step.why
-    : step.rejected ? end?.rejected : step.status === "waiting" ? "waits for a person's answer" : ran;
+    : step.rejected ? end?.rejected : step.status === "waiting" ? "waits for a person's answer" : [ran, end?.unsigned].filter(Boolean).join(", ") || undefined;
   const output = end?.failure ? inOrder(end.failure.lines) : undefined;
   const error = output && (firstError(output) ?? output.find(line => namesFailure(line)) ?? output.at(-1) ?? "It printed nothing.");
   return { id: step.id, status: step.status, ...(end?.optional ? { optional: true as const } : {}),

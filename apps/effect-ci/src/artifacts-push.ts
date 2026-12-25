@@ -1,3 +1,4 @@
+import type { SignedStore } from "./signed-checks.ts";
 import type { GitPackCache, MainBase } from "@effect-ci/cloudflare/git-checkout-proxy";
 import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
 export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
@@ -21,7 +22,7 @@ export interface ArtifactsEnvironment {
 /** Which run answers a pushed commit. A failed commit pushed again gets a new attempt.
  * Another commit never borrows its run, even with the same files: a workflow's steps can depend on anything
  * (the ref, the event, the date). A branch's commit starts none when every check would be reused (kept-plan.ts). */
-export interface RunIndex {
+export interface RunIndex extends Partial<SignedStore> {
   /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run), `pushedBranchKey(commit)`, `answeredKey(ref, commit)` or `pushedTreeKey(tree)`. */
   runFor(repo: string, key: string): Promise<string | undefined>;
   setRunFor(repo: string, key: string, instanceId: string): Promise<void>;
