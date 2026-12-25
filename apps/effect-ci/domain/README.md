@@ -1,6 +1,6 @@
 # What the host decides
 
-Each folder here is one thing the host decides, in words anybody can read. People own these files. Agents own the code that keeps to them. See it at work: [`explainer.html`](explainer.html), also attached to each pull request that changes this folder.
+Each folder here is one thing the host decides, in words anybody can read. People own these files. Agents own the code that keeps to them. Each pull request that changes this folder carries a page that draws them all, with what it changes on top (`node apps/effect-ci/models/page.ts HEAD > page.html`).
 
 | Folder | The question it answers |
 | --- | --- |
@@ -13,7 +13,7 @@ Each folder here is one thing the host decides, in words anybody can read. Peopl
 
 ## In a folder
 
-- **`scenes.ts`**: what happens, and how it must end. Start here. A new case is a few lines of data.
+- **`scenes.ts`**: a scene is a list in the order it happens: what somebody does, then what the host does. Where no order matters it is a table. Start here. A new case is a few lines.
 - **`rules.ts`**: what holds in every case, also in those nobody wrote down.
 - **`words.ts`**: what the rules' words mean. Only where the order of things matters.
 

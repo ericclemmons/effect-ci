@@ -1,7 +1,7 @@
 // Plays ../../domain/reuse/scenes.ts on the host's real code, in world.ts.
 import type { BranchState } from "../../../../packages/cloudflare/src/branch-supersede.ts";
 import { generateKeyPairSync } from "node:crypto";
-import type { Story } from "../../domain/reuse/scenes.ts";
+import type { AtWork, Story } from "../../domain/reuse/scenes.ts";
 import { rebased, startArtifactsBranchRun } from "../../src/artifacts-push.ts";
 import { issueHostReceipts, queueNamespace, reuseNamespacesOf, trustedEvidence } from "../../src/check-receipts.ts";
 import { host, main, url, type Files, type Options } from "./world.ts";
@@ -62,7 +62,7 @@ export const everywhere = async (row: string, early: boolean, as: ReadonlyArray<
   return answers;
 };
 
-export const played = async (story: Story, early: boolean) => {
+export const played = async ({ happens: story }: Story, early: boolean) => {
   const images = story.some(([what]) => what.includes("image")), node = (version: number) => images ? { Dockerfile: `node:${version}` } : {};
   const { commit, pushes, lands, queue, byHand, hold, did } = world({ early, ...(images ? { image: true } : {}) }), told: Array<readonly [string, string]> = [], last = new Map<string, string>();
   await lands(commit({ ...node(24), "app.txt": "v0" }));
@@ -79,27 +79,48 @@ export const played = async (story: Story, early: boolean) => {
   return told;
 };
 
-/** What became of the check that was at work, and what the later run did. */
-export const meanwhile = async (what: string, early: boolean) => {
-  const { commit, lands, branch, land, execute, created, hold, waiting, platform, index, workflow, environment, answered, status, did } = world({ early });
+/** What an outsider sees after each line, while no check ends before the scene says so. */
+export const meanwhile = async ({ happens, firstTime }: AtWork, early: boolean) => {
+  const { commit, lands, branch, land, execute, created, hold, waiting, platform, index, workflow, environment, answered, status } = world({ early });
   // Main ran it before, so what it reads is known.
-  if (!what.includes("first time ever")) await lands(commit());
-  const other = what.includes("something else"), older = commit({ "app.txt": "v2" }), later = commit(other ? { "app.txt": "v2", "README.md": "2" } : { "app.txt": "v3" });
-  const late = what.includes("hears of the older push last"), [first, second] = late ? [later, older] : [older, later], held = hold(first, "test"), waits = waiting();
-  const start = async (revision: string, before?: string) => { await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/ada", revision, early || late ? answered : undefined, before); return execute(created.at(-1)!); };
-  const one = what.startsWith("main") ? execute((await land(first))!) : start(first, late ? older : undefined);
-  await Promise.race([held.reached, one]);
-  const run = created.at(-1)!.id, two = what.startsWith("main") ? execute((await land(second))!) : what.includes("Bob") ? branch(second, "bob") : start(second);
-  let waited = false;
-  await Promise.race([two, waits.then(() => { waited = true; })]);
-  const stops = what.includes("somebody stops");
-  if (stops) { await (platform().object!("Branch", JSON.stringify(["branch", url, "ada"])) as BranchState).ended(run); await two; }
-  // Time to be stopped by mistake.
-  else for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve));
-  held.release(what.includes("fails"));
-  await one;
-  const ran = did(await two), stopped = stops || status.get(run) === "errored" && !what.includes("fails");
-  return [stopped ? "is stopped" : "goes on", !waited ? ran : ran !== "runs" ? "waits for it, and takes its pass" : "waits for it, then runs"];
+  if (!firstTime) await lands(commit());
+  type One = { readonly revision: string; readonly check: ReturnType<typeof hold>; readonly by: string; run?: string; readonly said: Set<string>; ends?: true };
+  const pushed = new Map<string, One>(), told: ReadonlyArray<string>[] = [], late = new Map<string, string>();
+  /** Until nobody has anything more to do: time to be stopped by mistake, too. */
+  const still = async () => { for (let turn = 0; turn < 60; turn++) await Promise.all([new Promise(resolve => setImmediate(resolve)), crypto.subtle.digest("SHA-256", new Uint8Array(64))]); };
+  const file = (what: string, by: string): One => {
+    const revision = commit({ "app.txt": what.slice(0, 2), ...(what.includes("README") ? { "README.md": "2" } : {}) }), one = { revision, check: hold(revision, "test"), by, said: new Set<string>() };
+    pushed.set(what, one);
+    return one;
+  };
+  for (const [what] of happens) {
+    const [, who, pushes] = /^(Ada|Bob) pushes (.+?)(?:, and the host.*)?$/.exec(what) ?? [], lands = / lands on main$/.test(what) ? what.slice(0, -" lands on main".length) : undefined, heard = what.startsWith("the host hears of ") ? what.slice(18) : undefined;
+    const now = pushes ?? lands ?? heard, one = now === undefined ? undefined : heard ? pushed.get(heard)! : file(now, who?.toLowerCase() ?? "main"), before = new Map([...pushed].map(([name, { said }]) => [name, new Set(said)]));
+    if (what.includes("doesn't hear")) late.set(who!, now!);
+    else if (one) {
+      const at = created.length, waits = waiting(), older = late.get(who ?? "");
+      void one.check.reached.then(() => { one.said.add("runs"); });
+      let other: string | undefined;
+      void waits.then(() => { other = [...pushed].filter(([, each]) => each !== one && each.said.has("runs") && !each.ends).map(([name]) => name).at(-1); one.said.add(`waits for ${other}`); });
+      const done = lands ? land(one.revision).then(made => execute(made!)) : who === "Bob" ? branch(one.revision, "bob")
+        : startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/ada", one.revision, older || early && !heard ? answered : undefined, older ? pushed.get(older)!.revision : undefined).then(() => execute(created.at(-1)!));
+      void done.then(ran => { if (!Array.isArray(ran) || !ran.includes("test")) one.said.add("takes its pass"); });
+      await still();
+      one.run = created[at]?.id;
+    } else if (what.startsWith("somebody stops")) {
+      const { run, by } = pushed.get(what.slice(15))!;
+      pushed.get(what.slice(15))!.ends = true;
+      await (platform().object!("Branch", JSON.stringify(["branch", url, by])) as BranchState).ended(run!);
+    } else { const [, name, how] = /^(.+) (passes|fails)$/.exec(what)!; pushed.get(name!)!.ends = true; pushed.get(name!)!.check.release(how === "fails"); }
+    await still();
+    for (const each of pushed.values()) if (each.run && !each.ends && status.get(each.run) === "errored") { each.ends = true; each.said.add("is stopped"); }
+    // One that starts only to be stopped by the same push did nothing.
+    for (const [name, { said }] of pushed) if (said.has("is stopped") && !before.get(name)?.has("runs")) said.delete("runs");
+    told.push([what, ...[...pushed].filter(([, each]) => each !== one).concat(one ? [[now!, one]] : []).flatMap(([name, { said }]) => [...said].filter(say => !before.get(name)?.has(say)).map(say => name === now && !heard ? say : `${name} ${say}`))]);
+  }
+  for (const { check } of pushed.values()) check.release();
+  await still();
+  return told;
 };
 
 const key = { EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })), EFFECT_CI_ARTIFACTS_NAMESPACE: "acme" };

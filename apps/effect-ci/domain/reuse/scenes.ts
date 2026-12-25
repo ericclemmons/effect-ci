@@ -11,11 +11,15 @@ type Then =
   | "runs on main"                    // the queue took the pass, main's own run doesn't
   | "runs twice";                     // for the queue, and again once it is on main
 
+/** Where the other commit is, for each table below. */
+export const columns = {
+  whatChanged: ["Ada pushes again to her branch", "her branch lands", "Bob starts a branch from main", "the next change lands on main"],
+  whatItIs: ["Ada pushes again to her branch", "her commit lands as it is", "her branch lands as a new commit", "Bob starts a branch from main", "the next change lands on main"],
+} as const;
+
 // ── What is different in the other commit? ──────────────────────────────────
 
-/** It passed on one commit. Now there is another one:
- *      the next push   Ada's branch   Bob's new      the next change
- *      to her branch   lands          branch         lands on main */
+/** The check passed on one commit. Now there is another one, in one of these places. */
 type Changed = readonly [Then, Then, Then, Then];
 
 export const whatChanged = {
@@ -32,9 +36,7 @@ export const whatChanged = {
 
 // ── The other commit has the very same files. What is special about the check? ──
 
-/** Ada's branch may land as the commit she pushed, or as a new one:
- *      the next push   her commit      her branch,     Bob's new    the next change
- *      to her branch   lands as it is  as a new commit branch       lands on main */
+/** Ada's branch may land as the commit she pushed, or as a new one. */
 type Special = readonly [Then, Then, Then, Then, Then];
 
 export const whatItIs = {
@@ -59,112 +61,161 @@ type Happens =
   | `Ada lands the very commit of ${Files}`
   | `Ada queues ${Files}, and it never lands`
   | `somebody runs ${Files} by hand on ${"main" | "Ada's branch"}${"" | ", and it fails"}`;
-export type Story = ReadonlyArray<readonly [Happens, Then]>;
+export type Story = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, Then]> };
 
-export const stories: Readonly<Record<string, Story>> = {
-  "What passed on a branch isn't run again when it lands, nor by whoever starts from there": [
+export const stories: ReadonlyArray<Story> = [
+  { name: "What passed on a branch isn't run again when it lands, nor by whoever starts from there", happens: [
     ["Ada pushes v2", "runs"],
     ["Ada lands v2", "reused"],
     ["Bob pushes v2 with a new README", "reused"],
-  ],
-  "… also when it was an earlier commit of the branch that passed": [
+  ] },
+  { name: "… also when it was an earlier commit of the branch that passed", happens: [
     ["Ada pushes v2", "runs"],
     ["Ada pushes v2 with a new README", "reused"],
     ["Ada lands v2 with a new README", "reused"],
-  ],
-  "One branch's pass never counts for another branch": [
+  ] },
+  { name: "One branch's pass never counts for another branch", happens: [
     ["Ada pushes v2", "runs"],
     ["Bob pushes v2", "runs"],
-  ],
-  "What a branch reused from main is still main's: once main moved on, it no longer counts": [
+  ] },
+  { name: "What a branch reused from main is still main's: once main moved on, it no longer counts", happens: [
     ["Ada lands v1", "runs"],
     ["Bob pushes v1 with a new README", "reused"],
     ["Ada lands v2", "runs"],
     ["Bob lands v1 with a new README", "runs"],
-  ],
-  "Changed and changed back: it is checked each time": [
+  ] },
+  { name: "Changed and changed back: it is checked each time", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v2", "runs"],
     ["Ada lands v1", "runs"],
     ["Ada lands v1", "reused"],
-  ],
-  "… also when it was the image": [
+  ] },
+  { name: "… also when it was the image", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v1 in another image", "runs"],
     ["Ada lands v1", "runs"],
     ["Ada pushes v2", "runs"],
     ["Ada pushes v2 in another image", "runs"],
     ["Ada pushes v2", "runs"],
-  ],
-  "After a failure, the pass before it no longer counts": [
+  ] },
+  { name: "After a failure, the pass before it no longer counts", happens: [
     ["Ada pushes v2", "runs"],
     ["Ada pushes v3, and it fails", "runs"],
     ["Ada lands v2", "runs"],
-  ],
-  "Two branches with the same files: what the last one found counts": [
+  ] },
+  { name: "Two branches with the same files: what the last one found counts", happens: [
     ["Ada pushes v2", "runs"],
     ["Bob pushes v2, and it fails", "runs"],
     ["Ada lands v2", "runs"],
-  ],
-  "A change that fails and stays off main takes nothing away from main": [
+  ] },
+  { name: "A change that fails and stays off main takes nothing away from main", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v2, and it fails", "runs"],
     ["Ada lands v1 with a new README", "reused"],
-  ],
-  "What passed for main but never landed counts for nobody": [
+  ] },
+  { name: "What passed for main but never landed counts for nobody", happens: [
     ["Ada queues v2, and it never lands", "runs"],
     ["Bob pushes v2", "runs"],
     ["Bob lands v2", "reused"],
-  ],
-  "A run by hand always runs, and the next change on main goes by its result": [
+  ] },
+  { name: "A run by hand always runs, and the next change on main goes by its result", happens: [
     ["Ada lands v1", "runs"],
     ["somebody runs v1 by hand on main", "runs"],
     ["Ada lands v1", "reused, in a run"],
     ["somebody runs v1 by hand on main, and it fails", "runs"],
     ["Ada lands v1 with a new README", "runs on main"],
-  ],
-  "… and so does whoever starts from there": [
+  ] },
+  { name: "… and so does whoever starts from there", happens: [
     ["Ada lands v1", "runs"],
     ["somebody runs v1 by hand on main, and it fails", "runs"],
     ["Bob pushes v1", "runs"],
-  ],
-  "A run by hand of an older version: what lands next is checked again": [
+  ] },
+  { name: "A run by hand of an older version: what lands next is checked again", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v2", "runs"],
     ["somebody runs v1 by hand on main", "runs"],
     ["Ada lands v2 with a new README", "runs on main"],
-  ],
-  "What a run by hand passed counts for no other branch": [
+  ] },
+  { name: "What a run by hand passed counts for no other branch", happens: [
     ["Ada lands v1", "runs"],
     ["somebody runs v1 by hand on main", "runs"],
     ["Bob pushes v1", "runs"],
-  ],
-  "… nor does what main had passed before it, when it was of something that never landed": [
+  ] },
+  { name: "… nor does what main had passed before it, when it was of something that never landed", happens: [
     ["Ada lands v1", "runs"],
     ["Ada pushes v2", "runs"],
     ["somebody runs v2 by hand on main", "runs"],
     ["Bob pushes v1", "runs"],
-  ],
-  "What a run by hand passed on a branch doesn't count for main": [
+  ] },
+  { name: "What a run by hand passed on a branch doesn't count for main", happens: [
     ["Ada pushes v2, and it fails", "runs"],
     ["somebody runs v2 by hand on Ada's branch", "runs"],
     ["Ada lands the very commit of v2", "runs"],
-  ],
-};
+  ] },
+];
 
-// ── Something is pushed while the check is still at work ────────────────────
+// ── The next push comes while the check is still at work ────────────────────
+// A check ends only where it says so. `runs` and the like: the check of what was just pushed.
 
-type Second = "runs" | "waits for it, and takes its pass" | "waits for it, then runs";
-export const atWork: Readonly<Record<string, readonly [theFirst: "goes on" | "is stopped", theSecond: Second]>> = {
-  "Ada pushed, and then pushes a change to what it reads": ["is stopped", "runs"],
-  "Ada pushed, and then pushes a change to something else": ["goes on", "waits for it, and takes its pass"],
-  "Ada pushed, and then pushes a change to something else, but the first one fails": ["goes on", "waits for it, then runs"],
-  "Ada pushed, and then pushes a change to something else, but somebody stops the first run": ["is stopped", "waits for it, then runs"],
-  "Ada pushed for the first time ever, so nobody knows what it reads, and then pushes a change to something else": ["is stopped", "runs"],
-  "Ada pushed twice, and the host hears of the older push last": ["goes on", "runs"],
-  "Ada pushed, and then Bob pushes a change to what it reads": ["goes on", "runs"],
-  "main checks what landed, and then a change to what it reads lands": ["goes on", "runs"],
-};
+type Pushed = `v${1 | 2 | 3 | 4}${"" | " with a new README"}`;
+type Meanwhile =
+  | `${"Ada" | "Bob"} pushes ${Pushed}` | `${Pushed} lands on main`
+  | `Ada pushes ${Pushed}, and the host doesn't hear of it yet` | `the host hears of ${Pushed}`
+  | `${Pushed} ${"passes" | "fails"}` | `somebody stops ${Pushed}`;
+type Does = "runs" | `waits for ${Pushed}` | `${Pushed} is stopped` | `${Pushed} runs` | `${Pushed} takes its pass`;
+export type AtWork = { readonly name: string; readonly happens: ReadonlyArray<readonly [Meanwhile, ...ReadonlyArray<Does>]>;
+  /** The check never ran before, so nobody knows what it reads. */ readonly firstTime?: true };
+
+export const atWork: ReadonlyArray<AtWork> = [
+  { name: "Each push stops the check of the one before, when it changes what that one reads", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v3", "v2 is stopped", "runs"],
+    ["Ada pushes v4", "v3 is stopped", "runs"],
+    ["v4 passes"],
+  ] },
+  { name: "A push that changes something else stops nothing, and takes the pass once it is there", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v2 with a new README", "waits for v2"],
+    ["v2 passes", "v2 with a new README takes its pass"],
+  ] },
+  { name: "… but a failure isn't taken: it runs itself", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v2 with a new README", "waits for v2"],
+    ["v2 fails", "v2 with a new README runs"],
+  ] },
+  { name: "… and so it does when somebody stops the first one", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v2 with a new README", "waits for v2"],
+    ["somebody stops v2", "v2 with a new README runs"],
+  ] },
+  { name: "A third push that changes what it reads stops both", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v2 with a new README", "waits for v2"],
+    ["Ada pushes v3", "v2 is stopped", "v2 with a new README is stopped", "runs"],
+    ["v3 passes"],
+  ] },
+  { name: "While nobody knows what the check reads, any push stops it", firstTime: true, happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v2 with a new README", "v2 is stopped", "runs"],
+  ] },
+  { name: "The host hears of an older push last: that one is stopped, not the newer one", happens: [
+    ["Ada pushes v2, and the host doesn't hear of it yet"],
+    ["Ada pushes v3", "runs"],
+    ["the host hears of v2", "v2 is stopped"],
+    ["v3 passes"],
+  ] },
+  { name: "Bob's push never stops Ada's check", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Bob pushes v3", "runs"],
+    ["v2 passes"],
+  ] },
+  { name: "On main nothing is ever stopped", happens: [
+    ["v2 lands on main", "runs"],
+    ["v3 lands on main", "runs"],
+    ["v2 passes"],
+    ["v3 passes"],
+  ] },
+];
 
 // ── A run says that its steps passed. Which later run takes its word for it? ──
 

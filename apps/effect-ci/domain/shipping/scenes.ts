@@ -1,42 +1,169 @@
 // What is live, and may this commit replace it? The scenes. People own this folder.
-// They start where ../landing ends: Ada's commit is on main, then Bob's. Main's run of each one checks it, deploys it, and then announces it.
+// They start where ../landing ends: a commit is on main, and main's run of it checks it, deploys it, and then announces it.
 //
 //   to deploy   a step that is given a secret, since only such a step can ship anything. The host can't see what it ships, or to where.
-//   live        what the last deploy left there
+//   live        what the last deploy left there. One that is stopped leaves half a version
 //
 // Not in here: whether a build is made again (../reuse), who says yes to a deploy (../approvals), and that a stopped deploy cleans up behind it.
 
-/** Ada's deploy is at work when Bob's run gets to its own. Two deploys are never at work at once: the one that starts last is live in the end. */
-export const whenAdaIsStillDeploying = {
-  "her run goes on": "his waits until hers has ended",
-  "nobody can tell whether her run goes on": "his waits until hers has ended",
-  "nobody can tell at first, and then her run turns out to be stopped": "hers is stopped, then his starts",
-  "somebody stopped her run": "hers is stopped, then his starts",
-  "somebody stopped her run, but her deploy may still be at work": "his waits until hers has ended",
-  "the answer of her deploy got lost": "hers is stopped, then his starts",
-  "her run goes on, and somebody stops his while it waits": "his never starts",
-  "her run goes on, and Cid's commit lands too": "his waits until hers has ended, and Cid's until his has",
-} satisfies Record<string, "his waits until hers has ended" | "his waits until hers has ended, and Cid's until his has" | "hers is stopped, then his starts" | "his never starts">;
+// ── One after the other. A deploy ends only where it says so ────────────────
 
-/** Bob's run gets to its deploy before Ada's does, though her commit landed first. What becomes of hers? */
-export const whenBobIsFirst = {
-  "his deploy passed": "his replaces hers: it never starts, and nothing after it runs",
-  "his deploy is at work, and passes": "his replaces hers: it never starts, and nothing after it runs",
-  "his deploy is at work, and fails": "hers starts after his",
-  "his deploy passed, and somebody starts her commit again by hand": "hers starts after his",
-} satisfies Record<string, "his replaces hers: it never starts, and nothing after it runs" | "hers starts after his">;
+type Who = "Ada" | "Bob" | "Cid";
+/** Ada's commit says v1, Bob's v2 and Cid's v3. */
+type Happens =
+  | `${Who}'s commit lands` | "Cid goes back to v1, and that lands"
+  | `${Who}'s commit lands, and its run is slow` | `${Who}'s run gets to its deploy`
+  | `${Who}'s deploy passes` | `${Who}'s deploy fails half way` | `the answer of ${Who}'s deploy gets lost`
+  | `somebody stops ${Who}'s run` | "somebody stops Ada's run, but her deploy may still be at work"
+  | "nobody can tell whether Ada's run goes on" | "it turns out that Ada's run was stopped"
+  | "somebody starts Ada's commit again by hand"
+  | "Bob's commit lands, on another version of Effect CI" | "Bob's commit lands, and calls its deploy step something else";
+type Then = `${Who}'s deploy ${"starts" | "waits" | "is stopped" | "never starts" | "isn't needed"}` | `${"" | "half of "}v${1 | 2 | 3} is live`;
+export type Scene = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]> };
 
-/** Ada's v1 is live, Bob's v2 lands, and then Cid goes back to v1. In the end v1 is live again, whatever became of Bob's run. */
-export const goingBack = [
-  "it deployed",
-  "its deploy failed halfway",
-  "the answer of its deploy got lost",
-  "its deploy is still at work",
-  "it comes after Cid's",
-  "it never started",
-  "it deployed, with another version of Effect CI",
-  "it deployed, in a step with another name",
-] as const;
+export const scenes: ReadonlyArray<Scene> = [
+  // Two deploys are never at work at once.
+  { name: "A deploy waits until the one before it has ended", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Bob's commit lands", "Bob's deploy waits"],
+    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+  ] },
+  { name: "… and so does a third one", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Bob's commit lands", "Bob's deploy waits"],
+    ["Cid's commit lands", "Cid's deploy waits"],
+    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v3 is live"],
+  ] },
+  { name: "… also while nobody can tell whether the first run goes on", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["nobody can tell whether Ada's run goes on"],
+    ["Bob's commit lands", "Bob's deploy waits"],
+    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+  ] },
+  { name: "… and when it turns out to be stopped, its deploy is stopped too, and the next one starts", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["nobody can tell whether Ada's run goes on"],
+    ["Bob's commit lands", "Bob's deploy waits"],
+    ["it turns out that Ada's run was stopped", "Ada's deploy is stopped", "half of v1 is live", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+  ] },
+  { name: "Somebody stops a run: the next one stops what it left at work, and then starts", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["somebody stops Ada's run"],
+    ["Bob's commit lands", "Ada's deploy is stopped", "half of v1 is live", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+  ] },
+  { name: "… but while that may still be at work, it waits", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["somebody stops Ada's run, but her deploy may still be at work"],
+    ["Bob's commit lands", "Bob's deploy waits"],
+    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+  ] },
+  { name: "The answer of a deploy gets lost: it is stopped, and the next one starts", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["the answer of Ada's deploy gets lost", "Ada's deploy is stopped", "half of v1 is live"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+  ] },
+  { name: "Somebody stops a run while it waits: it never deploys", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Bob's commit lands", "Bob's deploy waits"],
+    ["somebody stops Bob's run"],
+    ["Ada's deploy passes", "v1 is live", "Bob's deploy never starts"],
+  ] },
+
+  // An older commit never replaces a newer one.
+  { name: "The run of an older commit comes late: it doesn't deploy, and nothing after its deploy runs", happens: [
+    ["Ada's commit lands, and its run is slow"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+    ["Ada's run gets to its deploy", "Ada's deploy never starts"],
+  ] },
+  { name: "… also when the newer deploy is still at work", happens: [
+    ["Ada's commit lands, and its run is slow"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Ada's run gets to its deploy", "Ada's deploy waits"],
+    ["Bob's deploy passes", "v2 is live", "Ada's deploy never starts"],
+  ] },
+  { name: "… but when the newer deploy fails, the older one still goes out", happens: [
+    ["Ada's commit lands, and its run is slow"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Ada's run gets to its deploy", "Ada's deploy waits"],
+    ["Bob's deploy fails half way", "half of v2 is live", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+  ] },
+  { name: "… and so it does when somebody starts it by hand", happens: [
+    ["Ada's commit lands, and its run is slow"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+    ["somebody starts Ada's commit again by hand", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+  ] },
+
+  // Going back to v1 always ends with v1 live, though nothing in it is new.
+  { name: "Going back deploys the old version again", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v1 is live"],
+  ] },
+  { name: "… also when the new version failed half way", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Bob's deploy fails half way", "half of v2 is live"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v1 is live"],
+  ] },
+  { name: "… or its answer got lost", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["the answer of Bob's deploy gets lost", "Bob's deploy is stopped", "half of v2 is live"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v1 is live"],
+  ] },
+  { name: "… or it is still at work", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands", "Bob's deploy starts"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy waits"],
+    ["Bob's deploy passes", "v2 is live", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v1 is live"],
+  ] },
+  { name: "… or its run comes late: then v1 is still live, and stays so", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands, and its run is slow"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy isn't needed"],
+    ["Bob's run gets to its deploy", "Bob's deploy never starts"],
+  ] },
+  { name: "… or it went out on another version of Effect CI", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands, on another version of Effect CI", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v1 is live"],
+  ] },
+  { name: "… or from a step with another name", happens: [
+    ["Ada's commit lands", "Ada's deploy starts"],
+    ["Ada's deploy passes", "v1 is live"],
+    ["Bob's commit lands, and calls its deploy step something else", "Bob's deploy starts"],
+    ["Bob's deploy passes", "v2 is live"],
+    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
+    ["Cid's deploy passes", "v1 is live"],
+  ] },
+];
+
+// ── Tables: each line for itself ────────────────────────────────────────────
 
 /** Everything is live, and this is new when the next commit lands. Which steps run for it? */
 export const whatRunsAgain = {

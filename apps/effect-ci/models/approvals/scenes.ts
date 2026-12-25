@@ -4,22 +4,26 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { asksAgain, scenes } from "../../domain/approvals/scenes.ts";
+import type { asksAgain, Scene } from "../../domain/approvals/scenes.ts";
 import { folderWith, host, write, type Files } from "./host.ts";
 import { asking, deploying, type Ships } from "./projects.ts";
 
-/** How the host ends the scene. */
-export const played = async ({ happens, ...project }: (typeof scenes)[string]) => {
-  const { push, commit } = host(), next = [...happens];
+/** What an outsider sees after each line. */
+export const played = async ({ happens, ...project }: Scene) => {
+  const { push, commit } = host(), [[first], ...rest] = happens as ReadonlyArray<readonly [string]>, told: string[][] = [[first!]];
   let gone = false;
+  /** On to the next answer. When the scene has no more to say, nobody says anything. */
   const answer = (): string | undefined => {
-    const what = next.shift();
+    const [what] = rest[told.length - 1] ?? [];
+    if (what === undefined) return undefined;
+    told.push([what]);
     if (what === "a newer commit lands") commit({ "app.txt": "2" });
     if (what === "its machine is lost") gone = true;
-    return what === "a newer commit lands" || what === "its machine is lost" ? answer() : what === "yes" ? "approved" : what === "no" ? "rejected" : what === "something unclear" ? "maybe" : undefined;
+    return what === "yes" ? "approved" : what === "no" ? "rejected" : what === "something unclear" ? "maybe" : what === "7 days go by" ? undefined : answer();
   };
-  const { asked, online, failure } = await push(asking(project), { "app.txt": "1" }, { answer, lost: () => { const was = gone; gone = false; return was; } });
-  return { asked, online, ends: failure ? "red" : "green" };
+  const { failure } = await push(asking(project), { "app.txt": "1" }, { answer, tell: what => told.at(-1)!.push(what), lost: () => { const was = gone; gone = false; return was; } });
+  told.at(-1)!.push(failure ? "it is red" : "it is green");
+  return told;
 };
 
 type Again = (typeof asksAgain)[string];

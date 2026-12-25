@@ -172,13 +172,13 @@ export const liveSites = async (command: "" | keyof typeof sites[string] | "aske
   return { said, live: Object.fromEntries(live) as Record<string, "stays" | "goes">, host: said.has.includes(`worker ${host}`) };
 };
 
-const busy: Readonly<Record<NonNullable<typeof images[string][number]["while"]>, Partial<Input>>> = {
+const busy: Readonly<Record<NonNullable<typeof images[number]["updates"][number]["while"]>, Partial<Input>>> = {
   "a check runs": { running: 1 }, "Cloudflare doesn't say what runs": { running: "unreadable" }, "a check waits for a yes in one of them": { waiting: "image-0123456789ab: available" },
   "the update itself runs in tools": { env: { EFFECT_CI_IMAGE: imageName("FROM tools\n") } },
   "only the update's own check runs, and one waits for a yes in no image": { running: 1, waiting: "approval:deploy", env: { EFFECT_CI_HOST_NAME: host } },
 };
 /** What the host has after each of the updates. */
-export const imagesAfter = async (updates: typeof images[string]) => {
+export const imagesAfter = async (updates: typeof images[number]["updates"]) => {
   const world = { ...account(), now: {}, bobs: [] } as World, found: string[][] = [], names = new Map(updates.flatMap(({ uses }) => uses).map(use => [imageName(`FROM ${use}\n`), use]));
   for (const { in: project, uses, while: during, and } of updates) {
     const files = { ".agents/ci.ts": uses.map(use => `CI.image(new URL("./${use}/Dockerfile", import.meta.url));`).join("\n"), ...Object.fromEntries(uses.map(use => [`.agents/${use}/Dockerfile`, `FROM ${use}\n`])) };
@@ -199,7 +199,7 @@ const settingsOf = (world: World) => {
     "deploys from main": world.has().some(name => name.startsWith("user token")) ? "yes" : "no", ...others, "who may sign in": JSON.stringify(access.policies) };
 };
 /** What each command changed. */
-export const settingsAfter = async (all: typeof settings[string]) => {
+export const settingsAfter = async (all: typeof settings[number]["commands"]) => {
   const world = { ...account(), now: {}, bobs: [] } as World, found: Array<Record<string, string | number>> = [];
   let before: Record<string, string | number> = {};
   for (const [index, { typed }] of all.entries()) {

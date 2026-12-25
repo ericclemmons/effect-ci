@@ -49,6 +49,8 @@ export interface Push {
   readonly answer: () => string | undefined;
   /** Whether the machine that asked is gone, once somebody looks. */
   readonly lost?: () => boolean;
+  /** What an outsider sees, as it happens. */
+  readonly tell?: (what: string) => void;
   readonly branch?: string; readonly lands?: boolean; readonly scheduled?: boolean; readonly force?: boolean;
   /** Another run of the last commit. */
   readonly same?: boolean; readonly queued?: boolean;
@@ -66,7 +68,7 @@ export const host = () => {
   const branchOf = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const commit = (files: Files, lands = true) => { const id = sha(`${++commits}`); trees.set(id, files); if (lands) landed.unshift(id); return id; };
   /** Every question somebody saw, what went online and is still there, and why the run failed. */
-  const push = async (project: Project, files: Files, { answer, lost, branch = "main", lands, scheduled, force, same, queued, secret = "one", account = "0", version = "1.2.3" }: Push) => {
+  const push = async (project: Project, files: Files, { answer, lost, tell, branch = "main", lands, scheduled, force, same, queued, secret = "one", account = "0", version = "1.2.3" }: Push) => {
     const revision = same ? landed[0]! : commit(files, lands ?? !queued), asked: string[] = [], online: string[] = [], machines = new Map<string, string>(), answers = new Map<string, string>();
     const event: { readonly name: string; readonly ref?: string } = scheduled ? { name: "schedule" } : queued ? { name: "merge_group", ref: `refs/effect-ci/queue/main/${revision}` } : { name: "push", ref: `refs/heads/${branch}` };
     const machine = (id: string) => machines.get(id) ?? machines.set(id, folderWith({ ...files, ".agents/ci.ts": "" })).get(id)!;
@@ -82,7 +84,7 @@ export const host = () => {
         const { default: workflow, ...steps } = project(join(folder, "log"));
         return await main({ workflow: workflow as CI.Workflow<unknown>, steps }, args, join(folder, "app/.agents/ci.ts")) as number;
       }));
-      for (const [what] of shipped(id).slice(before)) if (what.startsWith("undo ")) online.splice(online.lastIndexOf(what.slice(5)), 1); else online.push(what);
+      for (const [what] of shipped(id).slice(before)) if (what.startsWith("undo ")) { online.splice(online.lastIndexOf(what.slice(5)), 1); tell?.(`${what.slice(5)} is taken down`); } else { online.push(what); tell?.(`${what} goes online`); }
       question = /::effect-ci-approval-request::(.*)/.exec(said.stderr)?.[1] ?? question;
       return { exitCode, ...said };
     };
@@ -94,7 +96,7 @@ export const host = () => {
       onApproval: wait => {
         // Cloudflare gives a wait it has an answer for that same answer again.
         if (answers.has(wait)) return answers.get(wait)!;
-        if (!wait.includes("(wait ")) asked.push((JSON.parse(question) as { title: string }).title);
+        if (!wait.includes("(wait ")) { asked.push((JSON.parse(question) as { title: string }).title); tell?.(`it asks: ${asked.at(-1)}`); }
         const said = answer();
         if (said === undefined) throw new Error("Timed out waiting for the event");
         answers.set(wait, said);

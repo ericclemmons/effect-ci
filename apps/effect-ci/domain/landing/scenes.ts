@@ -1,92 +1,179 @@
 // How a change gets onto main: the scenes. People own this folder.
+// A scene is a list, in the order it happens: what somebody does or a check says, and then what the host does.
+//
+//   lands        main has it, it has shipped, and whoever pushed it has heard so
+//   is refused   it stays off main, and whoever pushed it has heard why
+//
 // Each one is played three ways: by the model, by the host's real code, and by that code again and again
 // while one call to the outside fails, loses its answer, or the host restarts right after it. It must always end like this.
-import type { Answer } from "./words.ts";
 
-type What =
-  | "passes" | "fails"
-  | "is stopped"                      // by somebody, while its checks run
-  | "passes after a yes"              // its checks wait for a person, who says yes
-  | `conflicts with ${string}`        // both change the same line
-  | `breaks with ${string}`;          // each passes alone, not together
-type Scene = {
-  /** Who pushes what, all at once. The host gets them in this order. */
-  readonly pushed: Readonly<Record<string, What>>;
-  /** What main has gained at the end, oldest first. All of it has shipped, once. */
-  readonly onMain: ReadonlyArray<string>;
-  readonly heard: Readonly<Record<string, typeof Answer.Type>>;
-  /** Who pushes straight to where Git keeps main, around the host. Nobody tells them how it ends. */
-  readonly aroundTheHost?: ReadonlyArray<string>;
-};
+/** What somebody pushes to main. Everybody starts from main as it was at the beginning. */
+type Change = "login" | "search" | "prices" | "the fix";
+type Happens =
+  | `${"Ada" | "Bob" | "Cid"} pushes ${Change}`
+  | `${"Ada" | "Bob" | "Cid"} pushes ${Change} on top of ${Change}`       // with everything in it
+  | `${"Ada" | "Bob" | "Cid"} pushes ${Change}, to the same line as ${Change}`
+  | `${Change} passes` | `${Change} fails`                                // its checks do
+  | `${Change} fails, with ${Change} in it`                               // the other one is broken, or the two don't go together
+  | `somebody stops the checks of ${Change}`
+  | `${Change} asks a person` | `somebody says yes to ${Change}`
+  // Straight to where Git keeps main. The host hears of it a moment later, and nobody tells them how it ends.
+  | `${"Ada" | "Bob" | "Cid"} pushes ${Change} around the host` | "the host hears of it";
+type Then = `${Change} lands` | `${Change} is refused` | `${Change} is refused: it conflicts with main` | `main is without ${Change} again`;
+export type Scene = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]> };
 
-export const scenes: Readonly<Record<string, Scene>> = {
-  "A change that passes lands": {
-    pushed: { Ada: "passes" },
-    onMain: ["Ada"],
-    heard: { Ada: "it landed" },
+export const scenes: ReadonlyArray<Scene> = [
+  {
+    name: "A change that passes lands",
+    happens: [
+      ["Ada pushes login"],
+      ["login passes", "login lands"],
+    ],
   },
-  "A change whose checks fail stays off main": {
-    pushed: { Ada: "fails" },
-    onMain: [],
-    heard: { Ada: "it did not pass" },
+  {
+    name: "A change whose checks fail stays off main",
+    happens: [
+      ["Ada pushes login"],
+      ["login fails", "login is refused"],
+    ],
   },
-  "Stopping the checks is a no": {
-    pushed: { Ada: "is stopped", Bob: "passes" },
-    onMain: ["Bob"],
-    heard: { Ada: "it did not pass", Bob: "it landed" },
+  {
+    name: "Stopping the checks is a no",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search"],
+      ["somebody stops the checks of login", "login is refused"],
+      ["search passes", "search lands"],
+    ],
   },
-  "Three changes at once land in the order they came": {
-    pushed: { Ada: "passes", Bob: "passes", Cid: "passes" },
-    onMain: ["Ada", "Bob", "Cid"],
-    heard: { Ada: "it landed", Bob: "it landed", Cid: "it landed" },
+
+  // ── One after the other ───────────────────────────────────────────────────
+  {
+    name: "Changes land in the order they came, whichever passes first",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search"],
+      ["Cid pushes prices"],
+      ["prices passes"],
+      ["search passes"],
+      ["login passes", "login lands", "search lands", "prices lands"],
+    ],
   },
-  "A good change behind a broken one still lands": {
-    pushed: { Ada: "fails", Bob: "passes" },
-    onMain: ["Bob"],
-    heard: { Ada: "it did not pass", Bob: "it landed" },
+  {
+    name: "A good change behind a broken one still lands",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search"],
+      ["login fails", "login is refused"],
+      ["search passes", "search lands"],
+    ],
   },
-  "Two people change the same line: the first one wins": {
-    pushed: { Ada: "passes", Bob: "conflicts with Ada" },
-    onMain: ["Ada"],
-    heard: { Ada: "it landed", Bob: "it conflicts with main" },
+  {
+    name: "Whoever is behind somebody who waits for a yes lands after them",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search"],
+      ["login asks a person"],
+      ["search passes"],
+      ["somebody says yes to login", "login lands", "search lands"],
+    ],
   },
-  "… but when the first one fails, the second one lands": {
-    pushed: { Ada: "fails", Bob: "conflicts with Ada" },
-    onMain: ["Bob"],
-    heard: { Ada: "it did not pass", Bob: "it landed" },
+
+  // ── Ada pushes twice ──────────────────────────────────────────────────────
+  // On her own branch the second push stops the checks of the first (../reuse). On main nothing is stopped: she gets an answer to each.
+  {
+    name: "Pushing again doesn't stop the first push: both land",
+    happens: [
+      ["Ada pushes login"],
+      ["Ada pushes search on top of login"],
+      ["search passes"],
+      ["login passes", "login lands", "search lands"],
+    ],
   },
-  "Two changes pass alone and break together: only the first one lands": {
-    pushed: { Ada: "passes", Bob: "breaks with Ada", Cid: "passes" },
-    onMain: ["Ada", "Cid"],
-    heard: { Ada: "it landed", Bob: "it did not pass", Cid: "it landed" },
+  {
+    name: "A fix, pushed before the broken one is done, lands",
+    happens: [
+      ["Ada pushes login"],
+      ["Ada pushes the fix on top of login"],
+      ["login fails", "login is refused"],
+      ["the fix passes", "the fix lands"],
+    ],
   },
-  "Whoever is behind somebody who waits for a yes still lands after them": {
-    pushed: { Ada: "passes after a yes", Bob: "passes" },
-    onMain: ["Ada", "Bob"],
-    heard: { Ada: "it landed", Bob: "it landed" },
+  {
+    name: "What is built on a broken change is refused with it",
+    happens: [
+      ["Ada pushes login"],
+      ["Ada pushes search on top of login"],
+      ["login fails", "login is refused"],
+      ["search fails, with login in it", "search is refused"],
+    ],
   },
-  "A push around the host is taken back, and lands once it passes": {
-    pushed: { Ada: "passes" },
-    aroundTheHost: ["Ada"],
-    onMain: ["Ada"],
-    heard: {},
+
+  // ── Two changes that don't go together ────────────────────────────────────
+  {
+    name: "Two people change the same line: the first one wins",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search, to the same line as login"],
+      ["login passes", "login lands", "search is refused: it conflicts with main"],
+    ],
   },
-  "… and stays off main when it fails": {
-    pushed: { Ada: "fails" },
-    aroundTheHost: ["Ada"],
-    onMain: [],
-    heard: {},
+  {
+    name: "Two people change the same line, and the first one fails: the second one lands",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search, to the same line as login"],
+      ["login fails", "login is refused"],
+      ["search passes", "search lands"],
+    ],
   },
-  "Two pushes around the host, one after the other: both are checked, and both land": {
-    pushed: { Ada: "passes", Bob: "passes" },
-    aroundTheHost: ["Ada", "Bob"],
-    onMain: ["Ada", "Bob"],
-    heard: {},
+  {
+    name: "Two changes pass alone and break together: only the first one lands",
+    happens: [
+      ["Ada pushes login"],
+      ["Bob pushes search"],
+      ["Cid pushes prices"],
+      ["login passes", "login lands"],
+      ["search fails, with login in it", "search is refused"],
+      ["prices passes", "prices lands"],
+    ],
   },
-  "A broken push around the host doesn't take down the next one": {
-    pushed: { Ada: "fails", Bob: "passes" },
-    aroundTheHost: ["Ada"],
-    onMain: ["Bob"],
-    heard: { Bob: "it landed" },
+
+  // ── Around the host ───────────────────────────────────────────────────────
+  {
+    name: "A push around the host is taken back, and lands once it passes",
+    happens: [
+      ["Ada pushes login around the host"],
+      ["the host hears of it", "main is without login again"],
+      ["login passes", "login lands"],
+    ],
   },
-};
+  {
+    name: "A push around the host that fails stays off main",
+    happens: [
+      ["Ada pushes login around the host"],
+      ["the host hears of it", "main is without login again"],
+      ["login fails"],
+    ],
+  },
+  {
+    name: "Two pushes around the host, one on top of the other: both are checked, and both land",
+    happens: [
+      ["Ada pushes login around the host"],
+      ["Bob pushes search around the host"],
+      ["the host hears of it", "main is without search again", "main is without login again"],
+      ["login passes", "login lands"],
+      ["search passes", "search lands"],
+    ],
+  },
+  {
+    name: "A broken push around the host doesn't take down the next one",
+    happens: [
+      ["Ada pushes login around the host"],
+      ["the host hears of it", "main is without login again"],
+      ["Bob pushes search"],
+      ["login fails"],
+      ["search passes", "search lands"],
+    ],
+  },
+];

@@ -7,9 +7,11 @@ import { inAnyOrder } from "../models/landing/orders.ts";
 import { held } from "../models/landing/check.ts";
 import { differs, onTheHost, onTheModel, whileThingsGoWrong } from "../models/landing/scenes.ts";
 
-for (const [name, scene] of Object.entries(scenes)) test(name, async t => {
+for (const scene of scenes) test(scene.name, async t => {
   assert.deepEqual(differs(scene, await onTheModel(scene)), [], "the model");
-  assert.deepEqual(differs(scene, await onTheHost(scene)), [], "the host");
+  const seen = await onTheHost(scene);
+  assert.deepEqual(scene.happens.map(([what], at) => [what, ...seen.then[at]!]), scene.happens, "the host, line by line");
+  assert.deepEqual([...differs(scene, seen), ...seen.late], [], "the host, once nothing moves any more");
   const { tried, failed } = await whileThingsGoWrong(scene);
   assert.deepEqual(failed, [], "the host, while things go wrong");
   t.diagnostic(`the same after each of ${tried} failures and restarts`);

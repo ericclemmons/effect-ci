@@ -377,6 +377,15 @@ export class Sim {
   /** How many outside calls the queue's Object makes in `work`. */
   calls() { return this.#queue.life.calls; }
 
+  /** Everybody who pushed through the host asks how it went. */
+  async hear() {
+    for (const push of this.pushes) if (push.id) {
+      const status = await this.#withQueue(queue => queue.poll(push.id, push.lines.length)) as { lines: string[]; done?: { landed?: string; error?: string; runId?: string } };
+      push.lines.push(...status.lines);
+      if (status.done) this.#hear(push, status.done);
+      if (status.done) push.outcome = status.done;
+    }
+  }
   /** Nothing new happens; everything that is under way ends. */
   async settle() {
     for (let round = 0; round < 60; round++) {
@@ -384,12 +393,7 @@ export class Sim {
       for (const event of events) await this.deliver(event);
       for (const id of runs) await this.finish(id);
       await this.tick();
-      for (const push of this.pushes) if (push.id) {
-        const status = await this.#withQueue(queue => queue.poll(push.id, push.lines.length)) as { lines: string[]; done?: { landed?: string; error?: string; runId?: string } };
-        push.lines.push(...status.lines);
-        if (status.done) this.#hear(push, status.done);
-        if (status.done) push.outcome = status.done;
-      }
+      await this.hear();
       if (!this.undelivered().length && !this.running().length && !this.#closing.length && this.pushes.every(push => !push.id || push.outcome)) break;
     }
     // Whose push brought it, one can tell once everybody has heard: somebody else's, when that one hears that this commit landed, and its own author doesn't.

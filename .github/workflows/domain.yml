@@ -1,24 +1,31 @@
-# A pull request that changes what the host decides carries a page that shows how that works.
+# A pull request that changes what the host decides carries a page with every scene, and on top the ones it changes.
 # It is unzipped, so GitHub opens it in the browser: the link is in the run's summary.
 name: Domain
 on:
   pull_request:
-    paths: ["apps/effect-ci/domain/**", ".github/workflows/domain.yml"]
+    paths: ["apps/effect-ci/domain/**", "apps/effect-ci/models/page.ts", ".github/workflows/domain.yml"]
 permissions:
   contents: read
 jobs:
-  explainer:
-    name: Explainer
+  scenes:
+    name: Scenes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The merge commit, and the base it is compared with.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node apps/effect-ci/models/page.ts HEAD^1 "$GITHUB_STEP_SUMMARY" > what-the-host-decides.html
       - id: page
         uses: actions/upload-artifact@v7
         with:
-          path: apps/effect-ci/domain/explainer.html
+          path: what-the-host-decides.html
           archive: false
           if-no-files-found: error
-      - run: echo "[Open the explainer]($URL)" >> "$GITHUB_STEP_SUMMARY"
+      - run: printf '\n[Open every scene](%s)\n' "$URL" >> "$GITHUB_STEP_SUMMARY"
         env:
           URL: ${{ steps.page.outputs.artifact-url }}

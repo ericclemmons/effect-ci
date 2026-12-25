@@ -7,7 +7,7 @@ import { commandsGoTo } from "../models/access/projects.ts";
 import { becomesOf, letsIn } from "../models/access/sign-in.ts";
 import { whoMay } from "../models/access/visitors.ts";
 
-for (const [name, scene] of Object.entries(signIn)) test(name, async t => {
+for (const scene of signIn) test(scene.name, async t => {
   assert.deepEqual(await letsIn(t, scene), typeof scene.after === "string" ? scene.after : [...scene.after].sort());
 });
 

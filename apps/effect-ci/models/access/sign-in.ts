@@ -11,11 +11,11 @@ const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.st
 const stopped = (error: Error) => { if (!/Nothing (else )?was changed\./.test(error.message)) throw error; return "it stops, and nothing changes" as const; };
 
 /** Also when nothing but the list was changed on Cloudflare: then a deploy may think that it has nothing to do. */
-export const letsIn = async (t: After, scene: (typeof signIn)[string]) => {
+export const letsIn = async (t: After, scene: (typeof signIn)[number]) => {
   const ends = [await plays(t, scene, true), ...(scene.onCloudflare ? [await plays(t, scene, false)] : [])];
   return same(ends[0], ends[ends.length - 1]) ? ends[0] : ends;
 };
-const plays = async (t: After, { before, onCloudflare, whileItRuns, runs, loginForMembers }: (typeof signIn)[string], renamed: boolean) => {
+const plays = async (t: After, { before, onCloudflare, whileItRuns, runs, loginForMembers }: (typeof signIn)[number], renamed: boolean) => {
   const { fake, ci, deploy, dashboard } = cloudflare(t, before !== "a new host");
   const people = () => (fake.app?.policies[0].include ?? []).map((rule: object) => ["the members", "Ada", "Bob", "Cid"].find(person => same(rule, asRule(person))) ?? JSON.stringify(rule)).sort() as People;
   const changes = (what: string) => dashboard((policy, app) => {

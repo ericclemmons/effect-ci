@@ -14,6 +14,7 @@
 /** "the members": everyone in the Cloudflare account, as it is at each sign-in. */
 export type People = ReadonlyArray<"the members" | "Ada" | "Bob" | "Cid">;
 type SignIn = {
+  readonly name: string;
   readonly before: "a new host" | People;
   /** Somebody changes the list on Cloudflare: before Ada's setup, or while it runs. */
   readonly onCloudflare?: `${"adds" | "removes"} ${People[number]}`;
@@ -24,32 +25,32 @@ type SignIn = {
   readonly loginForMembers?: "Ada says yes" | "Ada says no" | "nobody is there to ask";
   readonly after: People | "it stops, and nothing changes";
 };
-export const signIn: Readonly<Record<string, SignIn>> = {
-  "A new host lets in the account's members, and whoever sets it up": { before: "a new host", runs: "ci setup", after: ["the members", "Ada"] },
-  "… or only whoever sets it up": { before: "a new host", runs: "ci setup --no-members", after: ["Ada"] },
-  "… or only the people named": { before: "a new host", runs: "ci setup --no-members --email Bob --email Cid", after: ["Bob", "Cid"] },
-  "… or somebody else beside the members": { before: "a new host", runs: "ci setup --email Bob", after: ["the members", "Bob", "Ada"] },
-  "The login that members need is added after a yes": { before: "a new host", runs: "ci setup", loginForMembers: "Ada says yes", after: ["the members", "Ada"] },
-  "… without a yes, a new host is hers alone": { before: "a new host", runs: "ci setup", loginForMembers: "Ada says no", after: ["Ada"] },
-  "… also when nobody can be asked": { before: "a new host", runs: "ci setup", loginForMembers: "nobody is there to ask", after: ["Ada"] },
-  "… and asked for outright, it stops": { before: ["Ada"], runs: "ci setup --members", loginForMembers: "Ada says no", after: "it stops, and nothing changes" },
+export const signIn: ReadonlyArray<SignIn> = [
+  { name: "A new host lets in the account's members, and whoever sets it up", before: "a new host", runs: "ci setup", after: ["the members", "Ada"] },
+  { name: "… or only whoever sets it up", before: "a new host", runs: "ci setup --no-members", after: ["Ada"] },
+  { name: "… or only the people named", before: "a new host", runs: "ci setup --no-members --email Bob --email Cid", after: ["Bob", "Cid"] },
+  { name: "… or somebody else beside the members", before: "a new host", runs: "ci setup --email Bob", after: ["the members", "Bob", "Ada"] },
+  { name: "The login that members need is added after a yes", before: "a new host", runs: "ci setup", loginForMembers: "Ada says yes", after: ["the members", "Ada"] },
+  { name: "… without a yes, a new host is hers alone", before: "a new host", runs: "ci setup", loginForMembers: "Ada says no", after: ["Ada"] },
+  { name: "… also when nobody can be asked", before: "a new host", runs: "ci setup", loginForMembers: "nobody is there to ask", after: ["Ada"] },
+  { name: "… and asked for outright, it stops", before: ["Ada"], runs: "ci setup --members", loginForMembers: "Ada says no", after: "it stops, and nothing changes" },
 
-  "An update changes nobody": { before: ["Ada", "Bob"], runs: "ci setup", after: ["Ada", "Bob"] },
-  "… not even whoever runs it": { before: ["Bob", "Cid"], runs: "ci setup", after: ["Bob", "Cid"] },
-  "Members come only when asked for": { before: ["Ada"], runs: "ci setup --members", after: ["the members", "Ada"] },
-  "… and go only when asked for": { before: ["the members", "Ada"], runs: "ci setup --no-members", after: ["Ada"] },
-  "… and come back when asked for": { before: ["the members", "Ada"], onCloudflare: "removes the members", runs: "ci setup --members", after: ["the members", "Ada"] },
-  "Naming people names everyone": { before: ["Ada", "Bob"], runs: "ci setup --email Bob --email Cid", after: ["Bob", "Cid"] },
-  "… but the members stay, and so does whoever runs it": { before: ["the members", "Ada"], runs: "ci setup --email Bob", after: ["the members", "Bob", "Ada"] },
+  { name: "An update changes nobody", before: ["Ada", "Bob"], runs: "ci setup", after: ["Ada", "Bob"] },
+  { name: "… not even whoever runs it", before: ["Bob", "Cid"], runs: "ci setup", after: ["Bob", "Cid"] },
+  { name: "Members come only when asked for", before: ["Ada"], runs: "ci setup --members", after: ["the members", "Ada"] },
+  { name: "… and go only when asked for", before: ["the members", "Ada"], runs: "ci setup --no-members", after: ["Ada"] },
+  { name: "… and come back when asked for", before: ["the members", "Ada"], onCloudflare: "removes the members", runs: "ci setup --members", after: ["the members", "Ada"] },
+  { name: "Naming people names everyone", before: ["Ada", "Bob"], runs: "ci setup --email Bob --email Cid", after: ["Bob", "Cid"] },
+  { name: "… but the members stay, and so does whoever runs it", before: ["the members", "Ada"], runs: "ci setup --email Bob", after: ["the members", "Bob", "Ada"] },
 
-  "Whoever was added on Cloudflare stays": { before: ["Ada"], onCloudflare: "adds Bob", runs: "ci setup", after: ["Ada", "Bob"] },
-  "… also when the host deploys itself": { before: ["Ada"], onCloudflare: "adds Bob", runs: "the host deploys itself", after: ["Ada", "Bob"] },
-  "… until somebody names everyone": { before: ["Ada"], onCloudflare: "adds Bob", runs: "ci setup --email Ada", after: ["Ada"] },
-  "Whoever was removed on Cloudflare stays out": { before: ["Ada", "Bob"], onCloudflare: "removes Bob", runs: "ci setup", after: ["Ada"] },
-  "… also when the host still has them on its list": { before: ["Ada", "Bob"], onCloudflare: "removes Bob", runs: "the host deploys itself", after: ["Ada"] },
-  "… also when it happens while a setup runs": { before: ["Ada", "Bob"], whileItRuns: "removes Bob", runs: "ci setup", after: ["Ada"] },
-  "… and so do the members": { before: ["the members", "Ada"], whileItRuns: "removes the members", runs: "ci setup", after: ["Ada"] },
-};
+  { name: "Whoever was added on Cloudflare stays", before: ["Ada"], onCloudflare: "adds Bob", runs: "ci setup", after: ["Ada", "Bob"] },
+  { name: "… also when the host deploys itself", before: ["Ada"], onCloudflare: "adds Bob", runs: "the host deploys itself", after: ["Ada", "Bob"] },
+  { name: "… until somebody names everyone", before: ["Ada"], onCloudflare: "adds Bob", runs: "ci setup --email Ada", after: ["Ada"] },
+  { name: "Whoever was removed on Cloudflare stays out", before: ["Ada", "Bob"], onCloudflare: "removes Bob", runs: "ci setup", after: ["Ada"] },
+  { name: "… also when the host still has them on its list", before: ["Ada", "Bob"], onCloudflare: "removes Bob", runs: "the host deploys itself", after: ["Ada"] },
+  { name: "… also when it happens while a setup runs", before: ["Ada", "Bob"], whileItRuns: "removes Bob", runs: "ci setup", after: ["Ada"] },
+  { name: "… and so do the members", before: ["the members", "Ada"], whileItRuns: "removes the members", runs: "ci setup", after: ["Ada"] },
+];
 
 /** Somebody sets one of these on Cloudflare. */
 export const ruleOnCloudflare = {
@@ -94,6 +95,7 @@ export const secrets = { NPM_TOKEN: ["registry.npmjs.org"], SENTRY_TOKEN: ["sent
 export type Gets = "nothing" | "a placeholder" | "the real value" | "its step fails";
 /** What a check finds when it asks, by what it is a check of. */
 export const checks = ["a branch", "a change in line for main", "main, pushed around the host", "main, once it landed"] as const;
+export const columns = { given: checks } as const;
 export const given: Readonly<Record<string, readonly [Gets, Gets, Gets, Gets]>> = {
   "NPM_TOKEN":                                        ["a placeholder", "a placeholder", "a placeholder", "a placeholder"],
   "CLOUDFLARE_API_TOKEN":                             ["its step fails", "its step fails", "its step fails", "a placeholder"],

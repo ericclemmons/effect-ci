@@ -6,10 +6,7 @@ import { traceBinary } from "@effect-ci/ci/trace";
 import { asksAgain, goesOnUnasked, scenes } from "../domain/approvals/scenes.ts";
 import { askedAgain, played } from "../models/approvals/scenes.ts";
 
-for (const [name, scene] of Object.entries(scenes)) test(name, async () => {
-  const { asked, online, ends } = scene;
-  assert.deepEqual(await played(scene), { asked, online, ends });
-});
+for (const scene of scenes) test(scene.name, async () => assert.deepEqual(await played(scene), scene.happens));
 
 for (const [what, rows] of Object.entries({ "goes on unasked": goesOnUnasked, "asks again": asksAgain }))
   describe(`after a yes it ${what}`, { concurrency: 5, skip: !traceBinary() && "no tracer here" }, () => {

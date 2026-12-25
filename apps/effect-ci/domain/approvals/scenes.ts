@@ -6,112 +6,110 @@
 // ── One push that asks ──────────────────────────────────────────────────────
 
 type Happens =
+  | "the commit lands"
   | "yes" | "no"                 // somebody answers the question that is open
   | "something unclear"          // somebody answers "maybe"
-  | "an hour goes by"
+  | "an hour goes by" | "7 days go by"
   | "its machine is lost"        // the one that asked, with everything it had done
   | "a newer commit lands";
-type Scene = {
-  /** Which step asks what, one after the other. The last step then ships the app. */
-  readonly asks: Readonly<Record<string, ReadonlyArray<string>>>;
+type Then = `it asks: ${string}` | "the preview goes online" | "the app goes online" | "the preview is taken down" | "it is green" | "it is red";
+export type Scene = {
+  readonly name: string;
+  /** Which step asks what, in this order. The last one then ships the app. */
+  readonly asks: ReadonlyArray<readonly [step: string, question: string]>;
   /** Before it asks anything, it puts a preview online, and says how to take that down again. */
   readonly preview?: true;
-  /** In order. After the last one nobody says anything any more: a question waits for 7 days. */
-  readonly happens: ReadonlyArray<Happens>;
-  /** Every question somebody saw, in order. */
-  readonly asked: ReadonlyArray<string>;
-  /** What is online at the end. Something that went out twice is there twice. */
-  readonly online: ReadonlyArray<"the preview" | "the app">;
-  readonly ends: "green" | "red";
+  readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]>;
 };
 
-export const scenes: Readonly<Record<string, Scene>> = {
-  "A yes ships it": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["yes"],
-    asked: ["Ship it?"], online: ["the app"], ends: "green",
-  },
-  "A no ships nothing": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["no"],
-    asked: ["Ship it?"], online: [], ends: "red",
-  },
-  "Nobody answers: nothing ships": {
-    asks: { deploy: ["Ship it?"] },
-    happens: [],
-    asked: ["Ship it?"], online: [], ends: "red",
-  },
-  "A late yes counts like a quick one": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["an hour goes by", "yes"],
-    asked: ["Ship it?"], online: ["the app"], ends: "green",
-  },
-  "An unclear answer is no yes": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["something unclear"],
-    asked: ["Ship it?"], online: [], ends: "red",
-  },
-  "… and no no: the question still waits for a clear one": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["something unclear", "yes"],
-    asked: ["Ship it?"], online: ["the app"], ends: "green",
-  },
-  "Two questions: each is asked once": {
-    asks: { deploy: ["Ship it?", "Tell the customers?"] },
-    happens: ["yes", "yes"],
-    asked: ["Ship it?", "Tell the customers?"], online: ["the app"], ends: "green",
-  },
-  "A yes to the first question is none to the second": {
-    asks: { deploy: ["Ship it?", "Tell the customers?"] },
-    happens: ["yes", "no"],
-    asked: ["Ship it?", "Tell the customers?"], online: [], ends: "red",
-  },
-  "The same question twice is two questions": {
-    asks: { deploy: ["Ship to the next region?", "Ship to the next region?"] },
-    happens: ["yes", "no"],
-    asked: ["Ship to the next region?", "Ship to the next region?"], online: [], ends: "red",
-  },
-  "Two steps ask: each question gets its own answer": {
-    asks: { migrate: ["Change the database?"], deploy: ["Ship it?"] },
-    happens: ["yes", "yes"],
-    asked: ["Change the database?", "Ship it?"], online: ["the app"], ends: "green",
-  },
-  "… also when a question has the name of a step that got its yes": {
-    asks: { migrate: ["Change the database?"], deploy: ["Migrate?"] },
-    happens: ["yes", "no"],
-    asked: ["Change the database?", "Migrate?"], online: [], ends: "red",
-  },
-  "The machine that asked is lost: a yes to it ships nothing, and somebody is asked again": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["its machine is lost", "yes"],
-    asked: ["Ship it?", "Ship it?"], online: [], ends: "red",
-  },
-  "… and the new yes counts": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["its machine is lost", "yes", "yes"],
-    asked: ["Ship it?", "Ship it?"], online: ["the app"], ends: "green",
-  },
-  "Three machines lost in a row: it gives up, and nothing ships": {
-    asks: { deploy: ["Ship it?"] },
-    happens: ["its machine is lost", "yes", "its machine is lost", "yes", "its machine is lost", "yes"],
-    asked: ["Ship it?", "Ship it?", "Ship it?"], online: [], ends: "red",
-  },
-  "What went online before the question doesn't go out again after the yes": {
-    asks: { deploy: ["Ship it?"] }, preview: true,
-    happens: ["yes"],
-    asked: ["Ship it?"], online: ["the preview", "the app"], ends: "green",
-  },
-  "A no takes it down": {
-    asks: { deploy: ["Ship it?"] }, preview: true,
-    happens: ["no"],
-    asked: ["Ship it?"], online: [], ends: "red",
-  },
-  "… but never after a newer commit landed: what is online may be that one's": {
-    asks: { deploy: ["Ship it?"] }, preview: true,
-    happens: ["a newer commit lands", "no"],
-    asked: ["Ship it?"], online: ["the preview"], ends: "red",
-  },
-};
+export const scenes: ReadonlyArray<Scene> = [
+  { name: "A yes ships it", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "A no ships nothing", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["no", "it is red"],
+  ] },
+  { name: "Nobody answers: nothing ships", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["7 days go by", "it is red"],
+  ] },
+  { name: "A late yes counts like a quick one", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["an hour goes by"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "An unclear answer is no yes", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["something unclear"],
+    ["7 days go by", "it is red"],
+  ] },
+  { name: "… and no no: the question still waits for a clear one", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["something unclear"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "Two questions: each is asked once", asks: [["deploy", "Ship it?"], ["deploy", "Tell the customers?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["yes", "it asks: Tell the customers?"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "A yes to the first question is none to the second", asks: [["deploy", "Ship it?"], ["deploy", "Tell the customers?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["yes", "it asks: Tell the customers?"],
+    ["no", "it is red"],
+  ] },
+  { name: "The same question twice is two questions", asks: [["deploy", "Ship to the next region?"], ["deploy", "Ship to the next region?"]], happens: [
+    ["the commit lands", "it asks: Ship to the next region?"],
+    ["yes", "it asks: Ship to the next region?"],
+    ["no", "it is red"],
+  ] },
+  { name: "Two steps ask: each question gets its own answer", asks: [["migrate", "Change the database?"], ["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Change the database?"],
+    ["yes", "it asks: Ship it?"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "… also when a question has the name of a step that got its yes", asks: [["migrate", "Change the database?"], ["deploy", "Migrate?"]], happens: [
+    ["the commit lands", "it asks: Change the database?"],
+    ["yes", "it asks: Migrate?"],
+    ["no", "it is red"],
+  ] },
+  { name: "The machine that asked is lost: a yes to it ships nothing, and somebody is asked again", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["its machine is lost"],
+    ["yes", "it asks: Ship it?"],
+    ["7 days go by", "it is red"],
+  ] },
+  { name: "… and the new yes counts", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["its machine is lost"],
+    ["yes", "it asks: Ship it?"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "Three machines lost in a row: it gives up, and nothing ships", asks: [["deploy", "Ship it?"]], happens: [
+    ["the commit lands", "it asks: Ship it?"],
+    ["its machine is lost"],
+    ["yes", "it asks: Ship it?"],
+    ["its machine is lost"],
+    ["yes", "it asks: Ship it?"],
+    ["its machine is lost"],
+    ["yes", "it is red"],
+  ] },
+  { name: "What went online before the question doesn't go out again after the yes", asks: [["deploy", "Ship it?"]], preview: true, happens: [
+    ["the commit lands", "the preview goes online", "it asks: Ship it?"],
+    ["yes", "the app goes online", "it is green"],
+  ] },
+  { name: "A no takes it down", asks: [["deploy", "Ship it?"]], preview: true, happens: [
+    ["the commit lands", "the preview goes online", "it asks: Ship it?"],
+    ["no", "the preview is taken down", "it is red"],
+  ] },
+  { name: "… but never after a newer commit landed: what is online may be that one's", asks: [["deploy", "Ship it?"]], preview: true, happens: [
+    ["the commit lands", "the preview goes online", "it asks: Ship it?"],
+    ["a newer commit lands"],
+    ["no", "it is red"],
+  ] },
+];
 
 // ── After a yes: is somebody asked again? ───────────────────────────────────
 // A yes counts again only while nothing new would ship. The project asks "Ship it?", ships app.txt, and then runs a smoke test that

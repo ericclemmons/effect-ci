@@ -10,7 +10,7 @@ import { becomes, imagesAfter, liveSites, settingsAfter } from "../models/owners
 const play = async (before: ReadonlyArray<string>, who: domain.Who, wanted: { readonly setup?: domain.Setup; readonly teardown?: domain.Teardown }) =>
   assert.deepEqual(await becomes(before, who, wanted), { found: wanted, broken: [] }, who);
 
-for (const [name, { before, ...people }] of Object.entries(domain.scenes)) test(name, async () => {
+for (const { name, before, ...people } of domain.scenes) test(name, async () => {
   for (const [who, wanted] of Object.entries(people)) await play(before, who as domain.Who, wanted);
 });
 for (const thing of domain.onlyOne) test(`Bob has ${thing} by the name of her host: both stop, and name it`, () =>
@@ -33,10 +33,10 @@ test("the live sites of her host go only when it proves that they are its own, a
     assert.equal(host, false);
   }
 });
-for (const [name, updates] of Object.entries(domain.images)) test(`images: ${name}`, async () =>
+for (const { name, updates } of domain.images) test(`images: ${name}`, async () =>
   assert.deepEqual(await imagesAfter(updates), updates.map(({ has }) => [...has].sort())));
-for (const [name, typed] of Object.entries(domain.settings)) test(`settings: ${name}`, async () =>
-  assert.deepEqual(await settingsAfter(typed), typed.map(({ changes }) => changes)));
+for (const { name, commands } of domain.settings) test(`settings: ${name}`, async () =>
+  assert.deepEqual(await settingsAfter(commands), commands.map(({ changes }) => changes)));
 
 test("an older version of effect-ci never replaces a newer one, unless she says so", () => {
   const version = (text: string) => text === "not recorded" ? "" : text.replace(" and later commits", "+470d4fc7");

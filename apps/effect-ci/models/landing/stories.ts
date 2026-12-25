@@ -14,11 +14,13 @@ export type Step =
   | { readonly do: "fail step"; readonly at: number; readonly how: "before" | "after" }
   | { readonly do: "stop"; readonly pick: number };
 
+/** Storage over HTTP. world.ts gives each token the life that asked for it, so a dead process can't move a ref. */
+export const connect = (sim: Sim) => { globalThis.fetch = (async (_url: string, init: { headers: { authorization: string }; body: Uint8Array }) => sim.fetch(init)) as never; };
+
 export const play = async (steps: ReadonlyArray<Step>, tell?: (line: string) => void) => {
   const sim = new Sim(steps[0]?.do === "empty");
   let mine = sim.head, stale = sim.head, n = 0;
-  // world.ts gives each token the life that asked for it, so a dead process can't move a ref.
-  globalThis.fetch = (async (_url: string, init: { headers: { authorization: string }; body: Uint8Array }) => sim.fetch(init)) as never;
+  connect(sim);
   for (const step of steps) {
     if (step.do === "empty") tell?.("a new repository, without a main yet");
     else if (step.do === "push") {

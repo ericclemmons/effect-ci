@@ -1,6 +1,7 @@
 // Plays the scenes of ../../domain/shipping/scenes.ts on the host's real code, and says in the same words what came of it.
+import assert from "node:assert/strict";
 import { mock } from "node:test";
-import { type goingBack, whatRunsAgain, whenAdaIsStillDeploying, whenBobIsFirst, whoDeploys } from "../../domain/shipping/scenes.ts";
+import { type Scene, whatRunsAgain, whoDeploys } from "../../domain/shipping/scenes.ts";
 import { forcedRun, queueRef, remoteRunAllowed } from "../../src/artifacts-push.ts";
 import { ingestEvent, signature } from "../../src/event-ingest.ts";
 import { startScheduledRun } from "../../src/repository-schedule.ts";
@@ -14,102 +15,49 @@ const byHand = async (w: World, by: string) => {
   const forced = await forcedRun(new Request("https://host.example/runs", { method: "POST", body: JSON.stringify({ ref: w.ref, revision: w.idOf(by) }) }));
   return w.start(crypto.randomUUID(), await forced.json() as object);
 };
-const both = async () => {
-  const w = world();
-  w.commit("Ada", "v1"); w.commit("Bob", "v2");
-  await w.lands("Ada");
-  return w;
-};
 
-const aboutAda: Record<keyof typeof whenAdaIsStillDeploying, ReadonlyArray<string | undefined>> = {
-  "her run goes on": [undefined],
-  "nobody can tell whether her run goes on": cannotTell,
-  "nobody can tell at first, and then her run turns out to be stopped": cannotTell,
-  "somebody stopped her run": stopped,
-  "somebody stopped her run, but her deploy may still be at work": stopped,
-  "the answer of her deploy got lost": [undefined],
-  "her run goes on, and somebody stops his while it waits": [undefined],
-  "her run goes on, and Cid's commit lands too": [undefined],
-};
-export const adaIsStillDeploying = async (what: keyof typeof whenAdaIsStillDeploying, log: string[] = []) => {
-  const seen = new Set<string>();
-  for (const says of aboutAda[what]) {
-    const w = await both(), { happened, outside } = w;
-    outside.held.add("Ada deploy");
-    void w.mainRuns("Ada");
+const linesWhen = async ({ happens }: Scene, says: string, log: string[]) => {
+  const w = world(), { outside, happened, live } = w, told: string[][] = [], begun = new Map<string, { ended?: string }>(), said = new Set<string>();
+  const renamed = happens.some(([what]) => what.includes("something else")), late = happens.some(([what]) => what.startsWith("it turns out"));
+  w.commit("Ada", "v1"); w.commit("Bob", "v2"); w.commit("Cid", happens.some(([what]) => what.startsWith("Cid goes back")) ? "v1" : "v3");
+  for (const [what] of happens) {
+    const who = /Ada|Bob|Cid/.exec(what)![0], step = `${who} ${who === "Bob" && renamed ? "ship" : "deploy"}`, from = happened.length, was = live.length, now: string[] = [];
+    const begins = (run: Promise<{ readonly status: string } | undefined>) => { const it: { ended?: string } = {}; begun.set(who, it); outside.held.add(step); void run.then(end => { it.ended = end?.status ?? "not started"; }); };
+    if (what.includes("another version")) outside.version = "1.2.4";
+    if (what.includes("something else")) outside.deploy = "ship";
+    if (what.includes(" lands")) { await w.lands(who); if (!what.includes("slow")) begins(w.mainRuns(who)); }
+    else if (what.endsWith("gets to its deploy")) begins(w.mainRuns(who));
+    else if (what.endsWith("by hand")) begins(byHand(w, who));
+    else if (what.startsWith("somebody stops") || what.startsWith("nobody can tell")) {
+      outside.says.set(w.runOf(who), says);
+      if (what.includes("may still be at work")) outside.unstoppable.add(step);
+      // So that the time until the host asks again goes by at once.
+      if (late) mock.timers.enable({ apis: ["setTimeout"] });
+    } else if (what.startsWith("it turns out")) { outside.says.set(w.runOf(who), "terminated"); mock.timers.tick(5_000); await w.still(); mock.timers.reset(); }
+    else w.end(step, what.endsWith("passes") ? "passes" : what.endsWith("half way") ? "fails" : "loses its answer");
     await w.still();
-    await w.lands("Bob");
-    if (says) outside.says.set(w.runOf("Ada"), says);
-    if (what.includes("may still be at work")) outside.unstoppable.add("Ada deploy");
-    if (what.includes("got lost")) w.end("Ada deploy", "loses its answer");
-    if (what.includes("at first")) mock.timers.enable({ apis: ["setTimeout"] });
-    void w.mainRuns("Bob");
-    await w.still();
-    if (what.includes("at first")) {
-      outside.says.set(w.runOf("Ada"), "terminated");
-      mock.timers.tick(5_000);
-      await w.still();
-      mock.timers.reset();
+    // The next commit has a new host again, or the old name.
+    Object.assign(outside, { version: "1.2.3", deploy: "deploy" });
+    const did = (does: string) => happened.slice(from).flatMap(line => { const by = new RegExp(`^(\\w+) (?:deploy|ship) ${does}$`).exec(line)?.[1]; return by ? [`${by}'s deploy ${does}`] : []; });
+    now.push(...did("is stopped"), ...live.slice(was).map(version => `${version} is live`), ...did("starts"));
+    for (const [by, { ended }] of begun) {
+      if (happened.some(line => line === `${by} deploy starts` || line === `${by} ship starts`)) continue;
+      const how = !ended ? "waits" : ended === "passed" || ended === "not started" ? "isn't needed" : "never starts", line = `${by}'s deploy ${how}`;
+      if (how === "never starts" && happened.includes(`${by} announce starts`)) now.push(`${by} announces it all the same`);
+      if (!said.has(line)) now.push(line);
+      said.add(line);
     }
-    if (what.includes("stops his")) outside.says.set(w.runOf("Bob"), "terminated");
-    if (what.includes("Cid's")) {
-      outside.held.add("Bob deploy");
-      w.commit("Cid", "v3");
-      await w.lands("Cid");
-      void w.mainRuns("Cid");
-      await w.still();
-    }
-    const waited = !happened.includes("Bob deploy starts");
-    for (const by of ["Ada", "Bob"]) { w.end(`${by} deploy`); await w.still(); }
-    log.push(...await w.log());
-    const deploys = happened.filter(line => line.includes(" deploy ")).join(", ");
-    seen.add(deploys === "Ada deploy starts, Ada deploy passes" && w.live.join() === "v1" ? "his never starts"
-      : deploys === ["Ada", "Bob", "Cid"].map(by => `${by} deploy starts, ${by} deploy passes`).join(", ") ? "his waits until hers has ended, and Cid's until his has"
-      : w.live.at(-1) !== "v2" ? `${w.live.at(-1)} is live`
-      : waited && deploys === "Ada deploy starts, Ada deploy passes, Bob deploy starts, Bob deploy passes" ? "his waits until hers has ended"
-      : !waited && deploys === "Ada deploy starts, Ada deploy is stopped, Bob deploy starts, Bob deploy passes" ? "hers is stopped, then his starts" : deploys);
+    told.push([what, ...now]);
   }
-  return [...seen].join("; or: ");
+  log.push(...await w.log());
+  return told;
 };
-
-export const bobIsFirst = async (what: keyof typeof whenBobIsFirst) => {
-  const w = await both(), atWork = what.includes("is at work");
-  await w.lands("Bob");
-  if (atWork) w.outside.held.add("Bob deploy");
-  const bob = w.mainRuns("Bob");
-  await (atWork ? w.still() : bob);
-  const ada = what.includes("by hand") ? byHand(w, "Ada") : w.mainRuns("Ada");
-  await w.still();
-  if (atWork) w.end("Bob deploy", what.includes("fails") ? "fails" : "passes");
-  // A deploy that fails is no replaced one, whatever code it ends with.
-  if ((await bob)!.status !== (what.includes("fails") ? "failed" : "passed")) return `his run ${(await bob)!.status}`;
-  const { status, replacedBy } = (await ada)!, hers = w.happened.filter(line => /Ada (deploy|announce) starts/.test(line)).length;
-  return status === "replaced" && replacedBy!.commit === w.idOf("Bob") && !hers && w.live.join() === "v2" ? "his replaces hers: it never starts, and nothing after it runs"
-    : status === "passed" && hers === 2 && w.live.length === 2 && w.live.at(-1) === "v1" ? "hers starts after his" : `${status}: ${w.happened.join(", ")}`;
-};
-
-/** What is live in the end. */
-export const goesBack = async (bobs: (typeof goingBack)[number]) => {
-  const w = await both(), waits = bobs === "its deploy is still at work";
-  const ends = bobs.includes("failed") ? "fails" : bobs.includes("lost") ? "loses its answer" : undefined;
-  w.commit("Cid", "v1");
-  await w.mainRuns("Ada");
-  await w.lands("Bob");
-  if (bobs.includes("another version")) w.outside.version = "1.2.4";
-  if (bobs.includes("another name")) w.outside.deploy = "ship";
-  if (waits || ends) w.outside.held.add("Bob deploy");
-  if (!/after Cid's|never/.test(bobs)) void w.mainRuns("Bob");
-  await w.still();
-  if (ends) w.end("Bob deploy", ends);
-  await w.still();
-  Object.assign(w.outside, { version: "1.2.3", deploy: "deploy" });
-  await w.lands("Cid");
-  const cid = w.mainRuns("Cid");
-  await w.still();
-  if (waits) w.end("Bob deploy");
-  await cid;
-  if (bobs === "it comes after Cid's") await w.mainRuns("Bob");
-  return w.live.at(-1);
+/** What an outsider sees after each line. When the platform can say a thing in several ways, each of them has to come out the same. */
+export const played = async (scene: Scene, log: string[] = []) => {
+  const lines = scene.happens.map(([what]) => what), ways = lines.some(what => what.startsWith("nobody can tell")) ? cannotTell : stopped, all = new Map<string, string[][]>();
+  for (const says of ways) { const told = await linesWhen(scene, says, log); all.set(JSON.stringify(told), told); }
+  assert.equal(all.size, 1, `it depends on how the platform says it: ${[...all.keys()].join("\n")}`);
+  return [...all.values()][0]!;
 };
 
 export const runsAgain = async (what: keyof typeof whatRunsAgain): Promise<ReadonlyArray<string>> => {
