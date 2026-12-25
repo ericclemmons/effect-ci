@@ -18,7 +18,8 @@ type Happens =
   | "nobody can tell whether Ada's run goes on" | "it turns out that Ada's run was stopped"
   | "somebody starts Ada's commit again by hand"
   | "Bob's commit lands, on another version of Effect CI" | "Bob's commit lands, and calls its deploy step something else";
-type Then = `${Who}'s deploy ${"starts" | "waits" | "is stopped" | "never starts" | "isn't needed"}` | `${"" | "half of "}v${1 | 2 | 3} is live`;
+type Then = `${Who}'s deploy ${"starts" | "waits" | "is stopped" | "never starts" | "isn't needed"}` | `${"" | "half of "}v${1 | 2 | 3} is live`
+  | `${Who}'s commit shows as ${"failed" | `replaced by ${Who}'s`}`;
 export type Scene = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]> };
 
 export const scenes: ReadonlyArray<Scene> = [
@@ -66,7 +67,7 @@ export const scenes: ReadonlyArray<Scene> = [
   ] },
   { name: "The answer of a deploy gets lost: it is stopped, and the next one starts", happens: [
     ["Ada's commit lands", "Ada's deploy starts"],
-    ["the answer of Ada's deploy gets lost", "Ada's deploy is stopped", "half of v1 is live"],
+    ["the answer of Ada's deploy gets lost", "Ada's deploy is stopped", "half of v1 is live", "Ada's commit shows as failed"],
     ["Bob's commit lands", "Bob's deploy starts"],
     ["Bob's deploy passes", "v2 is live"],
   ] },
@@ -82,19 +83,19 @@ export const scenes: ReadonlyArray<Scene> = [
     ["Ada's commit lands, and its run is slow"],
     ["Bob's commit lands", "Bob's deploy starts"],
     ["Bob's deploy passes", "v2 is live"],
-    ["Ada's run gets to its deploy", "Ada's deploy never starts"],
+    ["Ada's run gets to its deploy", "Ada's deploy never starts", "Ada's commit shows as replaced by Bob's"],
   ] },
   { name: "… also when the newer deploy is still at work", happens: [
     ["Ada's commit lands, and its run is slow"],
     ["Bob's commit lands", "Bob's deploy starts"],
     ["Ada's run gets to its deploy", "Ada's deploy waits"],
-    ["Bob's deploy passes", "v2 is live", "Ada's deploy never starts"],
+    ["Bob's deploy passes", "v2 is live", "Ada's deploy never starts", "Ada's commit shows as replaced by Bob's"],
   ] },
   { name: "… but when the newer deploy fails, the older one still goes out", happens: [
     ["Ada's commit lands, and its run is slow"],
     ["Bob's commit lands", "Bob's deploy starts"],
     ["Ada's run gets to its deploy", "Ada's deploy waits"],
-    ["Bob's deploy fails half way", "half of v2 is live", "Ada's deploy starts"],
+    ["Bob's deploy fails half way", "half of v2 is live", "Ada's deploy starts", "Bob's commit shows as failed"],
     ["Ada's deploy passes", "v1 is live"],
   ] },
   { name: "… and so it does when somebody starts it by hand", happens: [
@@ -118,7 +119,7 @@ export const scenes: ReadonlyArray<Scene> = [
     ["Ada's commit lands", "Ada's deploy starts"],
     ["Ada's deploy passes", "v1 is live"],
     ["Bob's commit lands", "Bob's deploy starts"],
-    ["Bob's deploy fails half way", "half of v2 is live"],
+    ["Bob's deploy fails half way", "half of v2 is live", "Bob's commit shows as failed"],
     ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
     ["Cid's deploy passes", "v1 is live"],
   ] },
@@ -126,7 +127,7 @@ export const scenes: ReadonlyArray<Scene> = [
     ["Ada's commit lands", "Ada's deploy starts"],
     ["Ada's deploy passes", "v1 is live"],
     ["Bob's commit lands", "Bob's deploy starts"],
-    ["the answer of Bob's deploy gets lost", "Bob's deploy is stopped", "half of v2 is live"],
+    ["the answer of Bob's deploy gets lost", "Bob's deploy is stopped", "half of v2 is live", "Bob's commit shows as failed"],
     ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
     ["Cid's deploy passes", "v1 is live"],
   ] },
@@ -143,7 +144,7 @@ export const scenes: ReadonlyArray<Scene> = [
     ["Ada's deploy passes", "v1 is live"],
     ["Bob's commit lands, and its run is slow"],
     ["Cid goes back to v1, and that lands", "Cid's deploy isn't needed"],
-    ["Bob's run gets to its deploy", "Bob's deploy never starts"],
+    ["Bob's run gets to its deploy", "Bob's deploy never starts", "Bob's commit shows as replaced by Cid's"],
   ] },
   { name: "… or it went out on another version of Effect CI", happens: [
     ["Ada's commit lands", "Ada's deploy starts"],

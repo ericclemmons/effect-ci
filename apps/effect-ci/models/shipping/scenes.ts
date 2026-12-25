@@ -8,6 +8,8 @@ import { startScheduledRun } from "../../src/repository-schedule.ts";
 import { world } from "./world.ts";
 
 type World = ReturnType<typeof world>;
+/** How a commit's run ended, and which commit replaced it. */
+type Ended = { ended?: string; by?: string | undefined };
 /** What the platform says of a run that somebody stopped, and when it can't tell. */
 const stopped = ["terminated", "throws (instance.not_found) Instance does not exist"];
 const cannotTell = ["throws Network connection lost.", "throws Durable Object reset because its code was updated.", "unknown"];
@@ -17,12 +19,12 @@ const byHand = async (w: World, by: string) => {
 };
 
 const linesWhen = async ({ happens }: Scene, says: string, log: string[]) => {
-  const w = world(), { outside, happened, live } = w, told: string[][] = [], begun = new Map<string, { ended?: string }>(), said = new Set<string>();
+  const w = world(), { outside, happened, live } = w, told: string[][] = [], begun = new Map<string, Ended>(), said = new Set<string>();
   const renamed = happens.some(([what]) => what.includes("something else")), late = happens.some(([what]) => what.startsWith("it turns out"));
   w.commit("Ada", "v1"); w.commit("Bob", "v2"); w.commit("Cid", happens.some(([what]) => what.startsWith("Cid goes back")) ? "v1" : "v3");
   for (const [what] of happens) {
-    const who = /Ada|Bob|Cid/.exec(what)![0], step = `${who} ${who === "Bob" && renamed ? "ship" : "deploy"}`, from = happened.length, was = live.length, now: string[] = [];
-    const begins = (run: Promise<{ readonly status: string } | undefined>) => { const it: { ended?: string } = {}; begun.set(who, it); outside.held.add(step); void run.then(end => { it.ended = end?.status ?? "not started"; }); };
+    const who = /Ada|Bob|Cid/.exec(what)![0], step = `${who} ${who === "Bob" && renamed ? "ship" : "deploy"}`, from = happened.length, was = live.length, now: string[] = [], ends: string[] = [];
+    const begins = (run: Promise<{ readonly status: string; readonly replacedBy?: { readonly commit: string } } | undefined>) => { const it: Ended = {}; begun.set(who, it); outside.held.add(step); void run.then(end => { it.ended = end?.status ?? "not started"; it.by = end?.replacedBy?.commit; }); };
     if (what.includes("another version")) outside.version = "1.2.4";
     if (what.includes("something else")) outside.deploy = "ship";
     if (what.includes(" lands")) { await w.lands(who); if (!what.includes("slow")) begins(w.mainRuns(who)); }
@@ -40,14 +42,18 @@ const linesWhen = async ({ happens }: Scene, says: string, log: string[]) => {
     Object.assign(outside, { version: "1.2.3", deploy: "deploy" });
     const did = (does: string) => happened.slice(from).flatMap(line => { const by = new RegExp(`^(\\w+) (?:deploy|ship) ${does}$`).exec(line)?.[1]; return by ? [`${by}'s deploy ${does}`] : []; });
     now.push(...did("is stopped"), ...live.slice(was).map(version => `${version} is live`), ...did("starts"));
-    for (const [by, { ended }] of begun) {
+    for (const [by, { ended, by: replacer }] of begun) {
+      const shows = ended === "failed" ? "failed" : ended === "replaced" ? `replaced by ${["Ada", "Bob", "Cid"].find(other => w.idOf(other) === replacer)}'s` : undefined;
+      const seen = `${by}'s commit shows as ${shows}`;
+      // How a run shows that somebody stopped is not this area's.
+      if (shows && !outside.says.has(w.runOf(by)) && !said.has(seen)) { ends.push(seen); said.add(seen); }
       if (happened.some(line => line === `${by} deploy starts` || line === `${by} ship starts`)) continue;
       const how = !ended ? "waits" : ended === "passed" || ended === "not started" ? "isn't needed" : "never starts", line = `${by}'s deploy ${how}`;
       if (how === "never starts" && happened.includes(`${by} announce starts`)) now.push(`${by} announces it all the same`);
       if (!said.has(line)) now.push(line);
       said.add(line);
     }
-    told.push([what, ...now]);
+    told.push([what, ...now, ...ends]);
   }
   log.push(...await w.log());
   return told;
