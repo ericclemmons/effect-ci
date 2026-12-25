@@ -288,36 +288,30 @@ $ EFFECT_CI_EVENT=push effect-ci run
 `Effect.void` skips an event from inside its handler, as `FlagChanged` does when
 a flag is turned off.
 
-### Signed local checks
+### Trusted checks
 
-`CI.signed` signs a pass on your machine, with your SSH key. `CI.trust` says whose signature the host takes instead of
-running the step:
+`CI.trusted` lets a check's pass count from another machine. `ci run` signs it with your SSH key, and the host doesn't run it again:
 
-```ts
-const people = CI.trust({ sam: "ssh-ed25519 AAAA…" }) // ~/.ssh/id_ed25519.pub
+[`.agents/ci.ts`](../../examples/node-npm/.agents/ci/trusted.ts#symbol=lint "source {5}")
 
-test.pipe(Effect.provide([CI.signed, people]))                                                // one check
-CI.all([lint, test]).pipe(Effect.provide([CI.signed, people]))                                // a group
-export default CI.on(["Push", "MergeQueue"], checks).pipe(CI.provide(CI.signed, people))      // a whole push
-```
+`people` is `{ name: public key }`, from each one's `~/.ssh/id_ed25519.pub`.
 
 ```
 $ ci run && git push
-Signed lint, test: ci.example.com has it, for exactly these files.
+Signed lint: ci.example.com has it, for exactly these files.
 remote: effect-ci: ⚡ lint: reused: signed by sam on darwin-arm64
-remote: effect-ci: ⚡ test: reused: signed by sam on darwin-arm64
+remote: effect-ci: ✓ test: ran, src/index.js changed
 remote: effect-ci: ✓ build: ran, src/index.js changed
 ```
 
 A signature is a person's word. It proves that someone with the key said the check passed on these files. It doesn't
 prove that the check ran, or that it passes on the host's Linux.
 
+- TypeScript refuses it on a step with a secret or `CI.env`, an approval, `CI.always`, `CI.when` or a rollback, and on one that returns something.
+  The plan refuses all of those too, and a step that another one uses or that keeps artifacts.
+- That its command changes nothing outside is your word: a deploy without a secret or a rollback looks like a check.
 - The `ci.ts` that `main` is at decides whose signature counts, never the one being pushed.
-- One changed file, and the host runs the check.
-- A step that is given a secret, asks for approval, always runs (`CI.always`) or runs on some events only (`CI.when`) is never signed or trusted.
-- Both are off unless `ci.ts` says them. Only ed25519 keys count.
-
-[Every line, in an npm project](../../examples/node-npm/.agents/ci/signed.ts).
+- One changed file, and the host runs the check. Only ed25519 keys count.
 
 ## Nightly runs
 

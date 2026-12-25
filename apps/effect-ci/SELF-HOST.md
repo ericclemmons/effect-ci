@@ -574,7 +574,7 @@ ships that commit again.
 
 Only the host's own runs are in its record. `effect-ci run` on a developer's or
 agent's machine makes the host skip a check only where `main`'s `ci.ts` names that
-person's key ([`CI.trust`](../../packages/ci/WORKFLOW.md#signed-local-checks)). Then whoever holds the key can
+person's key ([`CI.trusted`](../../packages/ci/WORKFLOW.md#trusted-checks)). Then whoever holds the key can
 sign a pass that never ran, for exactly the files they sign.
 
 Reads inside `node_modules` are not compared file by file. The lockfile's digest and
