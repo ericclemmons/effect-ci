@@ -21,8 +21,6 @@ const groups = ["API Tokens Write", "Workers Scripts Write", "Workers Containers
 const cloudflare = (live: any): typeof fetch => async input => {
   const { hostname, pathname } = new URL(input instanceof Request ? input.url : input);
   if (hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: pathname.split("/").pop() });
-  if (live === "unreadable" && pathname.startsWith(`${account}/workers`)) return new Response("{}", { status: 500 });
-  if (process.env.SETUP_WEAK_LOGIN && pathname === `${account}/tokens`) return new Response("{}", { status: 403 });
   const result = ({
     "/client/v4/user": { id: "1".repeat(32), email: "login@example.invalid" }, "/client/v4/user/tokens": [], [`${account}/tokens`]: [],
     "/client/v4/user/tokens/permission_groups": groups, [`${account}/tokens/permission_groups`]: groups, [`${account}/r2/buckets`]: { buckets: [] },
@@ -40,10 +38,7 @@ const deployed = async (live: any) => {
   // `SETUP_VERSION`: a packaged CLI of that version (`ci setup`). Without it, this checkout (`deploy host`).
   const { SETUP_VERSION } = process.env;
   const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SETUP_VERSION } as const : { kind: "source", app } as const;
-  await prepareDeployment({ host: true, source,
-    budget: process.env.SETUP_BUDGET === "off" ? "off" : Number(process.env.SETUP_BUDGET) || undefined });
-  // `SETUP_RUNS=1`: one is in progress.
-  process.env.EFFECT_CI_RUNS_IN_PROGRESS = process.env.SETUP_RUNS ?? "0";
+  await prepareDeployment({ host: true, source });
   const stack = await Effect.runPromise(hostStack(source).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped));
   const resources = stack.resources as Record<string, any>;
@@ -54,7 +49,6 @@ const deployed = async (live: any) => {
   const images = Object.fromEntries(Object.entries(resources).filter(([id]) => id.startsWith("image-")).map(([id, { Props }]) =>
     [id, Props.image ?? `registry.cloudflare.com/${"0".repeat(32)}/effectci-${id}-effect-ci-abcdefgh@sha256:${createHash("sha256").update(`${env.EFFECT_CI_IMAGES} ${id}`).digest("hex")}`]));
   return JSON.parse(JSON.stringify({
-    images, built: Object.keys(images).filter(id => resources[id].Props.dockerfile).sort(),
     settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email?.email ?? (rule.cloudflareAccountMember.accountId === "0".repeat(32) ? "members" : "others")),
       image: resources.workspace.Props.image ?? "default", tokens: Object.keys(resources).filter(id => /^(TokenIssuer|DeployToken|ContainersToken)$/.test(id)).sort() },
     live: {
@@ -69,24 +63,22 @@ const deployed = async (live: any) => {
   }));
 };
 
-export interface Setup { readonly status: 0 | 1; readonly stderr: string; readonly settings: Record<string, any>; readonly live: any;
-  readonly images: Record<string, string>; readonly built: ReadonlyArray<string> }
+export interface Setup { readonly status: 0 | 1; readonly stderr: string; readonly settings: Record<string, any>; readonly live: any }
 
-/** `ci setup` with only these variables (its flags set the same ones), on the host an earlier one left.
- * `SETUP_PROJECT`: the repository it runs in. */
+/** `ci setup` with only these variables (its flags set the same ones), on the host an earlier one left. */
 export const setup = async (variables: Readonly<Record<string, string>>, live?: unknown): Promise<Setup> => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-kept-")), env = { ...process.env }, cwd = process.cwd(), { fetch } = globalThis, { write } = process.stderr;
   let stderr = "";
   const use = (variables: NodeJS.ProcessEnv) => { for (const name of Object.keys(process.env)) delete process.env[name]; Object.assign(process.env, variables); };
   try {
-    use({ PATH: env.PATH, HOME: env.HOME, ...variables, ALCHEMY_DIR: directory, ALCHEMY_STATE_PASSPHRASE: "fixture-only", CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) });
-    process.chdir(variables.SETUP_PROJECT ?? root);
+    use({ PATH: env.PATH, HOME: directory, ...variables, ALCHEMY_DIR: directory, ALCHEMY_STATE_PASSPHRASE: "fixture-only", CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) });
+    process.chdir(root);
     globalThis.fetch = cloudflare(live);
     process.stderr.write = ((text: string | Uint8Array) => { stderr += typeof text === "string" ? text : Buffer.from(text).toString(); return true; }) as typeof write;
     const result = await deployed(live);
     return { status: 0, stderr, ...result };
   } catch (error) {
-    return { status: 1, stderr: `${stderr}${inspect(error)}\n`, settings: {}, live: undefined, images: {}, built: [] };
+    return { status: 1, stderr: `${stderr}${inspect(error)}\n`, settings: {}, live: undefined };
   } finally {
     process.stderr.write = write; globalThis.fetch = fetch; process.chdir(cwd); use(env);
     rmSync(directory, { recursive: true, force: true });

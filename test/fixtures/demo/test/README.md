@@ -149,16 +149,6 @@ It was **not remotely redispatched** for a prettier result. Both original and
 fixed fixture histories are retained; never merge its deliberate failing package
 script into the normal demo or replay the consumed public incident for evidence.
 
-Read-only native regression (ordinary CI skips):
-
-```sh
-LIVE_NATIVE_COMMAND_DIAGNOSTICS=1 CF_BIN=path/to/installed/cf node --test apps/effect-ci/src/live-command-diagnostics.test.ts
-```
-
-An optional `LIVE_NATIVE_COMMAND_CLI_RECEIPT` points to the private original CLI
-receipt for equality against independent full native output. The unsigned receipt
-is supporting evidence, not reusable trust. The test does not hit a failing URL,
-dispatch, execute, publish, approve, spend or write anything remotely.
 
 ```sh
 node --test packages/ci/src/command-diagnostics.test.ts packages/cli/src/remote-diagnostics.test.ts

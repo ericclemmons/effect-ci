@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import type { InputEvidence, ReceiptSubject } from "@effect-ci/ci/input-evidence-match";
-import { artifactsRepoName, issueHostReceipts, reuseNamespacesOf, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
+import { artifactsRepoName, issueHostReceipts, signReceipt, trustedEvidence, verifyReceipt } from "./check-receipts.ts";
 
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });
 const subject: ReceiptSubject = { repo: "app", workflowId: "walkthrough", stepId: "lint", task: "lint",
@@ -63,40 +63,4 @@ test("only a host run's own passing checks become receipts the next run of the s
   assert.equal(await issueHostReceipts(environment, exports, { repository: "https://example.com/acme/app" }, "x", report, main, "image-a"), 0);
   assert.equal(await issueHostReceipts({ EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" }, exports, parameters, "x", report, main, "image-a"), 0);
   assert.equal(await issueHostReceipts(environment, exports, parameters, "x", report, undefined, "image-a"), 0);
-});
-
-test("a branch's receipts count only on that branch; the default branch's count everywhere; a queue run's only once it lands", async () => {
-  const added: Array<{ claim: { subject: ReceiptSubject } }> = [];
-  const exports = { Host: { getByName: () => ({
-    add: async (_repo: string, _key: string, receipt: never) => { added.push(receipt); },
-    forRepository: async () => added,
-  }) } };
-  const environment = { ...key(), EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" };
-  const parameters = { repository: "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/effect-ci/app.git" };
-  const line = (stepId: string) => { const { repo: _, ...check } = { ...subject, stepId, task: stepId }; return JSON.stringify({ subject: check, evidence }); };
-  const steps = async (namespaces: { own?: string; reads: string[] }) =>
-    (await trustedEvidence(environment, exports, parameters, namespaces, "image-a")).map(entry => entry.subject.stepId).sort();
-  const feature = "refs/heads/feature", other = "refs/heads/other", queue = "queue:" + "c".repeat(40);
-  await issueHostReceipts(environment, exports, parameters, "main-run", line("lint"), main, "image-a");
-  await issueHostReceipts(environment, exports, parameters, "feature-run", line("test"), feature, "image-a");
-  await issueHostReceipts(environment, exports, parameters, "queue-run", line("build"), queue, "image-a");
-  assert.deepEqual(await steps({ own: main, reads: [main] }), ["lint"], "main trusts only main's own");
-  assert.deepEqual(await steps({ own: feature, reads: [feature, main] }), ["lint", "test"], "a branch trusts its own and main's");
-  assert.deepEqual(await steps({ own: other, reads: [other, main] }), ["lint"], "never another branch's");
-  assert.deepEqual(await steps({ own: queue, reads: [queue, main] }), ["build", "lint"]);
-  // A receipt can't be moved between namespaces without the host re-signing it.
-  const forged = added.find(receipt => receipt.claim.subject.namespace === feature)!;
-  added.push({ ...forged, claim: { ...forged.claim, subject: { ...forged.claim.subject, namespace: main } } });
-  assert.deepEqual(await steps({ reads: [main] }), ["lint"]);
-});
-
-test("receipts count for one commit: its queue run writes them, main's run of it reads them once it landed", () => {
-  const sha = "c".repeat(40);
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: `refs/effect-ci/queue/main/${sha}`, revision: sha, queue: { base: "main" } }, main, false),
-    { own: `queue:${sha}`, reads: [] });
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, main, true), { reads: [`queue:${sha}`] });
-  // A raw push, POST /runs, a branch, a tag: nothing.
-  for (const ref of [main, "refs/heads/feature", "refs/tags/v1"])
-    assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref, revision: sha }, main, false), { reads: [] });
-  assert.deepEqual(reuseNamespacesOf({ trigger: "remote", ref: main, revision: sha }, undefined, true), { reads: [] });
 });

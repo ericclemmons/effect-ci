@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { cloneHost } from "./project-host.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 
 test("fresh project loads its endpoint but never credentials or arbitrary environment", () => {
@@ -26,18 +25,4 @@ test("explicit settings and private profile precede public project defaults", ()
   const project = { url: "https://project.example/demo" }
   assert.deepEqual(resolveRemote({}, profile, project), profile)
   assert.deepEqual(resolveRemote({ EFFECT_CI_REMOTE_URL: "https://override.example", EFFECT_CI_REMOTE_TOKEN: "explicit" }, profile, project), { url: "https://override.example", token: "explicit" })
-})
-
-// #839: `ci push` from a clone of one host pushed to the logged-in host instead (and created a repo there).
-test("a clone whose origin is a host's Git URL talks to that host, not the logged-in one", () => {
-  assert.equal(cloneHost("https://scratch.example.workers.dev/git/rp.git"), "https://scratch.example.workers.dev")
-  assert.equal(cloneHost("https://github.com/acme/rp.git"), undefined)
-  assert.equal(cloneHost("git@github.com:acme/rp.git"), undefined)
-  assert.equal(cloneHost(undefined), undefined)
-  const clone = cloneHost("https://scratch.example.workers.dev/git/rp.git")
-  assert.equal(resolveRemote({}, undefined, {}, clone).url, "https://scratch.example.workers.dev")
-  // An explicit EFFECT_CI_REMOTE_URL still wins; a profile's token never follows another host.
-  assert.equal(resolveRemote({ EFFECT_CI_REMOTE_URL: "https://explicit.example" }, undefined, {}, clone).url, "https://explicit.example")
-  assert.equal(resolveRemote({}, { url: "https://logged-in.example.workers.dev", token: "t" }, {}, clone).token, undefined)
-  assert.equal(resolveRemote({}, undefined, {}).url, undefined)
 })

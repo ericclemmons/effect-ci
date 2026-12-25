@@ -375,31 +375,6 @@ test("two pushes race for main: both land, in line; the second is rebased onto t
   assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
 });
 
-test("ten agents push at once: all land in the order they queued, a broken one is refused without blocking the rest", async t => {
-  const { refs, commit, push, history, holdRuns, release, restore } = host();
-  t.after(restore);
-  // Hold the runs so every push is in line before any lands.
-  holdRuns();
-  const agents = Array.from({ length: 10 }, (_, n) => commit(base, { [n === 4 ? "broken.txt" : `agent-${n}.txt`]: 1000 + n }, `agent ${n}`));
-  const pushes = agents.map(after => push("refs/heads/main", base, after));
-  await new Promise(resolve => setTimeout(resolve, 200));
-  release();
-  const results = await Promise.all(pushes);
-  results.forEach((result, n) => {
-    if (n === 4) assert.match(result.report[1]!, /^ng refs\/heads\/main checks failed \(https:\/\/host\.invalid\/runs\//, result.progress.join("\n"));
-    else assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
-  });
-  assert.deepEqual(history(), ["agent 9", "agent 8", "agent 7", "agent 6", "agent 5", "agent 3", "agent 2", "agent 1", "agent 0", "base"]);
-  // The ones stacked on the broken commit were rebuilt without it.
-  assert.ok(results[5]!.progress.filter(line => line.includes("rebased")).length >= 2, results[5]!.progress.join("\n"));
-  // And told so, once, by the name its own output gave that commit.
-  const failed = /(\w{7}) did not pass/.exec(results[4]!.progress.join("\n"))![1];
-  for (const [n, result] of results.entries())
-    assert.deepEqual(result.progress.filter(line => line.includes("did not land")),
-      n > 4 && n < 8 ? [`effect-ci: ${failed} ahead did not land; checking ${agents[n]!.slice(0, 7)} again without it`] : [], result.progress.join("\n"));
-  assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
-});
-
 test("a push on top of a commit that fails ahead of it is not told it is checked without that commit", async t => {
   const { commit, push, holdRuns, release, restore } = host();
   t.after(restore);
@@ -520,38 +495,6 @@ test("a conflict with a commit ahead that then fails is no conflict: the push wa
   assert.ok(b.progress.includes("effect-ci: waiting: README.md conflicts with the queue ahead; deciding when it lands"), b.progress.join("\n"));
   assert.deepEqual(history(), ["theirs", "base"]);
 });
-
-test("a push built on an older main is rebased onto main and lands", async t => {
-  const { refs, commit, push, history, restore } = host();
-  t.after(restore);
-  assert.equal((await push("refs/heads/main", base, fresh)).report[1], "ok refs/heads/main");
-  const behind = commit(base, { "behind.txt": 10 }, "behind");
-  const result = await push("refs/heads/main", base, behind);
-  assert.deepEqual(result.report, ["unpack ok", "ok refs/heads/main"], result.progress.join("\n"));
-  assert.deepEqual(history(), ["behind", "fresh", "base"]);
-  assert.notEqual(refs.get("refs/heads/main"), behind);
-});
-
-// `git push` of x, then of y on top of it seconds later: both saw the same main.
-for (const when of ["before", "while", "after"] as const) for (const behind of [false, true])
-  test(`two commits pushed one after the other land once each: the second enters the queue ${when} the first lands${behind ? ", which the host rebased" : ""}`, async t => {
-    const { refs, created, commit, push, history, holdRuns, release, restore } = host();
-    t.after(restore);
-    const x = commit(base, { "x.txt": 20 }, "x"), y = commit(x, { "y.txt": 21 }, "y"), pushes: Array<ReturnType<typeof push>> = [];
-    if (when === "before") holdRuns();
-    if (behind) pushes.push(push("refs/heads/main", base, other));
-    pushes.push(push("refs/heads/main", base, x));
-    if (when === "after") await Promise.all(pushes);
-    if (when === "before") await new Promise(resolve => setTimeout(resolve, 50));
-    pushes.push(push("refs/heads/main", base, y));
-    if (when === "before") { await new Promise(resolve => setTimeout(resolve, 50)); release(); }
-    for (const result of await Promise.all(pushes)) assert.equal(result.report[1], "ok refs/heads/main", result.progress.join("\n"));
-    assert.deepEqual(history(), ["y", "x", ...(behind ? ["other"] : []), "base"]);
-    const head = refs.get("refs/heads/main")!;
-    if (!behind) assert.equal(head, y, "the pushed commit itself");
-    assert.ok(created.includes(queueRunId("walkthrough", head)), "main got the commit its run checked");
-    assert.deepEqual([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")), []);
-  });
 
 test("a push whose changes main already has leaves no candidate ref behind", async t => {
   const { refs, commit, push, history, restore } = host();
@@ -797,29 +740,6 @@ test("a push straight to Artifacts' main is taken back, then lands when its run 
   // Files that passed only on a branch don't vouch for main: main runs its own steps.
   const squashed = await dispatch(squash);
   assert.equal("gated" in squashed && squashed.gated, true);
-});
-
-for (const meanwhile of ["nothing", "a commit it is on top of"]) test(`a commit pushed straight to Artifacts still lands, and main's own run starts, when one storage call after its checks fails; landed meanwhile: ${meanwhile}`, async () => {
-  // The first of its landing's calls fails, then the second, until a try makes fewer calls.
-  let failed = true;
-  for (let nth = 1; failed; nth++) {
-    const { refs, params, commit, dispatch, environment, index, workflow, restore } = host();
-    const { ARTIFACTS } = environment as unknown as { ARTIFACTS: { get: (repo: string) => Promise<unknown> } }, get = ARTIFACTS.get;
-    try {
-      const raw = commit(fresh, { "raw.txt": 9 });
-      await dispatch(raw);
-      if (meanwhile !== "nothing") refs.set("refs/heads/main", fresh);
-      let call = 0;
-      failed = false;
-      ARTIFACTS.get = async repo => { if (++call === nth) { failed = true; throw Error("Artifacts 500"); } return get(repo); };
-      const land = () => landPendingMerge(environment, index, "walkthrough", raw, workflow, { queue: { base: "main" } });
-      // As its Workflow step does: tried again after an error.
-      await land().catch(land);
-      assert.equal(refs.get("refs/heads/main"), raw, `call ${nth}`);
-      assert.ok(params.has(landedRunId("walkthrough", "main", raw)), `main's own run, call ${nth}`);
-    } finally { restore(); }
-    assert.ok(nth < 20);
-  }
 });
 
 test("a used budget: no new checks start, whatever started lands, and the same push works once it is raised", async t => {

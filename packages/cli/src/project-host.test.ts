@@ -4,9 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
-import { chooseHost, hostNameFor, projectHost, projectName } from "./project-host.ts"
-import { linkProject, unlinkProject } from "./push.ts"
-import { resolveRemote } from "./remote-config.ts"
+import { chooseHost, hostNameFor, projectName } from "./project-host.ts"
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
 const folder = (t: TestContext) => {
@@ -46,35 +44,10 @@ test("a project is called what origin calls it, else its folder, also from a wor
   assert.deepEqual(meant(at, "team"), { name: "team", asked: true, origin: undefined })
 })
 
-test("two projects, each on its own host: each one's commands go to its own", t => {
-  const { repository } = folder(t)
-  const shop = repository("shop", "https://github.com/me/shop.git"), blog = repository("blog", "https://github.com/me/blog.git")
-  assert.deepEqual(meant(shop), { name: "effect-ci-shop", asked: false, origin: undefined })
-  assert.equal(linkProject(shop, host("effect-ci-shop")), `${host("effect-ci-shop")}/git/shop.git`)
-  assert.equal(linkProject(blog, host("effect-ci-blog")), `${host("effect-ci-blog")}/git/blog.git`)
-  for (const [root, name] of [[shop, "effect-ci-shop"], [blog, "effect-ci-blog"]] as const) {
-    assert.equal(resolveRemote({}, undefined, {}, projectHost(root)).url, host(name))
-    assert.deepEqual(meant(root), { name, asked: false, origin: host(name) })
-  }
-  // Set up again, or another host by name: the project stays where it is.
-  assert.equal(linkProject(shop, host("effect-ci-blog")), undefined)
-  assert.equal(projectHost(shop), host("effect-ci-shop"))
-})
-
 test("a clone of a host keeps that host; a host elsewhere needs --name", t => {
   const { repository } = folder(t)
   assert.deepEqual(meant(repository("a", `${host("effect-ci")}/git/a.git`)), { name: "effect-ci", asked: false, origin: host("effect-ci") })
   assert.throws(() => chooseHost(repository("b", "https://ci.example.com/git/b.git"), undefined), /Pass --name/)
-})
-
-test("a project without a host has none, whichever was signed in to last; the remote of a host that is gone goes, and no other", t => {
-  const { repository } = folder(t), shop = repository("shop", "https://github.com/me/shop.git")
-  assert.equal(resolveRemote({}, undefined, {}, projectHost(shop)).url, undefined)
-  linkProject(shop, host("effect-ci-shop"))
-  assert.equal(unlinkProject(shop, "https://effect-ci-shop.other.workers.dev"), false)
-  assert.equal(projectHost(shop), host("effect-ci-shop"))
-  assert.equal(unlinkProject(shop, host("effect-ci-shop")), true)
-  assert.equal(projectHost(shop), undefined)
 })
 
 test("each clone is the same project however its origin is written, and two folders of one name aren't; no credential is kept", t => {

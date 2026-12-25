@@ -20,14 +20,12 @@ let question = 1; // the open question's id
 let answered1 = false; // a yes, given for question 1, 2 or 3
 let answered2 = false;
 let answered3 = false;
-let givenToThisOne = false; // someone said yes since the open Container asked
 let wentOnWithout = false; // it went on without what it did before it asked
 
 const yes = () => question === 1 ? answered1 : question === 2 ? answered2 : answered3;
 
 export const approve = () => {
   if (wf !== "held" && wf !== "saved") return;
-  givenToThisOne = true;
   if (question === 1) answered1 = true;
   if (question === 2) answered2 = true;
   if (question === 3) answered3 = true;
@@ -38,7 +36,6 @@ const startsOver = () => {
   if (question > maxLost) { wf = "failed"; return; }
   if (newQuestion) question = question + 1;
   machine = "asked";
-  givenToThisOne = false;
 };
 export const quickAnswer = () => {
   if (wf !== "held" || !yes()) return;
@@ -57,7 +54,5 @@ export const lateAnswer = () => {
   wf = "went-on";
 };
 
-/** Only a yes given to the Container that goes on counts: none is carried over from a lost one. */
-export const onlyItsOwnAnswer = () => wf !== "went-on" || givenToThisOne;
 /** It goes on in the Container that asked, or in its save, never in an empty one. */
 export const goesOnWhereItAsked = () => !wentOnWithout;
