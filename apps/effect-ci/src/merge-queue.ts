@@ -37,6 +37,8 @@ export interface QueueEntry {
   waitingOn?: string;
   /** The entry ahead that failed: what it was checked on is gone, and it was not told yet. */
   failedAhead?: { readonly after: string; readonly built: string };
+  /** It passed, and the branch is about to move to `built`. Saved first: should this Object restart, the rest of that landing still happens. */
+  landing?: true;
   readonly lines: string[];
   done?: QueueOutcome;
 }
@@ -225,7 +227,7 @@ export class BranchQueue implements MergeQueue {
     if (!state.entries.length) return;
     const [front] = state.entries;
     // One that passed lands on the commit it was checked on, or not at all: the move itself finds out whether the branch is still there.
-    const passed = this.#remote && front?.onto && front.runId && (front.answered || this.#passed.has(front.runId)) ? { remote: this.#remote, head: front.onto } : undefined;
+    const passed = this.#remote && front?.onto && front.runId && !front.landing && (front.answered || this.#passed.has(front.runId)) ? { remote: this.#remote, head: front.onto } : undefined;
     const known = at ?? passed ?? await this.#readAhead(state) ?? await repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`);
     this.#remote = known.remote;
     let head = known.head ?? zero;
@@ -248,9 +250,11 @@ export class BranchQueue implements MergeQueue {
 
     // Land from the front, in order. A pushed commit already on the branch is done.
     for (let entry = state.entries[0]; entry; entry = state.entries[0]) {
-      if (entry.after === head) { finish(entry, { landed: head }); continue; }
-      if (!entry.runId || entry.onto !== head) break;
-      const outcome = entry.answered || this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
+      // Moved there by this queue, which then stopped: the branch's own run wasn't started, or it isn't known.
+      const moved = !!entry.landing && entry.built === head;
+      if (entry.after === head && !moved) { finish(entry, { landed: head }); continue; }
+      if (!entry.runId || entry.onto !== head && !moved) break;
+      const outcome = moved || entry.answered || this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
       if (outcome === "waiting") {
         const url = this.#dependencies.runUrl?.(entry.runId) ?? entry.runId;
         for (const behind of state.entries.slice(1)) {
@@ -267,7 +271,9 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls, at?.opened);
+      if (moved) await index?.setLanded?.(repo, branch, head);
+      else { entry.landing = true; await this.#store.save(state); }
+      const moving = Date.now(), landed = moved ? "ok" : await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls, at?.opened);
       // Read before this move ended: it says nothing about where the branch is now.
       this.#ahead = undefined;
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
@@ -276,7 +282,8 @@ export class BranchQueue implements MergeQueue {
       entry.lines.push(`✓ ${branch} → ${short(head)} (${since(moving)})`);
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
       const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered, known);
-      if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
+      // It stays in line: the next pass starts it.
+      if (!landedRun) { entry.lines.push(`could not start ${branch}'s run of ${short(head)}; trying again`); await Promise.all(cleanup); return; }
       const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
       if (none) entry.lines.push(...answeredLines(`${short(head)} on ${branch}`, entry.answered ? none : { ...none, why: passedInQueue }, ` (${since(asked)})`, entry.lines));
@@ -326,7 +333,7 @@ export class BranchQueue implements MergeQueue {
       const run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered, known);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
-      delete entry.answered;
+      delete entry.answered; delete entry.landing;
       if (entry.failedAhead) {
         const { after, built } = entry.failedAhead, pushed = short(entry.after);
         entry.lines.push(`${short(built)} ahead did not land; ${await this.#contains(entry, after)

@@ -594,6 +594,8 @@ export const runEnded = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** `outcomeOf`, telling a run paused on `waitForEvent` (an approval) from one still working. */
 export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
   const state = await runState(workflow, instanceId);
+  // No answer says nothing about the run: it is asked again.
+  if (state === undefined && await mayExist(workflow, instanceId)) return "running";
   // No such run (retention, a deleted instance) never finishes: it failed.
   return state === "waiting" ? "waiting" : state === "complete" ? "passed" : state === undefined || state === "errored" || state === "terminated" ? "failed" : "running";
 };
@@ -723,20 +725,24 @@ export const landPendingMerge = async (environment: ArtifactsEnvironment, index:
   if (!run.queue || !environment.ARTIFACTS) return null;
   // Read before anything moves: once the branch did, its own run (the deploy) starts without asking storage again.
   const known = await (async () => { using artifacts = await environment.ARTIFACTS!.get(repo); return await artifacts.info(); })();
-  const pending = await index.takePendingMerge?.(repo, revision);
+  // Taken once its own run is on its way: a try that stopped before that is made again, and does what is left.
+  const pending = await index.pendingMerge?.(repo, revision);
   if (!pending) return null;
   const land = async () => {
     const moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
     if (moved !== "moved") return moved;
     const head = await branchHead(environment, repo, pending.branch);
+    // An earlier try moved it.
+    if (head === revision) { await index.setLanded?.(repo, pending.branch, revision); return "ok"; }
     using artifacts = await environment.ARTIFACTS!.get(repo);
-    if (head === zero || head === revision || !await descends(artifacts, revision, head).catch(error => { console.warn("[artifacts-gate] not landed", { repo, revision, error: String(error) }); return false; })) return moved;
+    if (head === zero || !await descends(artifacts, revision, head).catch(error => { console.warn("[artifacts-gate] not landed", { repo, revision, error: String(error) }); return false; })) return moved;
     return await landGated(environment, index, repo, pending.branch, head, revision);
   };
-  // It still waits to land then: the step's next try finds it.
-  const moved = await land().catch(async (error: unknown) => { await index.setPendingMerge?.(repo, revision, pending); throw error; });
+  const moved = await land();
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
-  if (moved === "ok" && workflow) await startLandedRun(environment, workflow, index, repo, pending.branch, revision, answered, known);
+  if (moved === "ok" && workflow && !await startLandedRun(environment, workflow, index, repo, pending.branch, revision, answered, known))
+    throw Error(`Could not start ${pending.branch}'s run of ${revision}`);
+  await index.takePendingMerge?.(repo, revision);
   if (moved === "ok") await dropCandidate(environment, repo, pending.branch, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };
