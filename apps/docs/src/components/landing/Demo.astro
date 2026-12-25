@@ -22,6 +22,7 @@ const two = Astro.slots.has("left") && Astro.slots.has("right")
     {steps && <Track steps={steps} end={end} />}
     {!still && <ReplayButton name={`Replay ${label}`} />}
   </div>}
+  <slot name="above" />
   {two ? <div class="panels" style={height && `--h:${height}`}>
     {(["left", "right"] as const).map(side => <div class={side} data-tabs={side === "right" && looks ? "" : undefined}>
       {side === "right" && looks ? <TabBar label="Who reads it" group="file" tabs={looks.map(look => ({ id: look, label: look }))} /> : tabs[side] && <div class="tab"><span>{tabs[side]}</span></div>}

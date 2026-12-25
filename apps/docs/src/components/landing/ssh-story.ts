@@ -8,8 +8,11 @@ import { phases } from "./race"
 import type { Lane, Step } from "./Timeline.astro"
 import story from "../../data/ssh-story.json"
 type Run = keyof typeof story.runs
-const { runs, before, after, dockerfile } = story
-export { after, before, dockerfile }
+const { runs, dockerfile } = story
+/** The recorded ci.ts with the line that adds the merge queue: when it was recorded, a host always had one. */
+const queued = (code: string) => code.replace(/, test\)$/, ", test)\n  .pipe(CI.provide(CI.mergeQueue()))")
+export const before = queued(story.before), after = queued(story.after)
+export { dockerfile }
 export const { source } = story
 
 const pace = 270, gap = 2, order = ["local", "fails", "libraries", "debian", "commit", "passes"] as const

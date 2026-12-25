@@ -43,7 +43,7 @@ import { checks, deploy } from "./ci.steps.ts"
 export default CI.on({
   MergeQueue: checks,
   Push: ({ branch }) => branch === "main" ? deploy : checks,
-}).pipe(CI.provide(Slack.layer({ channel: "#deploys" })))` },
+}).pipe(CI.provide(CI.mergeQueue(), Slack.layer({ channel: "#deploys" })))` },
   { name: "ci.steps.ts", code: `import * as CI from "effect-ci"
 
 ${step("lint")}

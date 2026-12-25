@@ -66,7 +66,7 @@ const checks = CI.all([lint, build])
 export default CI.on({
   MergeQueue: checks,
   Push: ({ branch }) => branch === "main" ? deploy : check,
-})`
+}).pipe(CI.provide(CI.mergeQueue()))`
 /** The same file without its mistake. */
 export const fixed = typo.replace("// @errors: 2552\n", "").replace(": check,", ": checks,")
 const bigger = `.pipe(Effect.provide(CI.container({ memory: "8 GiB" })))`
@@ -101,7 +101,8 @@ const test = CI.step("test", function* () {
   yield* workspace.exec("pnpm vitest run")
 })${bigger}
 
-export default CI.on({ Push: test, MergeQueue: test })`
+export default CI.on({ Push: test, MergeQueue: test })
+  .pipe(CI.provide(CI.mergeQueue()))`
 export const sharded = `import * as CI from "effect-ci"
 import { Effect } from "effect"
 
@@ -113,7 +114,8 @@ const tests = CI.all([1, 2, 3, 4].map(n =>
   })
 ))${bigger}
 
-export default CI.on({ Push: tests, MergeQueue: tests })`
+export default CI.on({ Push: tests, MergeQueue: tests })
+  .pipe(CI.provide(CI.mergeQueue()))`
 export const secret = `import * as CI from "effect-ci"
 
 export const announce = CI.step("announce", function* () {

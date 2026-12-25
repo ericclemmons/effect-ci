@@ -95,7 +95,8 @@ export type Run = { from: number; at: number; until?: number; state: "ran" | "re
 const took = (entry: Entry, check: string) => { const [from, to] = entry.checks![check]!; return spent(to! - from!) }
 const locally = (entry: Entry, name: string) => /([\d.]+s)$/.exec(real(entry, `✓ ${name}`))![1]!
 const local: Partial<Record<string, Run>> = { test: { from: 6900, at: 7600, until: start.branch, state: "ran", time: locally(test, "test") }, lint: { from: 9100, at: 9800, until: start.branch, state: "ran", time: locally(lint, "lint") } }
-export const boxes: Array<{ name: string; runs: Run[]; person?: true }> = [
+export type Box = { name: string; runs: Run[]; person?: true }
+export const boxes: Box[] = [
   ...checks.map(name => ({ name, runs: [...local[name] ? [local[name]] : [],
     { from: start.branch + 900, at: done.branch[name]!, until: start.again, state: "ran" as const, time: took(branch, name) },
     { from: start.again + 500, at: done.again[name]!, until: start.lands, state: "reused" as const, time: took(again, name) },
