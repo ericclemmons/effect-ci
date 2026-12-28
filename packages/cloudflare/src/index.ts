@@ -1222,13 +1222,18 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async release(reason: string): Promise<void> {
     await this.ctx.storage.put("released", true)
     const fills = this.fills.splice(0)
-    const filling = fills.length > 0
     // The alarm stops it even if this Object restarts meanwhile.
-    await this.stopBy(Date.now() + (filling ? fillLimitMs : 0), reason)
+    await this.stopBy(Date.now() + (fills.length ? fillLimitMs : 0), reason)
     // Its run is over, and doesn't wait for this either.
-    this.ctx.waitUntil(within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined)
-      .then(() => filling && within((async () => { for (const fill of fills) await fill() })(), fillLimitMs).catch(error => console.warn("[shared-tasks] not stored", String(error))))
-      .then(() => filling && this.stopBy(Date.now(), reason)).then(() => this.stopDue()))
+    this.ctx.waitUntil((async () => {
+      await within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined)
+      if (fills.length) {
+        const all = async () => { for (const fill of fills) await fill() }
+        await within(all(), fillLimitMs).catch(error => console.warn("[shared-tasks] not stored", String(error)))
+        await this.stopBy(Date.now(), reason)
+      }
+      await this.stopDue()
+    })())
   }
 
   /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that
