@@ -247,7 +247,7 @@ const storage = () => {
 const newBranch = () => Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
 
 const runExample = async (name: string, example: Example): Promise<ReadonlyArray<Round>> => {
-  const origin = temporary(), secrets = example.secrets ?? {}
+  const origin = temporary(), machines = temporary(), secrets = example.secrets ?? {}
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=examples", "-c", "user.email=examples@example.invalid", ...args], { cwd: origin, encoding: "utf8", env: clean }).trim()
   cpSync(join(repository, "examples", name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
   if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n")
@@ -295,8 +295,10 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
         })())
       } } }
     const containers = new Map<string, ReturnType<typeof start>>()
-    const start = () => {
-      const workspace = temporary(), directory = join(workspace, "repository")
+    const start = (stepId: string) => {
+      // On a host the checkout is always at the same path, and Vite+ counts that path as an input. Here a check keeps its own.
+      const workspace = values.tasks ? join(machines, stepId.replaceAll(/\W/g, "-")) : temporary(), directory = join(workspace, "repository")
+      if (values.tasks) { rmSync(workspace, { recursive: true, force: true }); mkdirSync(workspace) }
       // As a host does: this one commit, on no branch, and no other branch or commit to ask Git for.
       mkdirSync(directory)
       for (const args of [["init", "-q"], ["remote", "add", "origin", origin], ["fetch", "-q", "--no-tags", "--depth=1", "origin", revision], ["checkout", "-q", "--force", "FETCH_HEAD"]])
@@ -320,7 +322,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           keeping.push(record({ key, size, hash: "" }))
         }, bring: async ({ key }: { readonly key: string }) => { writeFileSync(join(workspace, "brought"), builds.get(key)!); return true } } }
     }
-    const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start()).get(stepId)!
+    const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start(stepId)).get(stepId)!
     const ran = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
     let asked = 0, failure: unknown
     const check = (stepId: string, command: string) => ({ root, cwd: root, commit: revision, run: `${on} ${revision}`, stepId, command })

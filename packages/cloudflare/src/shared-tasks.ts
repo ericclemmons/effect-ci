@@ -31,10 +31,10 @@ export const unsharedWhy = (root: string, trace: RawTrace): string | undefined =
   const git = [...trace.reads, ...trace.readDirs].find(path => path.startsWith(`${root}/.git/`) && path !== `${root}/.git/info/exclude`)
   if (git) return `it reads ${git.slice(root.length + 1)}`
   const own = toolFiles(new Set(trace.writes))
-  // A tool's temporary files are gone by now. One that is still there may be what a later command reads, or something it shipped.
+  // A tool's temporary files are gone by now. One that is still there, and not empty as a lock is, may be what a later command reads, or something it shipped.
   const left = trace.writes.find(path => path.startsWith("/") && !path.startsWith(`${root}/`) && !/^\/(dev|proc|sys)\//.test(path) && !own(path)
     // Vitest's own, a random one on each machine.
-    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && existsSync(path) && statSync(path).isFile())
+    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && existsSync(path) && statSync(path).isFile() && statSync(path).size > 0)
   return left && `it leaves ${left} outside the project`
 }
 
