@@ -492,9 +492,11 @@ const correct = async (origin: string, git: (...args: ReadonlyArray<string>) => 
 export const ${step} = CI.step("${step}", function* () {
   const workspace = yield* CI.workspace${step === "copied" ? `\n  yield* workspace.exec("cp packages/web/copied.txt /tmp/effect-ci-copied.txt")` : ""}
   yield* workspace.exec("cat always.txt")
-  return yield* workspace.exec("vp run @monorepo/web#${step}")
+  return yield* workspace.exec("pnpm run ${step}")
 })`).join("\n")}
 export default CI.on({ Push: () => CI.all([${names.join(", ")}]) })\n`
+  const root = JSON.parse(readFileSync(join(origin, "package.json"), "utf8")) as { readonly scripts: object }
+  write("package.json", JSON.stringify({ ...root, scripts: { ...root.scripts, ...Object.fromEntries(steps.map((step) => [step, `vp run @monorepo/web#${step}`])) } }))
   let count = 0
   // Every check reads always.txt, so each starts a machine: what is asked here is whether its task runs there.
   const commit = async (what: string, expected?: Partial<Then>) => { write("always.txt", `${count++}`); git("add", "-A"); git("commit", "-qm", what); return await push(what, expected) }
