@@ -111,6 +111,20 @@ test("a Container whose run never came stops at once; one a run took stays", asy
   }
 });
 
+test("a finished check's Container stops once it stored its Vite+ results, and with none at once", async () => {
+  const { object, events, stored, at, settled } = forked();
+  await object.startFork(...at, { image: "one" });
+  let end!: () => void;
+  object.fills.push(() => new Promise<void>(resolve => { end = () => { events.push("stored one"); resolve(); }; }), async () => { throw Error("no store"); });
+  await object.release("Check finished");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(events, ["start one"]);
+  assert.ok(stored.get("stopBy").at > Date.now() + 60_000, "a restart of the Object still stops it");
+  end();
+  await settled();
+  assert.deepEqual(events, ["start one", "stored one", "stop: Check finished"], "one that fails keeps nothing running");
+});
+
 test("a check's Object doesn't look for the commit its checkout starts from before the push has", async () => {
   const { object, at } = forked(), asked: string[] = [];
   Object.assign(object, { gitPackCache: () => ({ has: async () => false, take: async () => undefined, put: async () => {}, release: async () => {} }), prepareQuestions: async () => { asked.push("what changed"); },

@@ -624,7 +624,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         const files = bucket && keepsFiles(bucket, () => this.container(), cwd, () => this.materialize(stepId, revision, options), keeping => { this.keeping = keeping; this.ctx.waitUntil(keeping) })
         const url = this.taskCacheUrl?.()
         const tasks = url ? { url, fill: (fill: string) => { this.fills.push(async () => {
-          const { exitCode, stderr } = await this.execute(fill, cwd, stepId, revision, cachePaths, root, options, { ...environment, VP_REMOTE_CACHE: "read-write" }, bindings)
+          if (!this.container().running) return
+          // As the check's own command ran, in what it left: `execute` might restore a snapshot.
+          const { exitCode, stderr } = await this.run(containerShell(fill, options ?? {}), cwd, options, false, { ...CIInternal.packageCacheEnvironment, ...environment, VP_REMOTE_CACHE: "read-write" }, bindings)
           console.info("[shared-tasks]", exitCode ? `not stored: ${stderr.slice(-300)}` : "stored", stepId)
         }) } } satisfies SharedTasks : undefined
         const result = checkOutcome(supersede ? await runSuperseded(tasks ? { ...supersede, tasks } : supersede, {
