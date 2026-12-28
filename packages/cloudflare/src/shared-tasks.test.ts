@@ -38,6 +38,11 @@ test("a task that lists its own inputs is never shared: Vite+ replays it whateve
   assert.match(shares(`const list = ["src/**"]; export default async () => { console.log("loading"); return ${task(", cache: { input: list }").slice("export default ".length)} }`)!, own, "one the config computes")
 })
 
+test("a task that lists its own outputs is never shared: a replay brings back only those", () => {
+  for (const output of [`[{ auto: true }, "!dist/**/*.map"]`, `["dist/**"]`, `[]`])
+    assert.match(shares(task(`, cache: { output: ${output} }`))!, /^code has its own `cache\.output`/, output)
+})
+
 test("text before Vite+'s plan is skipped, and a plan that can't be read shares nothing and fails nothing", () => {
   assert.equal(shares(task(""), undefined, `echo "a new version is out"`), "shared")
   assert.match(shares(task(""), undefined, `echo "no plan"; exit 0`)!, /can't be read/)

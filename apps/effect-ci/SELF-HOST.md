@@ -521,7 +521,8 @@ that only starts Vite+ tasks (`vp run -r test`) gets this, with no setting:
 - Only Vite+'s own `lint`, `fmt`, `check`, `test`, `build` and `pack` are shared. If the script starts anything
   else, such as `tsc` or a deploy, all its tasks run.
 - A deploy doesn't belong in a Vite+ plugin or hook: the host takes it for part of the build, and may run it twice or replay it.
-- Nothing is shared if one of its tasks lists its own `cache.input`: Vite+ compares only those files, whatever else the task reads.
+- Nothing is shared if one of its tasks lists its own `cache.input` or `cache.output`: Vite+ compares and brings back only
+  those files, whatever else the task reads or writes.
 - Nothing is shared from a check that is given a variable or secret, waits for an approval, runs Docker, asks Git
   about its files or history, or leaves a file outside the project.
 - Tasks that ran run once more after the run, only to be stored. Its Container stops up to 3 minutes later and

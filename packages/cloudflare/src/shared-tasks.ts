@@ -58,15 +58,19 @@ const ownTool = ({ program = "", args = [] }: Step): boolean => program.endsWith
     .test(args.find(arg => !arg.startsWith("--disable-warning=")) ?? "")
 interface Step { readonly program?: string; readonly args?: ReadonlyArray<string> }
 type Task = { readonly package: string; readonly name: string; readonly steps: ReadonlyArray<Step> }
-/** Prints which of these tasks list their own inputs, as [folder, task] pairs. Vite+'s plan doesn't say, so this reads the config as Vite+ does. */
-const ownInputs = `const { loadUserConfig } = await import("vite-plus/config"), own = []
-for (const [cwd, name] of JSON.parse(process.argv[1])) if ((await loadUserConfig({ cwd, fields: ["run"] }))?.config.run?.tasks?.[name]?.cache?.input) own.push(name)
+/** Prints which of these tasks, as [folder, task] pairs, list their own inputs or outputs. Vite+'s plan doesn't say, so this reads the config as Vite+ does. */
+const ownLists = `const { loadUserConfig } = await import("vite-plus/config"), own = []
+for (const [cwd, name] of JSON.parse(process.argv[1])) {
+  const cache = (await loadUserConfig({ cwd, fields: ["run"] }))?.config.run?.tasks?.[name]?.cache
+  for (const list of ["input", "output"]) if (cache?.[list]) own.push([name, list])
+}
 console.log("\\n" + JSON.stringify(own))
 process.exit()`
 const printed = (command: string, args: ReadonlyArray<string>, cwd: string) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1e9 })
 /**
  * Why the tasks `command` starts can't be shared. One starts a program that isn't one of those: it may ship, and nothing in a trace tells
  * a deploy from a test. Or one lists its own inputs: Vite+ compares only those, so it would replay a pass when another file it reads changed.
+ * Or its own outputs: a replay brings back only those, and a later deploy would lack the rest.
  */
 const unsharedTask = (tasks: TaskCommand): string | undefined => {
   for (const part of tasks.command.split("&&")) {
@@ -75,8 +79,8 @@ const unsharedTask = (tasks: TaskCommand): string | undefined => {
     for (const [task, { steps }] of planned) for (const step of steps)
       if (!ownTool(step)) return `${task} runs ${[step.program?.split("/").at(-1), ...step.args ?? []].join(" ").slice(0, 80)}, not one of Vite+'s own tools`
     const asked = JSON.stringify(planned.map(([, task]) => [resolve(workspaceRoot!, task.package), task.name]))
-    const [own] = JSON.parse(printed("node", ["--input-type=module", "-e", ownInputs, asked], tasks.cwd).trim().split("\n").at(-1)!) as ReadonlyArray<string>
-    if (own) return `${own} has its own \`cache.input\`, and may read more than it lists`
+    const [own] = JSON.parse(printed("node", ["--input-type=module", "-e", ownLists, asked], tasks.cwd).trim().split("\n").at(-1)!) as ReadonlyArray<readonly [task: string, list: "input" | "output"]>
+    if (own) return `${own[0]} has its own \`cache.${own[1]}\`, and may ${own[1] === "input" ? "read" : "write"} more than it lists`
   }
   return undefined
 }
