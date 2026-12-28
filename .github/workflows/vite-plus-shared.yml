@@ -1,0 +1,28 @@
+name: Vite+ shared cache trial
+
+on:
+  push:
+    branches: [t3/vite-plus-shared-task-cache]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vite-plus-shared
+  cancel-in-progress: true
+
+jobs:
+  nested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: examples/vite-plus-monorepo
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: bash verification/nested.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"

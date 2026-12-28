@@ -1,0 +1,15 @@
+{
+  "name": "effect-ci-vite-plus-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.8.1",
+  "scripts": {
+    "lint": "vp run -r lint",
+    "test": "vp run -r test",
+    "build": "vp run -r build"
+  },
+  "devDependencies": {
+    "vite-plus": "1.12.0"
+  }
+}
