@@ -32,7 +32,7 @@ export const namespacedStore = (store: TaskCacheStore, write: string | undefined
 
 /**
  * One check run's results over those of the run before it (`from`): what @effect-ci/cloudflare's shared-tasks.ts replays and fills.
- * A task has one result, its newest. `own` is a new, unguessable name, and nobody reads its results before `keep`.
+ * A task keeps several results, so one changed back to what it was replays. `own` is a new, unguessable name, and nobody reads its results before `keep`.
  */
 export const taskResults = (store: TaskCacheStore, from: string | undefined, own?: string) => {
   const listOf = async (name: string | undefined): Promise<Readonly<Record<string, string>>> => {
@@ -44,7 +44,7 @@ export const taskResults = (store: TaskCacheStore, from: string | undefined, own
   return {
     store: {
       // A blob's name is unguessable, and only an entry says it.
-      get: async name => { const at = blob(name) ? name : added[name] ?? (own ? undefined : (await (earlier ??= listOf(from)))[name]); return at === undefined ? undefined : store.get(at); },
+      get: async name => { const at = blob(name) ? name : added[name] ?? (await (earlier ??= listOf(from)))[name]; return at === undefined ? undefined : store.get(at); },
       put: async (name, bytes) => { const at = blob(name) ? name : `${own}/${name}`; await store.put(at, bytes); if (!blob(name)) added[name] = at; },
     } satisfies TaskCacheStore,
     /** Its results are whole: the next run of the check may replay them. */

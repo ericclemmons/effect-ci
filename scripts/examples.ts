@@ -34,6 +34,7 @@ import { answers, type KeptPlan } from "../apps/effect-ci/src/kept-plan.ts"
 import { taskCacheRequest, taskResults, type TaskCacheStore } from "../apps/effect-ci/src/task-cache.ts"
 import { checkRunMarker, standaloneProgram, type AskedCommand, type RunPlan } from "../apps/effect-ci/src/standalone-program.ts"
 import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../packages/cloudflare/src/branch-supersede.ts"
+import { clearedFirst } from "../packages/cloudflare/src/shared-tasks.ts"
 import { pack } from "../packages/effect-ci/pack.ts"
 import { nameDownloadableRelease } from "./downloadable-release.ts"
 
@@ -289,7 +290,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
         const began = Date.now(), results = taskResults(bucket, from, randomUUID())
         filling.push((async () => {
           const url = await cache.serve(results.store, true)
-          for (const { command, cwd } of commands) if ((await execute(`cd '${cwd}' && export PATH="$PWD/node_modules/.bin:$PATH" VP_REMOTE_CACHE=read-write VP_REMOTE_CACHE_URL='${url}' && ${command}`)).exitCode) return
+          for (const { command, cwd } of commands) if ((await execute(`cd '${cwd}' && export PATH="$PWD/node_modules/.bin:$PATH" VP_REMOTE_CACHE=read-write VP_REMOTE_CACHE_URL='${url}' && ${clearedFirst} && ${command}`)).exitCode) return
           await record(await results.keep())
           steps.push({ step: `${results.added()} new results`, what: "store", start: began - started, end: since() })
         })())
@@ -482,12 +483,13 @@ const correct = async (origin: string, git: (...args: ReadonlyArray<string>) => 
   await once(server, "listening")
   const write = (path: string, text: string) => writeFileSync(join(origin, path), text), folder = join("packages", "web")
   const manifest = JSON.parse(readFileSync(join(origin, folder, "package.json"), "utf8")) as { readonly scripts: object }
+  const test = (body: string) => `import { execFileSync } from "node:child_process"\nimport { readFileSync } from "node:fs"\nimport { expect, test } from "vite-plus/test"\n\ntest("good", () => { expect(${body}).not.toContain("bad") })\n`
   // It ships with no secret and leaves no file: nothing in a trace tells it from a test.
   write(join(folder, "ship.mjs"), `import { readFileSync } from "node:fs"\nconst what = readFileSync("app.txt", "utf8")\nawait fetch("http://127.0.0.1:${(server.address() as AddressInfo).port}/" + what)\nif (what === "broken") process.exit(1)\n`)
-  write(join(folder, "files.mjs"), `import { execFileSync } from "node:child_process"\nif (execFileSync("git", ["ls-files"], { encoding: "utf8" }).includes("bad.txt")) process.exit(1)\n`)
-  write(join(folder, "message.mjs"), `import { execFileSync } from "node:child_process"\nif (execFileSync("git", ["log", "-1", "--format=%s"], { encoding: "utf8" }).includes("bad")) process.exit(1)\n`)
-  write(join(folder, "copied.mjs"), `import { readFileSync } from "node:fs"\nif (readFileSync("/tmp/effect-ci-copied.txt", "utf8").includes("bad")) process.exit(1)\n`)
-  write(join(folder, "package.json"), JSON.stringify({ ...manifest, scripts: { ...manifest.scripts, ship: "node ship.mjs", files: "node files.mjs", message: "node message.mjs", copied: "node copied.mjs" } }))
+  write(join(folder, "files.test.ts"), test(`execFileSync("git", ["ls-files"], { encoding: "utf8" })`))
+  write(join(folder, "message.test.ts"), test(`execFileSync("git", ["log", "-1", "--format=%s"], { encoding: "utf8" })`))
+  write(join(folder, "copied.test.ts"), test(`readFileSync("/tmp/effect-ci-copied.txt", "utf8")`))
+  write(join(folder, "package.json"), JSON.stringify({ ...manifest, scripts: { ...manifest.scripts, ship: "node ship.mjs", files: "vp test run files", message: "vp test run message", copied: "vp test run copied" } }))
   const steps = ["ship", "files", "message", "copied"], ci = (names: ReadonlyArray<string>) => `import * as CI from "effect-ci"\n${names.map((step) => `
 export const ${step} = CI.step("${step}", function* () {
   const workspace = yield* CI.workspace${step === "copied" ? `\n  yield* workspace.exec("cp packages/web/copied.txt /tmp/effect-ci-copied.txt")` : ""}
@@ -509,7 +511,7 @@ export default CI.on({ Push: () => CI.all([${names.join(", ")}]) })\n`
     write(join(folder, "app.txt"), "broken"); await commit("ship something broken", { fails: true })
     write(join(folder, "app.txt"), "A"); await commit("back to A after a failure")
     console.log(`shipped, in order: ${shipped.join(" ")}`)
-    if (shipped.at(-1) !== "A" || shipped.filter((what) => what !== "A").join() !== "B,broken" || shipped.lastIndexOf("A") < shipped.indexOf("broken") || !shipped.slice(shipped.indexOf("B"), shipped.indexOf("broken")).includes("A")) (rounds.at(-1)!.wrong as Array<string>).push(`shipped ${shipped.join(" ")}`)
+    if (shipped.join(" ") !== "A A B A broken A") (rounds.at(-1)!.wrong as Array<string>).push(`shipped ${shipped.join(" ")}`)
     write(".agents/ci.ts", ci(["files"])); await commit("before a bad file"); write("packages/web/bad.txt", ""); await commit("a file that git ls-files finds", { fails: true }); git("rm", "-qf", "packages/web/bad.txt")
     write(".agents/ci.ts", ci(["message"])); await commit("before a wrong message"); await commit("a bad message", { fails: true })
     write(".agents/ci.ts", ci(["copied"])); await commit("before a copy"); write(join(folder, "copied.txt"), "bad"); await commit("a file copied to /tmp first", { fails: true })

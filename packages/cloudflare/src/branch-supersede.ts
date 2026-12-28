@@ -1176,11 +1176,11 @@ const lookedUpOnce = <O extends SupersedeOptions>(options: O): O => {
     ...(pushed ? { pushed: (commit?: string) => commit === undefined ? own!() : pushed(commit) } : {}) }
 }
 
-/** The step's latest run before this one, on this branch or on what landed: never an older one instead of one that failed. */
-const latestOf = async (options: SupersedeOptions, check: AskedCheck, step: string): Promise<CheckAttempt | undefined> => {
+/** What the step's latest run that kept Vite+'s results kept, on this branch or on what landed. */
+const keptTasks = async (options: SupersedeOptions, check: AskedCheck, key: string, step: string): Promise<string | undefined> => {
   const [pushed, landed] = await Promise.all([options.pushed?.(), (options.landings ?? options.mainLandings)?.()])
   const found = await Promise.all([options.coordinator, pushed?.coordinator, options.fallback, ...(landed ?? []).map(({ coordinator }) => coordinator)].map(at => at?.previous(step, check.run)))
-  return found.filter(attempt => !!attempt).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || Number(!!b.tasks) - Number(!!a.tasks))[0]
+  return found.filter(attempt => attempt?.key === key && attempt.tasks).sort((a, b) => (b!.at ?? 0) - (a!.at ?? 0))[0]?.tasks
 }
 
 export const runSuperseded = async (options: SupersedeRun, check: SupersededCommand): Promise<CheckResult> => {
@@ -1252,9 +1252,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   if (because) check.because?.(because)
-  // Its latest earlier run, here or landed, whatever became of it: an older one's results may be from before something else shipped.
-  const last = options.tasks && !fresh && !mayShip(check) ? await latestOf(first, check, step) : undefined
-  const from = last?.key === key && last.state === "passed" ? last.tasks : undefined
+  const from = options.tasks && !fresh && !mayShip(check) ? await keptTasks(first, check, key, step) : undefined
   wrote.push(coordinator.start({ id, key, step, label, at: Date.now(), run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
   if (inTurn) {
     await Promise.all(wrote)

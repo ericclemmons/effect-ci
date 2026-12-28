@@ -1,10 +1,11 @@
+import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { nothingMore } from "@effect-ci/ci/supersede"
 import { toolFiles, type RawTrace } from "@effect-ci/ci/trace"
 
 /**
- * Vite+'s results of a check, kept for the check's next run. A check replays only what its latest earlier run left:
- * one result per task, the newest. After A, B and back to A's files, A's result is gone, so a task that ships runs again.
+ * Vite+'s results of a check, kept for the check's next runs: a task whose inputs are as they were, or as they were again, replays.
+ * Only Vite+'s own tools count (`otherProgram`): a task that may ship something runs each time.
  */
 export interface SharedTasks {
   /** Variables for a check that may replay the results `from` holds. */
@@ -16,6 +17,10 @@ export interface SharedTasks {
 }
 /** A command that only starts Vite+ tasks, and its folder in the checkout. */
 export interface TaskCommand { readonly command: string; readonly cwd: string }
+
+/** Run before `fill`'s commands: in a package without a vite.config.ts of its own, `vp test` counts what is in Vitest's
+ * cache as an input, and the traced run just filled that. No new machine has it, so the result would never replay. */
+export const clearedFirst = 'rm -rf "$(git rev-parse --show-toplevel)/node_modules/.vitest-cache"'
 
 /** Where the CLI lists the `TaskCommand`s of a check, one JSON text a line. */
 export const taskCommandsPath = ".effect-ci/cache/vite-plus-commands"
@@ -38,9 +43,23 @@ export const unsharedWhy = (root: string, trace: RawTrace): string | undefined =
   return left && `it leaves ${left} outside the project`
 }
 
+/** Vite+'s own tools, as its plan names them: they lint, check, test, build and pack, and ship nothing. */
+const ownTool = /\/node_modules\/(?:oxlint|oxfmt|vitest|vite-plus|@voidzero-dev\/vite-plus-core)\/(?!.*\/node_modules\/)/
+/** The first program that `command`'s tasks start and that isn't one of those: it may ship, and nothing in a trace tells a deploy from a test. */
+const otherProgram = (tasks: TaskCommand): string | undefined => {
+  for (const part of tasks.command.split("&&")) {
+    const plan = JSON.parse(execFileSync("/bin/sh", ["-c", `PATH="$PWD/node_modules/.bin:$PATH" ${part.trim().replace(/^(?:vpr|vp\s+run)/, "vp run --dry-run --json")}`], { cwd: tasks.cwd, encoding: "utf8", maxBuffer: 1e9 })) as
+      { readonly plan: Readonly<Record<string, { readonly steps: ReadonlyArray<{ readonly program?: string; readonly args?: ReadonlyArray<string> }> }>> }
+    for (const [task, { steps }] of Object.entries(plan.plan)) for (const { program = "", args = [] } of steps)
+      if (!ownTool.test(args[0] ?? "")) return `${task} runs ${[program.split("/").at(-1), ...args].join(" ").slice(0, 80)}, not one of Vite+'s own tools`
+  }
+  return undefined
+}
+
 /** For a check's summary: the commands whose results may be kept, or why none may. */
 export const sharedTasksOf = (root: string, trace: RawTrace): { readonly commands: ReadonlyArray<TaskCommand> } | { readonly no: string } | undefined => {
   if (!existsSync(`${root}/${taskCommandsPath}`)) return undefined
-  const why = unsharedWhy(root, trace)
-  return why ? { no: why } : { commands: readFileSync(`${root}/${taskCommandsPath}`, "utf8").trim().split("\n").map(line => JSON.parse(line) as TaskCommand) }
+  const commands = readFileSync(`${root}/${taskCommandsPath}`, "utf8").trim().split("\n").map(line => JSON.parse(line) as TaskCommand)
+  const why = unsharedWhy(root, trace) ?? commands.reduce<string | undefined>((found, command) => found ?? otherProgram(command), undefined)
+  return why ? { no: why } : { commands }
 }

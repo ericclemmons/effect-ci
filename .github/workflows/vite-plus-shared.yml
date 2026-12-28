@@ -29,24 +29,32 @@ jobs:
       - run: bash verification/roundabout.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
       - run: bash verification/outside.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
 
+  # Today and shared on one machine, one after the other: two runners differ by half. Twice.
   trial:
-    name: ${{ matrix.tasks }}, ${{ matrix.files }} slow test files a package
+    name: ${{ matrix.files }} slow test files a package, measurement ${{ matrix.measurement }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        tasks: [apart, shared]
         files: [0, 20]
-        include:
-          - { tasks: correct, files: 0 }
-    steps:
+        measurement: [1, 2]
+    steps: &steps
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
-      - run: node scripts/examples.ts vite-plus-monorepo --tasks ${{ matrix.tasks }} --verbose
+      - run: for tasks in ${TASKS:-apart shared}; do echo "== $tasks"; node scripts/examples.ts vite-plus-monorepo --tasks $tasks --verbose || exit 1; done
         env:
           TEST_FILES: ${{ matrix.files }}
+          TASKS: ${{ matrix.tasks }}
+
+  correct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        tasks: [correct]
+    steps: *steps
