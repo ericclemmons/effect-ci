@@ -6,7 +6,7 @@
   "packageManager": "pnpm@12.8.1",
   "scripts": {
     "lint": "vp run -r lint",
-    "test": "vp run -r test",
+    "test": "vp run -r build && vp run -r test",
     "build": "vp run -r build"
   },
   "devDependencies": {

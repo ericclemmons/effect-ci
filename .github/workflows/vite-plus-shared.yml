@@ -27,3 +27,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: bash verification/nested.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
       - run: bash verification/roundabout.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
+      - run: bash verification/outside.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"

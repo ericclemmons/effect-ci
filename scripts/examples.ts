@@ -138,6 +138,7 @@ const examples: Readonly<Record<string, Example>> = {
   "turbo-ci": { names: ["lint", "test", "build"], then: [{ what: "one source change reruns its one check, and prints each task", edit: ["packages/core/src/index.ts", "", "// changed\n"], checks: ["turbo run lint test build"], prints: "@turbo-ci/web#test", settles: true },
     { what: "a task finds Git, and reads the README itself", edit: ["packages/web/package.json", "oxlint src", "oxlint src && git rev-parse --show-toplevel && grep -c Turborepo ../../README.md"], checks: ["turbo run lint test build"] },
     { what: "then a README change reruns it", edit: ["README.md", "", "\nTurborepo\n"], checks: ["turbo run lint test build"] }] },
+  "vite-plus-monorepo": { names: ["lint", "test", "build"] },
   "node-npm": {},
   "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" },
     // The two: a plan, which a host keeps and this doesn't, and the question.
