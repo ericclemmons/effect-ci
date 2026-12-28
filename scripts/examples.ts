@@ -281,6 +281,8 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const landings = async () => landed, subscribe = async () => async () => {}
     let options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
       ref: on === "queue" ? undefined : ref, ...queue, landings, landed: landings, changes,
+      // A host's queue knows the runs of the branch a commit was pushed to.
+      ...(values.tasks ? { pushed: async (commit = revision) => ({ branch: "my-change", runs: [`branch ${commit}`] }) } : {}),
       // What it reads of these is compared, as on a host.
       variables: { plain: async () => event, given: async (names) => Object.fromEntries(names.map((name) => [name, secrets[name] ?? null])), seal: branch("seal") }, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }
 
