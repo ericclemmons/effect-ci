@@ -44,14 +44,17 @@ export const unsharedWhy = (root: string, trace: RawTrace): string | undefined =
 }
 
 /** Vite+'s own tools, as its plan names them: they lint, check, test, build and pack, and ship nothing. */
-const ownTool = /\/node_modules\/(?:oxlint|oxfmt|vitest|vite-plus|@voidzero-dev\/vite-plus-core)\/(?!.*\/node_modules\/)/
+const ownTool = ({ program = "", args = [] }: Step): boolean => program.endsWith("/.bin/vp") ? args[0] === "check"
+  : program.endsWith("/node") && /\/node_modules\/(?:oxlint\/bin\/oxlint|oxfmt\/bin\/oxfmt|vitest\/vitest\.mjs|vite-plus\/dist\/pack-bin\.js|@voidzero-dev\/vite-plus-core\/dist\/vite\/bin\/vite\.js)$/
+    .test(args.find(arg => !arg.startsWith("--disable-warning=")) ?? "")
+interface Step { readonly program?: string; readonly args?: ReadonlyArray<string> }
 /** The first program that `command`'s tasks start and that isn't one of those: it may ship, and nothing in a trace tells a deploy from a test. */
 const otherProgram = (tasks: TaskCommand): string | undefined => {
   for (const part of tasks.command.split("&&")) {
     const plan = JSON.parse(execFileSync("/bin/sh", ["-c", `PATH="$PWD/node_modules/.bin:$PATH" ${part.trim().replace(/^(?:vpr|vp\s+run)/, "vp run --dry-run --json")}`], { cwd: tasks.cwd, encoding: "utf8", maxBuffer: 1e9 })) as
-      { readonly plan: Readonly<Record<string, { readonly steps: ReadonlyArray<{ readonly program?: string; readonly args?: ReadonlyArray<string> }> }>> }
-    for (const [task, { steps }] of Object.entries(plan.plan)) for (const { program = "", args = [] } of steps)
-      if (!ownTool.test(args[0] ?? "")) return `${task} runs ${[program.split("/").at(-1), ...args].join(" ").slice(0, 80)}, not one of Vite+'s own tools`
+      { readonly plan: Readonly<Record<string, { readonly steps: ReadonlyArray<Step> }>> }
+    for (const [task, { steps }] of Object.entries(plan.plan)) for (const step of steps)
+      if (!ownTool(step)) return `${task} runs ${[step.program?.split("/").at(-1), ...step.args ?? []].join(" ").slice(0, 80)}, not one of Vite+'s own tools`
   }
   return undefined
 }

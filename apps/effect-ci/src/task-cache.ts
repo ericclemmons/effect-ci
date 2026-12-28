@@ -2,7 +2,8 @@
 // object store: R2 in a deployed host. Only the host's own runs write, each into its own
 // branch's namespace (namespacedStore); a run reads its own and the default branch's. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
 // "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
-// checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
+// checks against its own inputs. Nothing uses it on a host yet: TaskCacheOutbound can serve it at
+// cache.ci, but no run gets a VP_REMOTE_CACHE_URL.
 
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 
