@@ -529,7 +529,7 @@ const npmCacheFolder = () => process.env.npm_config_cache || process.env.NPM_CON
 const npmLog = /^\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d{3}Z-debug-\d+\.log$/
 
 /** Whether a path outside the checkout is a tool's own cache or log, where that tool keeps it. */
-const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
+export const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
   const { env } = process
   const real = (path: string) => { try { return realpathSync(path) } catch { return path } }
   const below = (folder: string, path: string) => path === folder ? "" : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined
@@ -548,6 +548,8 @@ const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
   const logged = [...written].some(log)
   const rules = [
     ...named(tmpdir(), temporary),
+    // A task that Vite+ caches gets no TMPDIR.
+    ...named("/tmp", temporary),
     ...(env.NODE_COMPILE_CACHE ? named(env.NODE_COMPILE_CACHE, [new RegExp(`^(${compileCache})?$`)]) : []),
     (path: string) => logged && (npmLogs.includes(path) || log(path)),
     // When npm last looked for a newer npm.

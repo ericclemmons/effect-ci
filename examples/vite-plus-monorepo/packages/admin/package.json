@@ -1,0 +1,17 @@
+{
+  "name": "@monorepo/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "vp lint",
+    "test": "vp test run",
+    "build": "vp build"
+  },
+  "dependencies": {
+    "@monorepo/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "vite-plus": "1.12.0"
+  }
+}
