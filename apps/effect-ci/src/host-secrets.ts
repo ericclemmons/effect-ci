@@ -14,7 +14,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import type { SpanLog, SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
-import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
+import { namespacedStore, taskCacheNamespace, taskCacheRequest } from "./task-cache.ts";
 import type { Host } from "./host-object.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { landedOnly } from "./secret-grants.ts";
@@ -67,8 +67,8 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment,
 }
 
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
- * prefix per run (task-cache.ts taskCacheNamespace). `write` and `reads` are the
- * host's per-command grant (WorkspaceContainer.configureOutbound): the run's own. */
+ * prefix per repository and image (task-cache.ts taskCacheNamespace). `write` and `reads` are the
+ * host's per-command grant (WorkspaceContainer.configureOutbound). */
 export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string>; readonly open?: true }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
@@ -133,8 +133,14 @@ export class WorkspaceContainer extends Base {
     Promise<SupersedeOptions | undefined>) | undefined;
 
   protected override async checkSupersede(context: unknown, calls?: SpanLog) {
-    return WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never }, calls);
+    const supersede = await WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never }, calls);
+    this.tasksIn = supersede && taskCacheNamespace((context as { readonly repository: string }).repository, supersede.environment);
+    return supersede;
   }
+
+  /** Where the Vite+ results of its repository and image are. */
+  private tasksIn: string | undefined;
+  protected override taskCacheUrl() { return (this.env as HostSecretsEnvironment).TASK_CACHE && this.tasksIn ? "http://cache.ci" : undefined; }
 
   protected override keptBuilds() { return (this.env as HostSecretsEnvironment).TASK_CACHE; }
 
@@ -211,8 +217,7 @@ export class WorkspaceContainer extends Base {
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
       exports.TaskCacheOutbound({ props: open ?? {
-        ...(environment?.VP_REMOTE_CACHE === "read-write" && environment.EFFECT_CI_CACHE_WRITE ? { write: environment.EFFECT_CI_CACHE_WRITE } : {}),
-        reads: environment?.EFFECT_CI_CACHE_READS?.split(" ").filter(Boolean) ?? [] } }));
+        ...(this.tasksIn && environment?.VP_REMOTE_CACHE === "read-write" ? { write: this.tasksIn } : {}), reads: this.tasksIn ? [this.tasksIn] : [] } }));
     if (open) {
       await this.withheldDeployCredentials(undefined, exports.DeployOutbound!);
       return { ...environment, ...await this.withheldSecrets(undefined, exports.SecretOutbound!) };

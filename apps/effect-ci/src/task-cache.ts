@@ -1,9 +1,7 @@
-// A Vite+ remote task cache the host serves (`vp run` with VP_REMOTE_CACHE_URL), over any
-// object store: R2 in a deployed host. Only the host's own runs write, each into its own
-// branch's namespace (namespacedStore); a run reads its own and the default branch's. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
-// "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
-// checks against its own inputs. Nothing uses it on a host yet: TaskCacheOutbound can serve it at
-// cache.ci, but no run gets a VP_REMOTE_CACHE_URL.
+// Vite+'s remote task cache (`vp run` with VP_REMOTE_CACHE_URL), served by the host over any object store: R2 in a
+// deployed host. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md, "Protocol"): keys, values
+// and blobs are opaque, and a hit is only a candidate the client checks against its own inputs. The host serves it to
+// its checks at cache.ci (TaskCacheOutbound); what may be stored is up to @effect-ci/cloudflare's shared-tasks.ts.
 
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 
@@ -13,10 +11,10 @@ export interface TaskCacheStore {
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
 
-/** The one namespace a run of `repo` reads and writes: its own (`run`, its instance). A task's result
- * never counts in another run: an older one would replay a deploy that a revert must run again. The queue takes
- * passes from other branches' runs because of this (`pushedRunsLike`): sharing results between runs would reopen that. */
-export const taskCacheNamespace = (repo: string, run: string): string => sharedDigest("task-cache", repo, run);
+/** The namespace of `repo`'s checks that run in the same `image`, on any branch. Whoever can push can write to it,
+ * as they can fake a whole pass: accepted (SELF-HOST.md). A task that may ship something is never in it: an older
+ * result would replay a deploy that a revert must run again. */
+export const taskCacheNamespace = (repo: string, image: string): string => sharedDigest("task-cache", repo, image);
 
 /** A task cache store seen through namespaces: reads from the first of `reads` that has the
  * name, writes into `write` only. */
@@ -31,31 +29,8 @@ export const namespacedStore = (store: TaskCacheStore, write: string | undefined
   };
 };
 
-/**
- * One check run's results over those of the run before it (`from`): what @effect-ci/cloudflare's shared-tasks.ts replays and fills.
- * A task keeps several results, so one changed back to what it was replays. `own` is a new, unguessable name, and nobody reads its results before `keep`.
- */
-export const taskResults = (store: TaskCacheStore, from: string | undefined, own?: string) => {
-  const listOf = async (name: string | undefined): Promise<Readonly<Record<string, string>>> => {
-    const bytes = name && await store.get(`results/${name}`);
-    return bytes ? JSON.parse(new TextDecoder().decode(bytes)) as Record<string, string> : {};
-  };
-  let earlier: ReturnType<typeof listOf> | undefined;
-  const added: Record<string, string> = {}, blob = (name: string) => name.startsWith("blob/");
-  return {
-    store: {
-      // A blob's name is unguessable, and only an entry says it.
-      get: async name => { const at = blob(name) ? name : added[name] ?? (await (earlier ??= listOf(from)))[name]; return at === undefined ? undefined : store.get(at); },
-      put: async (name, bytes) => { const at = blob(name) ? name : `${own}/${name}`; await store.put(at, bytes); if (!blob(name)) added[name] = at; },
-    } satisfies TaskCacheStore,
-    /** Its results are whole: the next run of the check may replay them. */
-    keep: async () => { await store.put(`results/${own}`, new TextEncoder().encode(JSON.stringify({ ...await listOf(from), ...added }))); return own!; },
-    added: () => Object.keys(added).filter(name => name.startsWith("entries/")).length,
-  };
-};
-
-/** Entries a key keeps, newest first: the client uses the first whose inputs match. */
-const entriesPerKey = 8
+/** Entries a key keeps, newest first: the client uses the first whose inputs match. Many branches change the same package at once. */
+const entriesPerKey = 32
 const blobLimit = 64 * 1024 * 1024
 
 type Cbor = Uint8Array | string | null | number | ReadonlyArray<Cbor> | { readonly [key: string]: Cbor }

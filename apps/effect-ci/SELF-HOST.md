@@ -513,7 +513,18 @@ something makes the check run: `--force`, another command, image or dependencies
 effect-ci version.
 The branch's pass doesn't count for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
-A check never gets another check's Vite+ results: it runs those tasks itself.
+
+When a check does run, Vite+ replays every task whose inputs match one that already ran, on any branch of the
+repository, in the same image. So a thousand agents share one cache, and each runs only what it changed. A script
+that only starts Vite+ tasks (`vp run -r test`) gets this, with no setting:
+
+- Only Vite+'s own `lint`, `fmt`, `check`, `test`, `build` and `pack` are shared. If the script starts anything
+  else, such as `tsc` or a deploy, all its tasks run.
+- Nothing is shared from a check that is given a variable or secret, waits for an approval, runs Docker, asks Git
+  about its files or history, or leaves a file outside the project.
+- Tasks that ran run once more after the run, only to be stored. No push waits for that; its Container stops up to 3 minutes later.
+- Results stay a day. `--force` runs every task.
+- Whoever can push can fake a result, as they can fake a pass.
 
 A rollback deploys. Land A, land B, then revert to A's files: A's pass matches again, but B
 changed what the deploy read in between, so the deploy runs and B doesn't stay live.

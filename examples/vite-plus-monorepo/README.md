@@ -22,15 +22,15 @@ Change `packages/web` and run it again: each step runs one package's task and
 replays the other four.
 
 On a host, a push that changes nothing a step reads starts no Container. When
-a step does run there, it runs all its tasks.
+a step does run there, it replays what any other branch already ran.
 
-## Try sharing task results between runs
+## Measure it
 
-A trial of a host that keeps them ([`scripts/examples.ts`](../../scripts/examples.ts)),
-from the repository's root:
+[`scripts/examples.ts`](../../scripts/examples.ts) runs the same commits with
+and without shared results, from the repository's root:
 
 ```sh
-node scripts/examples.ts vite-plus-monorepo --tasks apart     # as it is today
+node scripts/examples.ts vite-plus-monorepo --tasks apart     # without sharing
 node scripts/examples.ts vite-plus-monorepo --tasks shared
 node scripts/examples.ts vite-plus-monorepo --tasks correct   # deploys, Git, files in /tmp
 ```

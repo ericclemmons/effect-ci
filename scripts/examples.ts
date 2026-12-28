@@ -14,7 +14,6 @@
 // A run saved with `--out` can be compared with too: give its file.
 import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
@@ -31,10 +30,9 @@ import { traceBinary } from "@effect-ci/ci/trace"
 import * as Effect from "effect/Effect"
 import { runEnvironment } from "../apps/effect-ci/src/deploy-credentials.ts"
 import { answers, type KeptPlan } from "../apps/effect-ci/src/kept-plan.ts"
-import { taskCacheRequest, taskResults, type TaskCacheStore } from "../apps/effect-ci/src/task-cache.ts"
+import { taskCacheRequest, type TaskCacheStore } from "../apps/effect-ci/src/task-cache.ts"
 import { checkRunMarker, standaloneProgram, type AskedCommand, type RunPlan } from "../apps/effect-ci/src/standalone-program.ts"
 import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../packages/cloudflare/src/branch-supersede.ts"
-import { clearedFirst } from "../packages/cloudflare/src/shared-tasks.ts"
 import { pack } from "../packages/effect-ci/pack.ts"
 import { nameDownloadableRelease } from "./downloadable-release.ts"
 
@@ -218,21 +216,19 @@ export default { fetch: async (request, env) => {
   return { plan: async (asked: object) => (await worker.dispatchFetch("http://host/", { method: "POST", body: JSON.stringify(asked) })).json(), stop: () => worker.dispose() as Promise<void> }
 }
 
-/** The host's task cache on this machine. Each grant has an address of its own; every request takes as long as one to a store far away. */
-const objects = new Map<string, Uint8Array>()
-const bucket: TaskCacheStore = { get: async (name) => objects.get(name), put: async (name, bytes) => { objects.set(name, bytes) } }
+/** The host's task cache on this machine. Every request takes as long as one to a store far away. */
 const taskCache = async () => {
-  const grants = new Map<string, readonly [TaskCacheStore, boolean]>()
+  const objects = new Map<string, Uint8Array>()
+  const store: TaskCacheStore = { get: async (name) => objects.get(name), put: async (name, bytes) => { objects.set(name, bytes) } }
   const server = createServer((request, response) => void (async () => {
-    const [, grant, ...path] = request.url!.split("/"), chunks: Array<Buffer> = []
+    const chunks: Array<Buffer> = []
     for await (const chunk of request) chunks.push(chunk as Buffer)
     await new Promise((resolve) => setTimeout(resolve, Number(process.env.CACHE_LATENCY ?? 50)))
-    const answer = await taskCacheRequest(new Request(`http://cache.ci/${path.join("/")}`, { method: request.method!, headers: request.headers as Record<string, string>, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }),
-      `/${path.join("/")}`, ...grants.get(grant!)!)
+    const answer = await taskCacheRequest(new Request(`http://cache.ci${request.url}`, { method: request.method!, headers: request.headers as Record<string, string>, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }), request.url!, store, true)
     response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()))
   })()).listen(0, "127.0.0.1")
   await once(server, "listening")
-  return { serve: async (store: TaskCacheStore, write: boolean) => { const grant = randomUUID(); grants.set(grant, [store, write]); return `http://127.0.0.1:${(server.address() as AddressInfo).port}/${grant}` }, stop: () => { server.close(); server.closeAllConnections() } }
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, stop: () => { server.close(); server.closeAllConnections() } }
 }
 
 const storage = () => {
@@ -279,24 +275,14 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const queue = on === "queue" ? { queue: { base: "main" } } : {}
     const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...queue }, async () => {})
     const landings = async () => landed, subscribe = async () => async () => {}
-    let options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
+    const options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
       ref: on === "queue" ? undefined : ref, ...queue, landings, landed: landings, changes,
       // A host's queue knows the runs of the branch a commit was pushed to.
       ...(values.tasks ? { pushed: async (commit = revision) => ({ branch: "my-change", runs: [`branch ${commit}`] }) } : {}),
       // What it reads of these is compared, as on a host.
       variables: { plain: async () => event, given: async (names) => Object.fromEntries(names.map((name) => [name, secrets[name] ?? null])), seal: branch("seal") }, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }
 
-    const vitePlus = new Map<string, readonly [number, number]>(), taskRuns = { ran: new Set<string>(), replayed: new Set<string>() }, filling: Array<Promise<void>> = []
-    if (values.tasks === "shared" || values.tasks === "correct") options = { ...options, tasks: { replay: async (from) => ({ VP_REMOTE_CACHE: "read", VP_REMOTE_CACHE_URL: await cache.serve(taskResults(bucket, from).store, false) }),
-      fill: ({ from, commands, execute, record }) => {
-        const began = Date.now(), results = taskResults(bucket, from, randomUUID())
-        filling.push((async () => {
-          const url = await cache.serve(results.store, true)
-          for (const { command, cwd } of commands) if ((await execute(`cd '${cwd}' && export PATH="$PWD/node_modules/.bin:$PATH" VP_REMOTE_CACHE=read-write VP_REMOTE_CACHE_URL='${url}' && ${clearedFirst} && ${command}`)).exitCode) return
-          await record(await results.keep())
-          steps.push({ step: `${results.added()} new results`, what: "store", start: began - started, end: since() })
-        })())
-      } } }
+    const vitePlus = new Map<string, readonly [number, number]>(), taskRuns = { ran: new Set<string>(), replayed: new Set<string>() }, fills: Array<readonly [stepId: string, command: string]> = []
     const containers = new Map<string, ReturnType<typeof start>>()
     const start = (stepId: string) => {
       // On a host the checkout is always at the same path, and Vite+ counts that path as an input. Here a check keeps its own.
@@ -363,7 +349,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           const isRun = /\$r run /.test(command), began = since()
           if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
           const result = command.includes(checkRunMarker)
-            ? await runSuperseded(options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, files, interrupt: async () => {} })
+            ? await runSuperseded(values.tasks && values.tasks !== "apart" ? { ...options, tasks: { url: cache.url, fill: (fill) => { fills.push([stepId, fill]) } } } : options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, files, interrupt: async () => {} })
             : await execute(command, granted)
           steps.push({ step: stepId, what: isRun ? "work" : /\b(npm ci|npm install|pnpm install|vp install|yarn)\b/.test(command) ? "install" : "machine", start: began, end: since() })
           if (isRun || result.exitCode) printed.push(result.stdout, result.stderr)
@@ -377,7 +363,11 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     } catch (error) { failure = error }
     const seconds = Math.round((Date.now() - started) / 100) / 10
     // Nobody waits for these: the push has its answer.
-    await Promise.all(filling)
+    await Promise.all(fills.map(async ([stepId, fill]) => {
+      const began = since(), { exitCode, stderr } = await container(stepId).execute(`export VP_REMOTE_CACHE=read-write VP_REMOTE_CACHE_URL='${cache.url}'; ${fill}`)
+      if (exitCode) failure ??= new Error(`results not stored: ${stderr}`)
+      steps.push({ step: stepId, what: "store", start: began, end: since() })
+    }))
     // A build that was replayed is the build a fresh one makes.
     let rebuilt = ""
     if (values.tasks === "shared" && [...taskRuns.replayed].some((task) => task.endsWith("#build"))) {
@@ -428,6 +418,9 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     put("packages/core/src/index.ts", () => core); await push("core as it was before")
     // Its branch pass, whose tasks were all replayed, still counts when it lands.
     const queued = await run("the same commit in the merge queue", "queue", { any: true }); rounds.push(queued)
+    // Another agent's branch, with no run of its own yet: what others stored replays there too.
+    git("checkout", "-qb", "another"); branches.clear()
+    put("packages/api/src/index.ts", (text) => `${text}\nexport const more = 1\n`); await push("another agent's first push (api)")
     if (process.platform !== "darwin" && queued.containers) (queued.wrong as Array<string>).push("the queue didn't take the branch's pass")
     return rounds
   }

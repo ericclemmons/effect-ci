@@ -376,8 +376,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
       GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
-      // Vite+ task results (task-cache.ts). No run is given it now (deleted-files.test.ts). Only the host
-      // writes it, for default-branch runs; every object expires a day after upload.
+      // Vite+ task results (task-cache.ts) and what builds wrote. Every object expires a day after upload.
       ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
         // Teardown has shown the bucket is the host's, and R2 refuses to delete one with anything in it.

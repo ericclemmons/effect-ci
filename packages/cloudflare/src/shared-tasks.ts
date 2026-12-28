@@ -4,23 +4,26 @@ import { nothingMore } from "@effect-ci/ci/supersede"
 import { toolFiles, type RawTrace } from "@effect-ci/ci/trace"
 
 /**
- * Vite+'s results of a check, kept for the check's next runs: a task whose inputs are as they were, or as they were again, replays.
- * Only Vite+'s own tools count (`otherProgram`): a task that may ship something runs each time.
+ * Vite+'s results, shared by every check of a repository that runs in the same image: one agent's task replays what another's stored.
+ * Vite+ compares all it read, so only the same work replays. Only its own tools count (`otherProgram`): a task that may ship something runs each time.
  */
 export interface SharedTasks {
-  /** Variables for a check that may replay the results `from` holds. */
-  readonly replay: (from: string) => Promise<Readonly<Record<string, string>>>
-  /** After a pass: stores the results of `commands`, each run by `execute` outside the trace, over those `from` holds.
-   * Vite+ stores nothing inside a trace. Nobody waits for it but the end of the Container. `record` gets their name. */
-  readonly fill: (fill: { readonly from: string | undefined; readonly commands: ReadonlyArray<TaskCommand>
-    readonly execute: (command: string) => Promise<{ readonly exitCode: number }>; readonly record: (tasks: string) => Promise<void> }) => void
+  /** Where Vite+ asks for them (`VP_REMOTE_CACHE_URL`). */
+  readonly url: string
+  /** Runs `command` in the check's folder once nothing else needs its Container, and lets it store there. Nobody waits for it but the end of the Container. */
+  readonly fill: (command: string) => void
 }
 /** A command that only starts Vite+ tasks, and its folder in the checkout. */
 export interface TaskCommand { readonly command: string; readonly cwd: string }
 
-/** Run before `fill`'s commands: in a package without a vite.config.ts of its own, `vp test` counts what is in Vitest's
- * cache as an input, and the traced run just filled that. No new machine has it, so the result would never replay. */
-export const clearedFirst = 'rm -rf "$(git rev-parse --show-toplevel)/node_modules/.vitest-cache"'
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+/**
+ * After a pass: runs the tasks of `commands` again, outside the trace, where Vite+ stores the results it doesn't have. It stores nothing inside one.
+ * First it empties Vitest's cache, which the traced run just filled: in a package without a vite.config.ts of its own, `vp test` counts
+ * what is in there as an input, and no new machine has it.
+ */
+export const fillCommand = (commands: ReadonlyArray<TaskCommand>): string => commands.map(({ command, cwd }) =>
+  `(cd ${quoted(cwd)} && rm -rf "$(git rev-parse --show-toplevel)/node_modules/.vitest-cache" && PATH="$PWD/node_modules/.bin:$PATH" && ${command})`).join(" && ")
 
 /** Where the CLI lists the `TaskCommand`s of a check, one JSON text a line. */
 export const taskCommandsPath = ".effect-ci/cache/vite-plus-commands"
