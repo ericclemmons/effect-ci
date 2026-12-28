@@ -33,7 +33,8 @@ export const unsharedWhy = (root: string, trace: RawTrace): string | undefined =
   const own = toolFiles(new Set(trace.writes))
   // A tool's temporary files are gone by now. One that is still there may be what a later command reads, or something it shipped.
   const left = trace.writes.find(path => path.startsWith("/") && !path.startsWith(`${root}/`) && !/^\/(dev|proc|sys)\//.test(path) && !own(path)
-    && existsSync(path) && statSync(path).isFile())
+    // Vitest's own, a random one on each machine.
+    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && existsSync(path) && statSync(path).isFile())
   return left && `it leaves ${left} outside the project`
 }
 

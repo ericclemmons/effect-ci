@@ -284,7 +284,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       variables: { plain: async () => event, given: async (names) => Object.fromEntries(names.map((name) => [name, secrets[name] ?? null])), seal: branch("seal") }, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }
 
     const vitePlus = new Map<string, readonly [number, number]>(), taskRuns = { ran: new Set<string>(), replayed: new Set<string>() }, filling: Array<Promise<void>> = []
-    if (values.tasks === "shared") options = { ...options, tasks: { replay: async (from) => ({ VP_REMOTE_CACHE: "read", VP_REMOTE_CACHE_URL: await cache.serve(taskResults(bucket, from).store, false) }),
+    if (values.tasks === "shared" || values.tasks === "correct") options = { ...options, tasks: { replay: async (from) => ({ VP_REMOTE_CACHE: "read", VP_REMOTE_CACHE_URL: await cache.serve(taskResults(bucket, from).store, false) }),
       fill: ({ from, commands, execute, record }) => {
         const began = Date.now(), results = taskResults(bucket, from, randomUUID())
         filling.push((async () => {
@@ -373,6 +373,15 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const seconds = Math.round((Date.now() - started) / 100) / 10
     // Nobody waits for these: the push has its answer.
     await Promise.all(filling)
+    // A build that was replayed is the build a fresh one makes.
+    let rebuilt = ""
+    if (values.tasks === "shared" && [...taskRuns.replayed].some((task) => task.endsWith("#build"))) {
+      const { execute } = container("test"), built = "find packages/*/dist -type f | sort | xargs shasum"
+      const { stdout: replayed } = await execute(built)
+      const { stdout: fresh, exitCode } = await execute(`export PATH="$PWD/node_modules/.bin:$PATH" && rm -rf packages/*/dist && vp run -r --no-cache build >/dev/null && ${built}`)
+      rebuilt = exitCode || !fresh || fresh !== replayed ? "a replayed build differs from a fresh one" : ""
+      console.log(`${name}, ${round}: ${replayed.trim().split("\n").length} built files, ${rebuilt || "the same as a fresh build's"}`)
+    }
     const output = printed.join("\n"), names = [...ran].sort()
     if (!failure && on === "queue") landed.unshift(revision)
     if (!answered && on === "main") {
@@ -382,6 +391,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const notReused = reuses && names.length ? [`not reused: ${names.join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []
     const notes = rerunsBecause(example) ? notReused : []
     const wrong = [
+      ...(rebuilt ? [rebuilt] : []),
       ...(failure && !fails ? [`failed: ${(failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.slice(0, 160)}`] : []),
       ...(!failure && fails ? ["passed, and should have failed"] : []),
       ...(!failure && !ran.size && !always.size && !reused.length ? ["ran nothing"] : []),
@@ -398,6 +408,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   }
 
   const rounds: Array<Round> = []
+  if (values.tasks === "correct") return await correct(origin, git, async (what, expected) => { const round = await run(what, "branch", { any: true, ...expected }); rounds.push(round); return round }, rounds)
   if (values.tasks) {
     const push = async (what: string) => { git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", what); rounds.push(await run(what, "branch", { any: true })) }
     const put = (path: string, change: (text: string) => string) => writeFileSync(join(origin, path), change(readFileSync(join(origin, path), "utf8")))
@@ -459,6 +470,46 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     await add("source again, queue", "queue", expected)
     await add("source again, main", "main", { reuses: true })
   }
+  return rounds
+}
+
+/** What no kept Vite+ result may do: stand for something that ships, or for a task whose input Vite+ doesn't see. */
+const correct = async (origin: string, git: (...args: ReadonlyArray<string>) => string, push: (what: string, expected?: Partial<Then>) => Promise<Round>, rounds: ReadonlyArray<Round>) => {
+  const shipped: Array<string> = []
+  const server = createServer((request, response) => { shipped.push(request.url!.slice(1)); response.end() }).listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const write = (path: string, text: string) => writeFileSync(join(origin, path), text), folder = join("packages", "web")
+  const manifest = JSON.parse(readFileSync(join(origin, folder, "package.json"), "utf8")) as { readonly scripts: object }
+  // It ships with no secret and leaves no file: nothing in a trace tells it from a test.
+  write(join(folder, "ship.mjs"), `import { readFileSync } from "node:fs"\nconst what = readFileSync("app.txt", "utf8")\nawait fetch("http://127.0.0.1:${(server.address() as AddressInfo).port}/" + what)\nif (what === "broken") process.exit(1)\n`)
+  write(join(folder, "files.mjs"), `import { execFileSync } from "node:child_process"\nif (execFileSync("git", ["ls-files"], { encoding: "utf8" }).includes("bad.txt")) process.exit(1)\n`)
+  write(join(folder, "message.mjs"), `import { execFileSync } from "node:child_process"\nif (execFileSync("git", ["log", "-1", "--format=%s"], { encoding: "utf8" }).includes("bad")) process.exit(1)\n`)
+  write(join(folder, "copied.mjs"), `import { readFileSync } from "node:fs"\nif (readFileSync("/tmp/effect-ci-copied.txt", "utf8").includes("bad")) process.exit(1)\n`)
+  write(join(folder, "package.json"), JSON.stringify({ ...manifest, scripts: { ...manifest.scripts, ship: "node ship.mjs", files: "node files.mjs", message: "node message.mjs", copied: "node copied.mjs" } }))
+  const steps = ["ship", "files", "message", "copied"], ci = (names: ReadonlyArray<string>) => `import * as CI from "effect-ci"\n${names.map((step) => `
+export const ${step} = CI.step("${step}", function* () {
+  const workspace = yield* CI.workspace${step === "copied" ? `\n  yield* workspace.exec("cp packages/web/copied.txt /tmp/effect-ci-copied.txt")` : ""}
+  yield* workspace.exec("cat always.txt")
+  return yield* workspace.exec("vp run @monorepo/web#${step}")
+})`).join("\n")}
+export default CI.on({ Push: () => CI.all([${names.join(", ")}]) })\n`
+  let count = 0
+  // Every check reads always.txt, so each starts a machine: what is asked here is whether its task runs there.
+  const commit = async (what: string, expected?: Partial<Then>) => { write("always.txt", `${count++}`); git("add", "-A"); git("commit", "-qm", what); return await push(what, expected) }
+  write(".agents/ci.ts", ci(steps)); write(join(folder, "copied.txt"), "good")
+  try {
+    write(join(folder, "app.txt"), "A"); await commit("ship A")
+    await commit("ship A again")
+    write(join(folder, "app.txt"), "B"); await commit("ship B")
+    write(join(folder, "app.txt"), "A"); await commit("back to A")
+    write(join(folder, "app.txt"), "broken"); await commit("ship something broken", { fails: true })
+    write(join(folder, "app.txt"), "A"); await commit("back to A after a failure")
+    console.log(`shipped, in order: ${shipped.join(" ")}`)
+    if (shipped.at(-1) !== "A" || shipped.filter((what) => what !== "A").join() !== "B,broken" || shipped.lastIndexOf("A") < shipped.indexOf("broken") || !shipped.slice(shipped.indexOf("B"), shipped.indexOf("broken")).includes("A")) (rounds.at(-1)!.wrong as Array<string>).push(`shipped ${shipped.join(" ")}`)
+    write(".agents/ci.ts", ci(["files"])); await commit("before a bad file"); write("packages/web/bad.txt", ""); await commit("a file that git ls-files finds", { fails: true }); git("rm", "-qf", "packages/web/bad.txt")
+    write(".agents/ci.ts", ci(["message"])); await commit("before a wrong message"); await commit("a bad message", { fails: true })
+    write(".agents/ci.ts", ci(["copied"])); await commit("before a copy"); write(join(folder, "copied.txt"), "bad"); await commit("a file copied to /tmp first", { fails: true })
+  } finally { server.close(); server.closeAllConnections() }
   return rounds
 }
 

@@ -38,6 +38,8 @@ jobs:
       matrix:
         tasks: [apart, shared]
         files: [0, 20]
+        include:
+          - { tasks: correct, files: 0 }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4

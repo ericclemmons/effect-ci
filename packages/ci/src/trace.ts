@@ -548,6 +548,8 @@ export const toolFiles = (written: ReadonlySet<string>): (path: string) => boole
   const logged = [...written].some(log)
   const rules = [
     ...named(tmpdir(), temporary),
+    // A task that Vite+ caches gets no TMPDIR.
+    ...named("/tmp", temporary),
     ...(env.NODE_COMPILE_CACHE ? named(env.NODE_COMPILE_CACHE, [new RegExp(`^(${compileCache})?$`)]) : []),
     (path: string) => logged && (npmLogs.includes(path) || log(path)),
     // When npm last looked for a newer npm.
