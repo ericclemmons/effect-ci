@@ -17,7 +17,7 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
-import { fillCommand, type SharedTasks } from "./shared-tasks.ts"
+import { cacheVariables, fillCommand, type SharedTasks } from "./shared-tasks.ts"
 import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -1288,7 +1288,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
   // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
   const calls = `made() { [ -z "$${CIInternal.callsName}" ] || { n=$(date +%s%3N); [ -z "$1" ] || printf '["%s",%s,%s]\\n' "$1" "$m" "$n" >>"$${CIInternal.callsName}"; m=$n; }; }; made; `
-  const replays = options.tasks && !fresh && !mayShip(check) ? `export VP_REMOTE_CACHE=read VP_REMOTE_CACHE_URL=${quote(options.tasks.url)}; ` : ""
+  const replays = options.tasks && !fresh && !mayShip(check) ? cacheVariables(options.tasks.url, "read") : ""
   const traced = calls + replays + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
@@ -1390,7 +1390,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   }
   if (options.tasks && tasks && passed && !mayShip(check)) {
     if ("no" in tasks) await say(`Vite+'s results aren't shared: ${tasks.no}`)
-    else options.tasks.fill(fillCommand(tasks.commands))
+    else options.tasks.fill(fillCommand(options.tasks.url, tasks.commands))
   }
   if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
     return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }

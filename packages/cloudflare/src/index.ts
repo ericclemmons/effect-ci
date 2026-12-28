@@ -623,10 +623,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         const bucket = this.keptBuilds?.()
         const files = bucket && keepsFiles(bucket, () => this.container(), cwd, () => this.materialize(stepId, revision, options), keeping => { this.keeping = keeping; this.ctx.waitUntil(keeping) })
         const url = this.taskCacheUrl?.()
-        const tasks = url ? { url, fill: (fill: string) => { this.filling = async () => {
-          const { exitCode, stderr } = await this.execute(fill, cwd, stepId, revision, cachePaths, root, options, { ...environment, VP_REMOTE_CACHE: "read-write", VP_REMOTE_CACHE_URL: url }, bindings)
+        const tasks = url ? { url, fill: (fill: string) => { this.fills.push(async () => {
+          const { exitCode, stderr } = await this.execute(fill, cwd, stepId, revision, cachePaths, root, options, { ...environment, VP_REMOTE_CACHE: "read-write" }, bindings)
           console.info("[shared-tasks]", exitCode ? `not stored: ${stderr.slice(-300)}` : "stored", stepId)
-        } } } satisfies SharedTasks : undefined
+        }) } } satisfies SharedTasks : undefined
         const result = checkOutcome(supersede ? await runSuperseded(tasks ? { ...supersede, tasks } : supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
@@ -663,8 +663,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   protected keptBuilds?(): R2Bucket | undefined
   /** Where the host serves Vite+'s results, for the check this Container runs (shared-tasks.ts). */
   protected taskCacheUrl?(): string | undefined
-  /** Stores this check's Vite+ results. It waits for the end of the run: until then another step may use this Container. */
-  private filling: (() => Promise<void>) | undefined
+  /** Each stores a check's Vite+ results. They wait for the end of the run: until then another step may use this Container. */
+  private fills: Array<() => Promise<void>> = []
 
   /** What this Container's build wrote is on its way there. */
   private keeping: Promise<void> | undefined
@@ -1221,13 +1221,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
   async release(reason: string): Promise<void> {
     await this.ctx.storage.put("released", true)
-    const { filling } = this
-    this.filling = undefined
+    const fills = this.fills.splice(0)
+    const filling = fills.length > 0
     // The alarm stops it even if this Object restarts meanwhile.
     await this.stopBy(Date.now() + (filling ? fillLimitMs : 0), reason)
     // Its run is over, and doesn't wait for this either.
     this.ctx.waitUntil(within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined)
-      .then(() => filling && within(filling(), fillLimitMs).catch(error => console.warn("[shared-tasks] not stored", String(error))))
+      .then(() => filling && within((async () => { for (const fill of fills) await fill() })(), fillLimitMs).catch(error => console.warn("[shared-tasks] not stored", String(error))))
       .then(() => filling && this.stopBy(Date.now(), reason)).then(() => this.stopDue()))
   }
 

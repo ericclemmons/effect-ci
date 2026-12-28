@@ -219,12 +219,13 @@ export default { fetch: async (request, env) => {
 /** The host's task cache on this machine. Every request takes as long as one to a store far away. */
 const taskCache = async () => {
   const objects = new Map<string, Uint8Array>()
-  const store: TaskCacheStore = { get: async (name) => objects.get(name), put: async (name, bytes) => { objects.set(name, bytes) } }
   const server = createServer((request, response) => void (async () => {
     const chunks: Array<Buffer> = []
     for await (const chunk of request) chunks.push(chunk as Buffer)
     await new Promise((resolve) => setTimeout(resolve, Number(process.env.CACHE_LATENCY ?? 50)))
-    const answer = await taskCacheRequest(new Request(`http://cache.ci${request.url}`, { method: request.method!, headers: request.headers as Record<string, string>, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }), request.url!, store, true)
+    const [, node, path] = /^\/(v[\w.-]+)(\/.*)$/.exec(request.url!) ?? []
+    const store: TaskCacheStore = { get: async (name) => objects.get(`${node}/${name}`), put: async (name, bytes) => { objects.set(`${node}/${name}`, bytes) } }
+    const answer = await taskCacheRequest(new Request(`http://cache.ci${path}`, { method: request.method!, headers: request.headers as Record<string, string>, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }), path!, store, true)
     response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()))
   })()).listen(0, "127.0.0.1")
   await once(server, "listening")
@@ -364,7 +365,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const seconds = Math.round((Date.now() - started) / 100) / 10
     // Nobody waits for these: the push has its answer.
     await Promise.all(fills.map(async ([stepId, fill]) => {
-      const began = since(), { exitCode, stderr } = await container(stepId).execute(`export VP_REMOTE_CACHE=read-write VP_REMOTE_CACHE_URL='${cache.url}'; ${fill}`)
+      const began = since(), { exitCode, stderr } = await container(stepId).execute(fill)
       if (exitCode) failure ??= new Error(`results not stored: ${stderr}`)
       steps.push({ step: stepId, what: "store", start: began, end: since() })
     }))

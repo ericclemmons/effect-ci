@@ -67,7 +67,7 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment,
 }
 
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
- * prefix per repository and image (task-cache.ts taskCacheNamespace). `write` and `reads` are the
+ * prefix per repository, image and version of Node.js (task-cache.ts taskCacheNamespace). `write` and `reads` are the
  * host's per-command grant (WorkspaceContainer.configureOutbound). */
 export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string>; readonly open?: true }> {
   override fetch(request: Request): Promise<Response> {
@@ -75,10 +75,14 @@ export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, 
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
     const { write, reads = [], open } = this.ctx.props;
     if (open) return Promise.resolve(new Response("No task cache in a Container that ci ssh opened", { status: 403 }));
-    return taskCacheRequest(request, new URL(request.url).pathname, namespacedStore({
+    // `/v24.1.0/fetch`: results of one Node.js never replay on another.
+    const [, node, path] = /^\/(v[\w.-]+)(\/.*)$/.exec(new URL(request.url).pathname) ?? [];
+    if (!node || !path) return Promise.resolve(new Response("No version of Node.js in the address", { status: 404 }));
+    const at = (namespace: string) => `${namespace} ${node}`;
+    return taskCacheRequest(request, path, namespacedStore({
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
       put: async (name, bytes) => { await bucket.put(name, bytes); },
-    }, write, reads), write !== undefined);
+    }, write && at(write), reads.map(at)), write !== undefined);
   }
 }
 

@@ -515,7 +515,7 @@ The branch's pass doesn't count for a check that uses the event, reads the commi
 or history, is granted a secret, asks for an approval or waits for one.
 
 When a check does run, Vite+ replays every task whose inputs match one that already ran, on any branch of the
-repository, in the same image. So a thousand agents share one cache, and each runs only what it changed. A script
+repository, in the same image and on the same Node.js. So a thousand agents share one cache, and each runs only what it changed. A script
 that only starts Vite+ tasks (`vp run -r test`) gets this, with no setting:
 
 - Only Vite+'s own `lint`, `fmt`, `check`, `test`, `build` and `pack` are shared. If the script starts anything

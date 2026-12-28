@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { nothingMore } from "@effect-ci/ci/supersede"
+import { projectNodeHome } from "@effect-ci/ci/project-node"
 import { toolFiles, type RawTrace } from "@effect-ci/ci/trace"
 
 /**
  * Vite+'s results, shared by every check of a repository that runs in the same image: one agent's task replays what another's stored.
- * Vite+ compares all it read, so only the same work replays. Only its own tools count (`otherProgram`): a task that may ship something runs each time.
+ * Vite+ compares the command, the system and all it read in the project, but not which Node.js ran it: that is in the address (`cacheVariables`). Only its own tools count (`otherProgram`): a task that may ship something runs each time.
  */
 export interface SharedTasks {
-  /** Where Vite+ asks for them (`VP_REMOTE_CACHE_URL`). */
+  /** Where Vite+ asks for them, before the version of Node.js. */
   readonly url: string
   /** Runs `command` in the check's folder once nothing else needs its Container, and lets it store there. Nobody waits for it but the end of the Container. */
   readonly fill: (command: string) => void
@@ -17,12 +18,15 @@ export interface SharedTasks {
 export interface TaskCommand { readonly command: string; readonly cwd: string }
 
 const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+/** Sets what Vite+ reads, in the shell a command starts in. */
+export const cacheVariables = (url: string, mode: "read" | "read-write"): string =>
+  `export VP_REMOTE_CACHE=${mode} VP_REMOTE_CACHE_URL=${quoted(url)}/"$(PATH="${projectNodeHome}/current/bin:$PATH" node --version)"; `
 /**
  * After a pass: runs the tasks of `commands` again, outside the trace, where Vite+ stores the results it doesn't have. It stores nothing inside one.
  * First it empties Vitest's cache, which the traced run just filled: in a package without a vite.config.ts of its own, `vp test` counts
  * what is in there as an input, and no new machine has it.
  */
-export const fillCommand = (commands: ReadonlyArray<TaskCommand>): string => commands.map(({ command, cwd }) =>
+export const fillCommand = (url: string, commands: ReadonlyArray<TaskCommand>): string => cacheVariables(url, "read-write") + commands.map(({ command, cwd }) =>
   `(cd ${quoted(cwd)} && rm -rf "$(git rev-parse --show-toplevel)/node_modules/.vitest-cache" && PATH="$PWD/node_modules/.bin:$PATH" && ${command})`).join(" && ")
 
 /** Where the CLI lists the `TaskCommand`s of a check, one JSON text a line. */
