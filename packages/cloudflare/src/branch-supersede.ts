@@ -17,6 +17,7 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
+import type { SharedTasks } from "./shared-tasks.ts"
 import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -107,6 +108,10 @@ export interface CheckAttempt {
   readonly reported?: true
   readonly result?: CheckResult
   readonly files?: KeptFiles | { readonly no: string }
+  /** The Vite+ results it left, its own and those it replayed (`SharedTasks.fill`). */
+  readonly tasks?: string
+  /** When it started. */
+  readonly at?: number
   readonly cancelled?: { readonly by: string; readonly input: string }
   /** The last of the branch's runs (`since`) it is known to count for: its own, or a later one that reused it. */
   readonly through?: number
@@ -177,7 +182,7 @@ export interface Waiter { readonly run: string; readonly stepId: string; readonl
 export type BranchEvent = { readonly head: string } | { readonly attempt: CheckAttempt }
 
 /** What a run changes on an attempt: its outcome, or a newer commit it counts for. */
-export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through" | "files">> & { readonly countFor?: string }
+export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through" | "files" | "tasks">> & { readonly countFor?: string }
 
 /** Results kept per attempt. A Durable Object value holds at most 2 MB. */
 const outputLimit = 32 * 1024
@@ -570,6 +575,8 @@ export interface SupersedeOptions {
 /** Supersession inside a check's Container (its WorkspaceContainer): the coordinator's
  * `BranchEvent`s, until the returned stop. Nothing polls: no head polls, no heartbeats. */
 export interface SupersedeRun extends SupersedeOptions {
+  /** Keeps Vite+'s results between a check's runs. Without it, a check that runs runs all its tasks. */
+  readonly tasks?: SharedTasks
   readonly subscribe: (listener: (event: BranchEvent) => void) => Promise<() => Promise<void>>
 }
 
@@ -1169,6 +1176,13 @@ const lookedUpOnce = <O extends SupersedeOptions>(options: O): O => {
     ...(pushed ? { pushed: (commit?: string) => commit === undefined ? own!() : pushed(commit) } : {}) }
 }
 
+/** The step's latest run before this one, on this branch or on what landed: never an older one instead of one that failed. */
+const latestOf = async (options: SupersedeOptions, check: AskedCheck, step: string): Promise<CheckAttempt | undefined> => {
+  const [pushed, landed] = await Promise.all([options.pushed?.(), (options.landings ?? options.mainLandings)?.()])
+  const found = await Promise.all([options.coordinator, pushed?.coordinator, options.fallback, ...(landed ?? []).map(({ coordinator }) => coordinator)].map(at => at?.previous(step, check.run)))
+  return found.filter(attempt => !!attempt).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || Number(!!b.tasks) - Number(!!a.tasks))[0]
+}
+
 export const runSuperseded = async (options: SupersedeRun, check: SupersededCommand): Promise<CheckResult> => {
   const { coordinator } = options
   const key = checkKey(options, check)
@@ -1238,7 +1252,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   if (because) check.because?.(because)
-  wrote.push(coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
+  // Its latest earlier run, here or landed, whatever became of it: an older one's results may be from before something else shipped.
+  const last = options.tasks && !fresh && !mayShip(check) ? await latestOf(first, check, step) : undefined
+  const from = last?.key === key && last.state === "passed" ? last.tasks : undefined
+  wrote.push(coordinator.start({ id, key, step, label, at: Date.now(), run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
   if (inTurn) {
     await Promise.all(wrote)
     await turn(options, check, id, say)
@@ -1283,7 +1300,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
   // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
   const calls = `made() { [ -z "$${CIInternal.callsName}" ] || { n=$(date +%s%3N); [ -z "$1" ] || printf '["%s",%s,%s]\\n' "$1" "$m" "$n" >>"$${CIInternal.callsName}"; m=$n; }; }; made; `
-  const traced = calls + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  const replays = from ? Object.entries(await options.tasks!.replay(from)).map(([name, value]) => `export ${name}=${quote(value)}; `).join("") : ""
+  const traced = calls + replays + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
       `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; ${startLook}EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; ${endLook}made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', work ? `${summarizer} keep` : summarizer)}made "node: what it read"; (exit $c); ` +
@@ -1360,7 +1378,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     const before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }
-  const { incomplete, unknown, tools, files } = summary
+  const { incomplete, unknown, tools, files, tasks } = summary
   // Its own CLI never opened what the brought step read, and depends on it all the same.
   const reads = kept && "build" in kept ? withReads(summary.reads, kept.build.reads) : summary.reads
   const names = passed && plain ? reportedNames(variables) : undefined
@@ -1381,6 +1399,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     if ("no" in files) await coordinator.update(id, { files })
     else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: "no" in file ? file : { ...file, at: Date.now(), work,
       variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
+  }
+  if (options.tasks && tasks && passed && !mayShip(check)) {
+    if ("no" in tasks) await say(`Vite+'s results count for this run only: ${tasks.no}`)
+    else options.tasks.fill({ from, commands: tasks.commands, execute: command => check.execute(command, id), record: async tasks => coordinator.update(id, { tasks }) })
   }
   if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
     return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }

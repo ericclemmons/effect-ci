@@ -30,6 +30,29 @@ export const namespacedStore = (store: TaskCacheStore, write: string | undefined
   };
 };
 
+/**
+ * One check run's results over those of the run before it (`from`): what @effect-ci/cloudflare's shared-tasks.ts replays and fills.
+ * A task has one result, its newest. `own` is a new, unguessable name, and nobody reads its results before `keep`.
+ */
+export const taskResults = (store: TaskCacheStore, from: string | undefined, own?: string) => {
+  const listOf = async (name: string | undefined): Promise<Readonly<Record<string, string>>> => {
+    const bytes = name && await store.get(`results/${name}`);
+    return bytes ? JSON.parse(new TextDecoder().decode(bytes)) as Record<string, string> : {};
+  };
+  let earlier: ReturnType<typeof listOf> | undefined;
+  const added: Record<string, string> = {}, blob = (name: string) => name.startsWith("blob/");
+  return {
+    store: {
+      // A blob's name is unguessable, and only an entry says it.
+      get: async name => { const at = blob(name) ? name : added[name] ?? (own ? undefined : (await (earlier ??= listOf(from)))[name]); return at === undefined ? undefined : store.get(at); },
+      put: async (name, bytes) => { const at = blob(name) ? name : `${own}/${name}`; await store.put(at, bytes); if (!blob(name)) added[name] = at; },
+    } satisfies TaskCacheStore,
+    /** Its results are whole: the next run of the check may replay them. */
+    keep: async () => { await store.put(`results/${own}`, new TextEncoder().encode(JSON.stringify({ ...await listOf(from), ...added }))); return own!; },
+    added: () => Object.keys(added).filter(name => name.startsWith("entries/")).length,
+  };
+};
+
 /** Entries a key keeps, newest first: the client uses the first whose inputs match. */
 const entriesPerKey = 8
 const blobLimit = 64 * 1024 * 1024

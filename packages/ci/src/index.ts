@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { appendFileSync, constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -58,7 +58,7 @@ import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, givenAnswers, grantedSecrets, slackChannel, uncached } from "./uncached.ts"
 import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
-import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
+import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, onlyTasks, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -1206,6 +1206,13 @@ export class Workspace {
       }
       if (nested) {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
+        // For the host, which may keep these tasks' results for the check's next run (@effect-ci/cloudflare's shared-tasks.ts).
+        const tasks = bindings || declared || always ? undefined : onlyTasks(workspace.cwd, command)
+        if (tasks && onHost()) yield* Effect.sync(() => {
+          const root = Trace.cacheRoot(workspace.cwd)
+          mkdirSync(join(root, ".effect-ci/cache"), { recursive: true })
+          appendFileSync(join(root, ".effect-ci/cache/vite-plus-commands"), `${JSON.stringify({ command: tasks, cwd: realpathSync(workspace.cwd) })}\n`)
+        })
       } else if (cacheable && !bindings && !declared && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
         return yield* vitePlusExec(workspace, command, tracer, options?.[displayedCommand])

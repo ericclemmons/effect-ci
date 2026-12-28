@@ -28,3 +28,23 @@ jobs:
       - run: bash verification/nested.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
       - run: bash verification/roundabout.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
       - run: bash verification/outside.sh "$GITHUB_WORKSPACE/packages/effect-ci/trace/linux-x64/effect-ci-trace"
+
+  trial:
+    name: ${{ matrix.tasks }}, ${{ matrix.files }} slow test files a package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tasks: [apart, shared]
+        files: [0, 20]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/examples.ts vite-plus-monorepo --tasks ${{ matrix.tasks }} --verbose
+        env:
+          TEST_FILES: ${{ matrix.files }}

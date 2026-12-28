@@ -3,6 +3,7 @@
  * in the check's Container (check-reads-main.ts): the traces of a big project are many megabytes, and its Objects
  * share 128 MB. Only the compressed record leaves it.
  */
+import type { sharedTasksOf } from "./shared-tasks.ts"
 import { dockerFiles, type GitAnswers } from "@effect-ci/ci/supersede"
 import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import { packagesFolder, rawTrace, tracedInputs, unreadableName, type RawTrace } from "@effect-ci/ci/trace"
@@ -170,6 +171,8 @@ export interface ReadsSummary {
   readonly tools?: Readonly<Record<string, string>>
   /** How big the pack of all it wrote is, or why there is none. */
   readonly files?: { readonly size: number } | { readonly no: string }
+  /** Its Vite+ commands, or why their results count for no other run. */
+  readonly tasks?: ReturnType<typeof sharedTasksOf>
 }
 export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined, before: CheckoutBefore | undefined): ReadsSummary => {
   if (!trace) return { unknown: noTrace }
@@ -193,11 +196,11 @@ export const summaryText = ({ reads, ...summary }: ReadsSummary): string =>
 export const summaryOf = (text: string | undefined): ReadsSummary | undefined => {
   if (!text || text.length > 2 * packedLimit) return undefined
   try {
-    const { version, reads, unknown, incomplete, tools, files } = JSON.parse(text) as Record<string, unknown>
+    const { version, reads, unknown, incomplete, tools, files, tasks } = JSON.parse(text) as Record<string, unknown>
     if (version !== 1 || (typeof reads === "string") === (typeof unknown === "string")) return undefined
     const ran = Object.entries(tools ?? {}).filter((entry): entry is [string, string] => /^[a-z0-9.+-]{1,30}$/.test(entry[0]) && typeof entry[1] === "string" && /^[\w.+:~-]{1,60}$/.test(entry[1])).slice(0, 30)
     const { size, no } = (files ?? {}) as Record<string, unknown>
-    const known = { ...(ran.length ? { tools: Object.fromEntries(ran) } : {}), ...(Number.isSafeInteger(size) && size as number > 0 && size as number <= keptLimit ? { files: { size: size as number } } : typeof no === "string" ? { files: { no: no.slice(0, 300) } } : {}) }
+    const known = { ...(tasks ? { tasks: tasks as NonNullable<ReadsSummary["tasks"]> } : {}), ...(ran.length ? { tools: Object.fromEntries(ran) } : {}), ...(Number.isSafeInteger(size) && size as number > 0 && size as number <= keptLimit ? { files: { size: size as number } } : typeof no === "string" ? { files: { no: no.slice(0, 300) } } : {}) }
     return typeof reads === "string" ? { ...known, reads: new Uint8Array(Buffer.from(reads, "base64")) }
       : { ...known, unknown: String(unknown).slice(0, 500), ...(typeof incomplete === "string" ? { incomplete: incomplete.slice(0, 500) } : {}) }
   } catch { return undefined }

@@ -9,14 +9,20 @@
 // Each example is also copied out and installed as a user would, with effect-ci as npm would publish it from this
 // checkout, or an exact `--release <version>` from npm, and run there with its own command.
 // It exits 1 when something is wrong that wasn't there; without it, when anything is wrong.
+// `--tasks shared` keeps Vite+'s task results between the runs of `vite-plus-monorepo`, `--tasks apart` doesn't: the same commits either way,
+// with each round's timeline.
 // A run saved with `--out` can be compared with too: give its file.
 import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { once } from "node:events"
+import { createServer } from "node:http"
 import { createRequire } from "node:module"
+import type { AddressInfo } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parseArgs } from "node:util"
+import { parseArgs, stripVTControlCharacters } from "node:util"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { broughtPath } from "@effect-ci/ci/kept-build"
@@ -25,6 +31,7 @@ import { traceBinary } from "@effect-ci/ci/trace"
 import * as Effect from "effect/Effect"
 import { runEnvironment } from "../apps/effect-ci/src/deploy-credentials.ts"
 import { answers, type KeptPlan } from "../apps/effect-ci/src/kept-plan.ts"
+import { taskCacheRequest, taskResults, type TaskCacheStore } from "../apps/effect-ci/src/task-cache.ts"
 import { checkRunMarker, standaloneProgram, type AskedCommand, type RunPlan } from "../apps/effect-ci/src/standalone-program.ts"
 import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../packages/cloudflare/src/branch-supersede.ts"
 import { pack } from "../packages/effect-ci/pack.ts"
@@ -149,13 +156,13 @@ const examples: Readonly<Record<string, Example>> = {
   "secure-secrets": { secrets: { GITHUB_TOKEN: "made-up-for-this-run" } },
 }
 
-interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly containers: number; readonly wrong: ReadonlyArray<string>; readonly notes?: ReadonlyArray<string>
+interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly containers: number; readonly tasks?: { readonly ran: ReadonlyArray<string>; readonly replayed: ReadonlyArray<string> }; readonly wrong: ReadonlyArray<string>; readonly notes?: ReadonlyArray<string>
   /** Each command and reuse, in ms since the round started: the round's timeline. */
-  readonly steps?: ReadonlyArray<{ readonly step: string; readonly what: "plan" | "machine" | "install" | "work" | "reused"; readonly start: number; readonly end: number }> }
+  readonly steps?: ReadonlyArray<{ readonly step: string; readonly what: "plan" | "machine" | "install" | "work" | "reused" | "tasks" | "store"; readonly start: number; readonly end: number }> }
 /** On a Mac, a step that ran a program whose reads macOS hides isn't reused: best effort there, so a rerun is a note. */
 const rerunsBecause = (example: Example) => example.reruns ?? (process.platform === "darwin" ? "macOS hides what some programs read, so the step runs again" : undefined)
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, release: { type: "string" }, lifecycle: { type: "boolean" }, verbose: { type: "boolean", short: "v" } } })
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, release: { type: "string" }, lifecycle: { type: "boolean" }, tasks: { type: "string" }, verbose: { type: "boolean", short: "v" } } })
 if (!values.verbose) console.info = () => {}
 const repository = fileURLToPath(new URL("..", import.meta.url)), cli = join(repository, "packages/cli/src/hosted.ts"), root = "/workspace/repository"
 const tracer = traceBinary()
@@ -210,6 +217,23 @@ export default { fetch: async (request, env) => {
   return { plan: async (asked: object) => (await worker.dispatchFetch("http://host/", { method: "POST", body: JSON.stringify(asked) })).json(), stop: () => worker.dispose() as Promise<void> }
 }
 
+/** The host's task cache on this machine. Each grant has an address of its own; every request takes as long as one to a store far away. */
+const objects = new Map<string, Uint8Array>()
+const bucket: TaskCacheStore = { get: async (name) => objects.get(name), put: async (name, bytes) => { objects.set(name, bytes) } }
+const taskCache = async () => {
+  const grants = new Map<string, readonly [TaskCacheStore, boolean]>()
+  const server = createServer((request, response) => void (async () => {
+    const [, grant, ...path] = request.url!.split("/"), chunks: Array<Buffer> = []
+    for await (const chunk of request) chunks.push(chunk as Buffer)
+    await new Promise((resolve) => setTimeout(resolve, Number(process.env.CACHE_LATENCY ?? 50)))
+    const answer = await taskCacheRequest(new Request(`http://cache.ci/${path.join("/")}`, { method: request.method!, headers: request.headers as Record<string, string>, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }),
+      `/${path.join("/")}`, ...grants.get(grant!)!)
+    response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()))
+  })()).listen(0, "127.0.0.1")
+  await once(server, "listening")
+  return { serve: async (store: TaskCacheStore, write: boolean) => { const grant = randomUUID(); grants.set(grant, [store, write]); return `http://127.0.0.1:${(server.address() as AddressInfo).port}/${grant}` }, stop: () => { server.close(); server.closeAllConnections() } }
+}
+
 const storage = () => {
   const values = new Map<string, unknown>()
   return {
@@ -254,11 +278,22 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const queue = on === "queue" ? { queue: { base: "main" } } : {}
     const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...queue }, async () => {})
     const landings = async () => landed, subscribe = async () => async () => {}
-    const options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
+    let options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
       ref: on === "queue" ? undefined : ref, ...queue, landings, landed: landings, changes,
       // What it reads of these is compared, as on a host.
       variables: { plain: async () => event, given: async (names) => Object.fromEntries(names.map((name) => [name, secrets[name] ?? null])), seal: branch("seal") }, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }
 
+    const vitePlus = new Map<string, readonly [number, number]>(), taskRuns = { ran: new Set<string>(), replayed: new Set<string>() }, filling: Array<Promise<void>> = []
+    if (values.tasks === "shared") options = { ...options, tasks: { replay: async (from) => ({ VP_REMOTE_CACHE: "read", VP_REMOTE_CACHE_URL: await cache.serve(taskResults(bucket, from).store, false) }),
+      fill: ({ from, commands, execute, record }) => {
+        const began = Date.now(), results = taskResults(bucket, from, randomUUID())
+        filling.push((async () => {
+          const url = await cache.serve(results.store, true)
+          for (const { command, cwd } of commands) if ((await execute(`cd '${cwd}' && export PATH="$PWD/node_modules/.bin:$PATH" VP_REMOTE_CACHE=read-write VP_REMOTE_CACHE_URL='${url}' && ${command}`)).exitCode) return
+          await record(await results.keep())
+          steps.push({ step: `${results.added()} new results`, what: "store", start: began - started, end: since() })
+        })())
+      } } }
     const containers = new Map<string, ReturnType<typeof start>>()
     const start = () => {
       const workspace = temporary(), directory = join(workspace, "repository")
@@ -273,7 +308,10 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           // On a Mac, pnpm runs macOS's xattr on what it puts in a new store, and nothing sees what that reads: this machine's store.
           .replaceAll(/ p?npm_config_store_dir=\S+/g, "")
         execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
-          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr }))
+          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr })).stdout?.on("data", (chunk: string) => {
+            // When Vite+ was at work, for the timeline.
+            if (/\$ vp |vp run: /.test(chunk)) vitePlus.set(workspace, [vitePlus.get(workspace)?.[0] ?? Date.now(), Date.now()])
+          })
       })
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined,
         files: { keep: (file: string, size: number, record: (kept: { readonly key: string; readonly hash: string; readonly size: number }) => Promise<void>) => {
@@ -315,7 +353,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           exists: ({ cwd }, file, stepId) => Effect.sync(() => existsSync(container(stepId).path(cwd, file))),
         },
         executor: { execute: ({ command, stepId, ...request }) => Effect.promise(async () => {
-          const { execute, readFile, files } = container(stepId), names = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? []
+          const { execute, readFile, files, path } = container(stepId), names = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? []
           const granted = Object.fromEntries(names.flatMap((name) => secrets[name] === undefined ? [] : [[name, secrets[name]]]))
           const isRun = /\$r run /.test(command), began = since()
           if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
@@ -324,12 +362,18 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
             : await execute(command, granted)
           steps.push({ step: stepId, what: isRun ? "work" : /\b(npm ci|npm install|pnpm install|vp install|yarn)\b/.test(command) ? "install" : "machine", start: began, end: since() })
           if (isRun || result.exitCode) printed.push(result.stdout, result.stderr)
+          if (isRun) for (const [, folder, tool, hit] of stripVTControlCharacters(result.stdout).matchAll(/~\/packages\/([\w-]+)\$ vp (\w+)[^\n◉]*(◉)?/g)) taskRuns[hit ? "replayed" : "ran"].add(`${stepId}: ${folder}#${tool === "pack" ? "build" : tool}`)
+          const busy = isRun && vitePlus.get(path("", "/workspace"))
+          if (busy) steps.push({ step: stepId, what: "tasks", start: busy[0] - started, end: busy[1] - started })
           if (values.verbose) console.log(`--- ${name}, ${round}: ${stepId} exited ${result.exitCode}\n${result.stdout}${result.stderr}`)
           return result
         }) },
       })
     } catch (error) { failure = error }
-    const seconds = Math.round((Date.now() - started) / 100) / 10, output = printed.join("\n"), names = [...ran].sort()
+    const seconds = Math.round((Date.now() - started) / 100) / 10
+    // Nobody waits for these: the push has its answer.
+    await Promise.all(filling)
+    const output = printed.join("\n"), names = [...ran].sort()
     if (!failure && on === "queue") landed.unshift(revision)
     if (!answered && on === "main") {
       const checks = plan?.checks.flatMap((id) => asks.get(id) ?? [])
@@ -350,10 +394,24 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       ...(neverPrints && output.includes(neverPrints) ? [`printed ${neverPrints}`] : []),
       ...(Object.values(secrets).some((secret) => output.includes(secret)) ? ["printed a secret"] : []),
     ]
-    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, containers: containers.size, wrong, ...(notes.length ? { notes } : {}), steps: [{ step: "", what: "plan" as const, start: 0, end: Math.min(seconds * 1000, ...steps.map(({ start }) => start)) }, ...steps] }
+    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, containers: containers.size, tasks: { ran: [...taskRuns.ran].sort(), replayed: [...taskRuns.replayed].sort() }, wrong, ...(notes.length ? { notes } : {}), steps: [{ step: "", what: "plan" as const, start: 0, end: Math.min(seconds * 1000, ...steps.map(({ start }) => start)) }, ...steps] }
   }
 
   const rounds: Array<Round> = []
+  if (values.tasks) {
+    const push = async (what: string) => { git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", what); rounds.push(await run(what, "branch", { any: true })) }
+    const put = (path: string, change: (text: string) => string) => writeFileSync(join(origin, path), change(readFileSync(join(origin, path), "utf8")))
+    for (let file = 0; file < Number(process.env.TEST_FILES ?? 0); file++) for (const folder of readdirSync(join(origin, "packages")))
+      writeFileSync(join(origin, "packages", folder, `src/generated-${file}.test.ts`), `import { expect, test } from "vite-plus/test"\n\ntest("sums", () => {\n  let sum = 0\n  for (let i = 0; i < 2e8; i++) sum += i % 7\n  expect(sum).toBeGreaterThan(${file})\n})\n`)
+    const core = readFileSync(join(origin, "packages/core/src/index.ts"), "utf8")
+    await push("first push")
+    await push("nothing changed")
+    put("packages/web/src/page.ts", (text) => `${text}\nexport const footer = "web"\n`); await push("a leaf package (web)")
+    put("packages/core/src/index.ts", (text) => `${text}\nexport const shout = (name: string): string => title(name).toUpperCase()\n`); await push("a package others use (core)")
+    put("NOTES.md", (text) => `${text}more\n`); await push("a file no task reads")
+    put("packages/core/src/index.ts", () => core); await push("core as it was before")
+    return rounds
+  }
   const add = async (...args: Parameters<typeof run>) => { const round = await run(...args); rounds.push(round); return !round.wrong.length }
   const failed = () => rounds.some(({ wrong }) => wrong.some((text) => text.startsWith("failed")))
   await add("first, queue", "queue")
@@ -473,7 +531,11 @@ const runAll = async (): Promise<ReadonlyArray<Result>> => {
     // An older commit may not have it yet.
     if (!existsSync(join(repository, "examples", name))) continue
     const rounds = await runExample(name, examples[name]!).catch((error: unknown): ReadonlyArray<Round> => [{ name: "setup", seconds: 0, ran: [], reused: [], asked: 0, containers: 0, wrong: [String(error).split("\n")[0]!] }])
-    const result = { name, passed: rounds.every(({ wrong }) => !wrong.length), rounds, copied: runCopy(name, examples[name]!, effectCi) ?? "" }
+    if (values.tasks) for (const round of rounds) {
+      console.log(`\n### ${round.name}: ${round.seconds.toFixed(1)} s, ${round.containers} machines${round.wrong.length ? ` WRONG: ${round.wrong.join("; ")}` : ""}\nran ${round.tasks?.ran.join(", ") || "nothing"}\nreplayed ${round.tasks?.replayed.join(", ") || "nothing"}`)
+      for (const { step, what, start, end } of [...round.steps ?? []].sort((a, b) => a.start - b.start)) if (end - start >= 20 || what === "reused") console.log(`  ${(start / 1000).toFixed(2).padStart(6)} ${(end / 1000).toFixed(2).padStart(6)}  ${what.padEnd(8)} ${step}`)
+    }
+    const result = { name, passed: rounds.every(({ wrong }) => !wrong.length), rounds, copied: values.tasks ? "" : runCopy(name, examples[name]!, effectCi) ?? "" }
     results.push(result)
     console.log(`| ${name} | ${resultOf(result)} | ${copyOf(result)} | ${columns.map((column) => secondsOf(rounds.find((round) => round.name === column))).join(" | ")} |`)
     for (const path of temporaries.splice(kept)) rmSync(path, { recursive: true, force: true })
@@ -504,6 +566,7 @@ const worseThan = (before: ReadonlyArray<Result>, after: ReadonlyArray<Result>) 
 })
 
 const effectCi = values.release ? `effect-ci@${values.release}` : pack(temporary())
+let cache!: Awaited<ReturnType<typeof taskCache>>
 let sandbox!: Awaited<ReturnType<typeof planSandbox>>
 let kept = temporaries.length, before: ReadonlyArray<Result> | undefined, against = "", results: ReadonlyArray<Result> = []
 try {
@@ -529,10 +592,11 @@ try {
     before = (JSON.parse(readFileSync(join(out, file), "utf8")) as Saved).examples
   }
   sandbox = await planSandbox()
+  cache = await taskCache()
   table(`The examples of ${here}`)
   results = await runAll()
   if (before) compare(against, before, results)
-} finally { await sandbox?.stop(); for (const path of temporaries) rmSync(path, { recursive: true, force: true }) }
+} finally { await sandbox?.stop(); cache?.stop(); for (const path of temporaries) rmSync(path, { recursive: true, force: true }) }
 
 if (values.out) {
   const date = new Date().toISOString(), file = join(values.out, `${date.slice(0, 16).replaceAll(":", "")}-${commit.slice(0, 8)}.json`)
