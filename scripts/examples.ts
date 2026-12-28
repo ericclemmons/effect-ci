@@ -424,6 +424,9 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     put("packages/core/src/index.ts", (text) => `${text}\nexport const shout = (name: string): string => title(name).toUpperCase()\n`); await push("a package others use (core)")
     put("NOTES.md", (text) => `${text}more\n`); await push("a file no task reads")
     put("packages/core/src/index.ts", () => core); await push("core as it was before")
+    // Its branch pass, whose tasks were all replayed, still counts when it lands.
+    const queued = await run("the same commit in the merge queue", "queue", { any: true }); rounds.push(queued)
+    if (process.platform !== "darwin" && queued.containers) (queued.wrong as Array<string>).push("the queue didn't take the branch's pass")
     return rounds
   }
   const add = async (...args: Parameters<typeof run>) => { const round = await run(...args); rounds.push(round); return !round.wrong.length }
