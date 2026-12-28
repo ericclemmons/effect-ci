@@ -42,13 +42,14 @@ export const unsharedWhy = (root: string, trace: RawTrace): string | undefined =
   if (trace.docker) return "it runs Docker"
   const asked = Object.keys(trace.answers ?? {}).find(question => question !== nothingMore && question !== "its top folder")
   if (asked) return `it asks Git for ${asked}`
-  const git = [...trace.reads, ...trace.readDirs].find(path => path.startsWith(`${root}/.git/`) && path !== `${root}/.git/info/exclude`)
+  // The second is the host's own: where the CLI reports what passed.
+  const git = [...trace.reads, ...trace.readDirs].find(path => path.startsWith(`${root}/.git/`) && ![`${root}/.git/info/exclude`, `${root}/.git/effect-ci-host-evidence.jsonl`].includes(path))
   if (git) return `it reads ${git.slice(root.length + 1)}`
   const own = toolFiles(new Set(trace.writes))
   // A tool's temporary files are gone by now. One that is still there, and not empty as a lock is, may be what a later command reads, or something it shipped.
   const left = trace.writes.find(path => path.startsWith("/") && !path.startsWith(`${root}/`) && !/^\/(dev|proc|sys)\//.test(path) && !own(path)
-    // Vitest's own, a random one on each machine.
-    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && existsSync(path) && statSync(path).isFile() && statSync(path).size > 0)
+    // Vitest's own, a random one on each machine, and pnpm's note of the lockfiles it looked at.
+    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && !path.endsWith("/pnpm/lockfile-verified.jsonl") && existsSync(path) && statSync(path).isFile() && statSync(path).size > 0)
   return left && `it leaves ${left} outside the project`
 }
 

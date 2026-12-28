@@ -320,7 +320,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const reuse = async ({ stepId, command }: Pick<AskedCommand, "stepId" | "command">) => { const at = since(), pass = await reusedResult(options, check(stepId, command)); if (pass) { reused.push(stepId); steps.push({ step: stepId, what: "reused", start: at, end: since() }) } return pass }
     const asks = new Map<string, AskedCommand>()
     let plan: RunPlan | undefined
-    const program = standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+    const program = standaloneProgram(".", [], undefined, undefined, undefined, undefined, async () => {}, {
       containers: 4,
       planInIsolate: async (goals, workflowPath, image, failed) => await sandbox.plan({ folder: origin, run: { ref, revision, ...queue }, goals, workflowPath, cwd: root, image, failed }) as { readonly refused: string },
       event: CIInternal.eventFromName(event.EFFECT_CI_EVENT!, { provider: "cloudflare", ref }),
@@ -349,6 +349,8 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           const granted = Object.fromEntries(names.flatMap((name) => secrets[name] === undefined ? [] : [[name, secrets[name]]]))
           const isRun = /\$r run /.test(command), began = since()
           if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
+          // A machine that starts from its project's image didn't install, so pnpm looks at the lockfile in the check.
+          if (isRun) for (const cache of [".cache", "Library/Caches"]) rmSync(join(home, cache, "pnpm/lockfile-verified.jsonl"), { force: true })
           const result = command.includes(checkRunMarker)
             ? await runSuperseded(values.tasks && values.tasks !== "apart" ? { ...options, tasks: { url: cache.url, fill: (fill) => { fills.push([stepId, fill]) } } } : options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, files, interrupt: async () => {} })
             : await execute(command, granted)
