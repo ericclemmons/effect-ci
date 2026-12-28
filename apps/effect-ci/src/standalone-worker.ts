@@ -626,8 +626,8 @@ const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readon
 
 /** Stops a Container for good: its Object writes that down before this returns, and a call lost to
  * the Object's restart (a deploy) is made again, on a fresh stub. */
-const releaseContainer = (exports: unknown, name: string, reason: string) => retryInternal(() =>
-  (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason), 500, 5, () => true)
+const releaseContainer = (exports: unknown, name: string, reason: string, frees?: { readonly instance: string; readonly stepId: string }): Promise<boolean> => retryInternal(() =>
+  (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason, frees), 500, 5, () => true)
   .catch(error => { console.warn("[workspace] not released", reason, String(error)); throw error; });
 
 /** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
@@ -735,10 +735,9 @@ const startedAhead = new Map<string, Set<string>>();
 /** Frees a check's Container, and its slot in the host's Container budget (or its place in the queue). */
 const releaseCheck = async (exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string, stepId: string) => {
   startedAhead.get(instanceId)?.delete(stepId);
-  await Promise.allSettled([
-    releaseContainer(exports, Cloudflare.forkedWorkspaceName(GitHubCloudflare.runWorkspaceId(parameters, instanceId), stepId), "Check finished"),
-    containerBudget(exports).release(instanceId, stepId),
-  ]);
+  const storing = await releaseContainer(exports, Cloudflare.forkedWorkspaceName(GitHubCloudflare.runWorkspaceId(parameters, instanceId), stepId), "Check finished", { instance: instanceId, stepId }).catch(() => false);
+  // One that still stores Vite+ results keeps its slot, and frees it once it stopped.
+  if (!storing) await containerBudget(exports).release(instanceId, stepId).catch(() => undefined);
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run.
  * When a run must decide, the Containers of the checks it starts with start beside it (`startAhead`). */
@@ -921,7 +920,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           .catch(error => console.warn("[approval-checkpoint] not released", { instanceId, error: String(error) }))),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
-        releasePlan: () => releaseContainer(exports, workspace, "Planned"),
+        releasePlan: async () => { await releaseContainer(exports, workspace, "Planned"); },
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: stepId => {
           const started = Date.now();

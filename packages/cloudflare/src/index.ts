@@ -1220,22 +1220,24 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
   private stopped: string | undefined
 
-  /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
-  async release(reason: string): Promise<void> {
+  /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it.
+   * True: it first stores Vite+ results, so it still counts for the host's cap, and frees the slot `frees` itself once it stopped. */
+  async release(reason: string, frees?: { readonly instance: string; readonly stepId: string }): Promise<boolean> {
     await this.ctx.storage.put("released", true)
     const fills = this.fills.splice(0)
     // The alarm stops it even if this Object restarts meanwhile.
-    await this.stopBy(Date.now() + (fills.length ? fillLimitMs : 0), reason)
+    await this.stopBy(Date.now() + (fills.length ? fillLimitMs : 0), reason, fills.length ? frees : undefined)
     // Its run is over, and doesn't wait for this either.
     this.ctx.waitUntil((async () => {
       await within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined)
       if (fills.length) {
         const all = async () => { for (const fill of fills) await fill() }
         await within(all(), fillLimitMs).catch(error => console.warn("[shared-tasks] not stored", String(error)))
-        await this.stopBy(Date.now(), reason)
+        await this.stopBy(Date.now(), reason, frees)
       }
       await this.stopDue()
     })())
+    return fills.length > 0 && !!frees
   }
 
   /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that

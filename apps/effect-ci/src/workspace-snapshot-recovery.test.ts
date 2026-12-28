@@ -125,6 +125,29 @@ test("a finished check's Container stops once it stored its Vite+ results, and w
   assert.deepEqual(events, ["start one", "stored one", "stop: Check finished"], "one that fails keeps nothing running");
 });
 
+test("a check that stores its Vite+ results frees its slot once its Container stopped, after a restart too", async () => {
+  const frees = { instance: "run", stepId: "test" };
+  const none = forked();
+  await none.object.startFork(...none.at, { image: "one" });
+  assert.equal(await none.object.release("Check finished", frees), false, "with nothing to store, its run frees it");
+  for (const restart of [false, true]) {
+    const { object, restarted, events, stored, at, settled } = forked();
+    await object.startFork(...at, { image: "one" });
+    const freed = (each: any) => { each.freeSlot = async (instance: string, stepId: string) => { events.push(`free ${instance} ${stepId}`); }; return each; };
+    let end!: () => void;
+    freed(object).fills.push(() => new Promise<void>(resolve => { end = resolve; }));
+    assert.equal(await object.release("Check finished", frees), true);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(events, ["start one"], "it holds its slot");
+    if (restart) {
+      stored.set("stopBy", { ...stored.get("stopBy"), at: Date.now() });
+      await freed(restarted()).alarm();
+    } else { end(); await settled(); }
+    assert.deepEqual(events, ["start one", "stop: Check finished", "free run test"]);
+    end();
+  }
+});
+
 test("a check's Object doesn't look for the commit its checkout starts from before the push has", async () => {
   const { object, at } = forked(), asked: string[] = [];
   Object.assign(object, { gitPackCache: () => ({ has: async () => false, take: async () => undefined, put: async () => {}, release: async () => {} }), prepareQuestions: async () => { asked.push("what changed"); },
