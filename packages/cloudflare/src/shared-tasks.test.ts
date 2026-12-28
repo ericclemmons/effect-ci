@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { sharedTasksOf, taskCommandsPath } from "./shared-tasks.ts"
+import { sharedTasksOf, taskCommandsPath, unsharedWhy } from "./shared-tasks.ts"
 
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
 const trace = { reads: [], readDirs: [], writes: [], missing: [], env: [] } as unknown as Parameters<typeof sharedTasksOf>[1]
@@ -47,4 +47,19 @@ test("text before Vite+'s plan is skipped, and a plan that can't be read shares 
   assert.equal(shares(task(""), undefined, `echo "a new version is out"`), "shared")
   assert.match(shares(task(""), undefined, `echo "no plan"; exit 0`)!, /can't be read/)
   assert.match(shares(task(""), undefined, `exit 3`)!, /can't be read/)
+})
+
+test("what the host and pnpm keep for themselves doesn't stop sharing; a project's own Git read or file outside it does", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ci-shared-home-")))
+  const why = (read: string, write: string) => {
+    mkdirSync(dirname(join(home, write)), { recursive: true })
+    writeFileSync(join(home, write), "{}")
+    return unsharedWhy("/repo", { ...trace, reads: [`/repo/${read}`], writes: [join(home, write)] })
+  }
+  try {
+    const evidence = ".git/effect-ci-host-evidence.jsonl", verified = ".cache/pnpm/lockfile-verified.jsonl"
+    assert.equal(why(evidence, verified), undefined)
+    assert.match(why(".git/config", verified)!, /reads \.git\/config/)
+    assert.match(why(evidence, ".cache/pnpm/other.jsonl")!, /leaves .*other\.jsonl outside the project/)
+  } finally { rmSync(home, { recursive: true, force: true }) }
 })
