@@ -513,15 +513,30 @@ something makes the check run: `--force`, another command, image or dependencies
 effect-ci version.
 The branch's pass doesn't count for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
-A check never gets another check's Vite+ results: it runs those tasks itself.
+
+When a check does run, Vite+ replays every task whose inputs match one that already ran, on any branch of the
+repository, in the same image and on the same Node.js. So a thousand agents share one cache, and each runs only what it changed. A script
+that only starts Vite+ tasks (`vp run -r test`) gets this, with no setting:
+
+- Only Vite+'s own `lint`, `fmt`, `check`, `test`, `build` and `pack` are shared. If the script starts anything
+  else, such as `tsc` or a deploy, all its tasks run.
+- A deploy doesn't belong in a Vite+ plugin or hook: the host takes it for part of the build, and may run it twice or replay it.
+- Nothing is shared if one of its tasks lists its own `cache.input` or `cache.output`: Vite+ compares and brings back only
+  those files, whatever else the task reads or writes.
+- Nothing is shared from a check that is given a variable or secret, waits for an approval, runs Docker, asks Git
+  about its files or history, or leaves a file outside the project.
+- Tasks that ran run once more after the run, only to be stored. Its Container stops up to 3 minutes later and
+  counts for `EFFECT_CI_MAX_CONTAINERS` until then, so a push waits for that only when the host is at that limit.
+- Results stay a day. `--force` runs every task.
+- Whoever can push can fake a result, as they can fake a pass.
 
 A rollback deploys. Land A, land B, then revert to A's files: A's checks and builds are reused, but the
 deploy runs, and so does what comes after it, so B doesn't stay live. On main that goes for every step that
 may have shipped something: one with a secret, and one the queue didn't check first.
 
 A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
-Only there can Vite+ trace a package script itself: inside a check the host traces, it can't. For such a
-script the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
+Vite+ works inside a check the host traces, but there it stores no result of its own unless the task
+declares its `input` and `output`; a result it already has does replay. For a script Vite+ traces itself, the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
 that same commit reads it.
 
 A pass belongs to the content the check read, not to a commit. The host keeps each check's

@@ -144,6 +144,7 @@ yourself with `workspace.exec(…)`.
 - [Review uncertain health](./health-mediated-approval)
 - [Roll out with health checks](./health-mediated-release)
 - [Run a Turborepo without writing a workflow](./turbo-ci)
+- [Check a Vite+ monorepo](./vite-plus-monorepo)
 - [Run GitHub checks on Cloudflare](./github-cloudflare-ci)
 - [Run one test suite across several jobs](./test-splitting)
 - [Run package scripts without writing a workflow](./zero-config)

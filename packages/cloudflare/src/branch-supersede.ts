@@ -17,6 +17,7 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
+import { cacheVariables, fillCommand, type SharedTasks } from "./shared-tasks.ts"
 import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -107,6 +108,8 @@ export interface CheckAttempt {
   readonly reported?: true
   readonly result?: CheckResult
   readonly files?: KeptFiles | { readonly no: string }
+  /** When it started. */
+  readonly at?: number
   readonly cancelled?: { readonly by: string; readonly input: string }
   /** The last of the branch's runs (`since`) it is known to count for: its own, or a later one that reused it. */
   readonly through?: number
@@ -578,6 +581,8 @@ export interface SupersedeOptions {
 /** Supersession inside a check's Container (its WorkspaceContainer): the coordinator's
  * `BranchEvent`s, until the returned stop. Nothing polls: no head polls, no heartbeats. */
 export interface SupersedeRun extends SupersedeOptions {
+  /** Vite+'s results of other checks. Without it, a check that runs runs all its tasks. */
+  readonly tasks?: SharedTasks
   readonly subscribe: (listener: (event: BranchEvent) => void) => Promise<() => Promise<void>>
 }
 
@@ -872,13 +877,21 @@ const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: st
 /** The last of `answers` (newest first) that `check` gave on the very content of its commit, and given the same variables. A failure
  * counts too, so an older pass doesn't: it had the same content, and another answer. `counts`: whether a pass may be taken here at all. */
 const foundBefore = async (options: SupersedeOptions, check: AskedCheck, answers: ReadonlyArray<CheckAttempt>, counts: (attempt: CheckAttempt) => boolean | Promise<boolean> = () => true): Promise<CheckAttempt | undefined> => {
+  // A check that failed left no list of what it read, as it may have stopped early. What an older pass read says it: the same content there failed since.
+  const failures: Array<CheckAttempt> = [], sameFor = async (reads: CheckAttempt["reads"], { commit }: CheckAttempt) =>
+    changedRead(reads, await changesFor(options, check, commit, check.commit)) === undefined
   for (const attempt of answers) {
     const failed = attempt.state !== "passed"
-    // It may have been this content.
-    if (failed && !attempt.reads) return attempt
-    if (changedRead(attempt.reads, await changesFor(options, check, attempt.commit, check.commit)) !== undefined) continue
+    if (failed && !attempt.reads) { failures.push(attempt); continue }
+    if (!await sameFor(attempt.reads, attempt)) continue
+    for (const failure of failures) if (await sameFor(attempt.reads, failure)) return failure
     // Only a pass says which variables it read.
     if (failed || attempt.result && await changedVariable(options, attempt, check) === undefined && await counts(attempt)) return attempt
+  }
+  // Nothing older to go by: it failed on these very files.
+  for (const failure of failures) {
+    const { unknown, files, dirs } = await options.changes(failure.commit, check.commit)
+    if (!unknown && !files.size && !dirs.size) return failure
   }
   return undefined
 }
@@ -1038,11 +1051,12 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 }
 
 type Landings = Awaited<ReturnType<NonNullable<SupersedeOptions["landings"]>>>
-/** The last answer on this content among the candidates that landed, newest first. The newest is asked alone: mostly it has it. */
-const foundLanded = async (options: SupersedeOptions, check: AskedCheck, landings: Landings, ranThere = false): Promise<CheckAttempt | undefined> => {
+/** The last answer on this content among the candidates that landed, newest first. The newest is asked alone: mostly it has it.
+ * `failed`: where it failed elsewhere, which may be since. */
+const foundLanded = async (options: SupersedeOptions, check: AskedCheck, landings: Landings, ranThere = false, failed: ReadonlyArray<CheckAttempt> = []): Promise<CheckAttempt | undefined> => {
   const answers = async (some: Landings) => (await Promise.all(some.map(({ coordinator }) => coordinator.latest(checkKey(options, check), check.run))))
     .filter(attempt => attempt !== undefined && (attempt.state === "passed" || attempt.state === "failed") && !attempt.abandoned && !(ranThere && attempt.reused)) as ReadonlyArray<CheckAttempt>
-  return await foundBefore(options, check, await answers(landings.slice(0, 1))) ?? await foundBefore(options, check, await answers(landings.slice(1)))
+  return await foundBefore(options, check, [...failed, ...await answers(landings.slice(0, 1))]) ?? await foundBefore(options, check, [...failed, ...await answers(landings.slice(1))])
 }
 const takeLanded = (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt | undefined) => proven?.state === "passed" && proven.result
   ? adopt(options, check, proven, proven.result, ({ why }) => `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: ${why}, reused`, true) : undefined
@@ -1093,8 +1107,10 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
   if (await byContent(options, check)) {
     const newer = await landedSince(options, check), older = (await options.mainLandings?.() ?? []).filter(({ commit }) => !newer.some(landing => landing.commit === commit))
     const pushRun = ({ run, commit, variables }: CheckAttempt) => !Object.values(variables ?? {}).some(({ secret }) => secret) && options.mainRun!(ownRun(run), commit)
-    return takeLanded(options, check, newer.length ? await foundLanded(options, check, newer, await options.fallback.ran(checkStep(check))) : undefined
-      ) ?? takeLanded(options, check, await foundBefore(options, check, await options.fallback.answers(checkKey(options, check), check.run), pushRun) ?? await foundLanded(options, check, older))
+    const [here, main] = await Promise.all([options.coordinator, options.fallback].map(from => from.answers(checkKey(options, check), check.run)))
+    const failed = (answers: ReadonlyArray<CheckAttempt>) => answers.filter(({ state }) => state !== "passed")
+    return takeLanded(options, check, newer.length ? await foundLanded(options, check, newer, await options.fallback.ran(checkStep(check)), failed(here!)) : undefined
+      ) ?? takeLanded(options, check, await foundBefore(options, check, [...failed(here!), ...main!], pushRun) ?? await foundLanded(options, check, older, false, [...failed(here!), ...failed(main!)]))
   }
   const landings = await landedSince(options, check), own = landings.length > 0 && await options.fallback.ran(checkStep(check))
   for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check)) && !(own && (await coordinator.latest(checkKey(options, check), check.run))?.reused))
@@ -1295,7 +1311,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   if (because) check.because?.(because)
-  wrote.push(coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
+  wrote.push(coordinator.start({ id, key, step, label, at: Date.now(), run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
   if (inTurn) {
     await Promise.all(wrote)
     await turn(options, check, id, say)
@@ -1340,7 +1356,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
   // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
   const calls = `made() { [ -z "$${CIInternal.callsName}" ] || { n=$(date +%s%3N); [ -z "$1" ] || printf '["%s",%s,%s]\\n' "$1" "$m" "$n" >>"$${CIInternal.callsName}"; m=$n; }; }; made; `
-  const traced = calls + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  const replays = options.tasks && !fresh && !mayShip(check) ? cacheVariables(options.tasks.url, "read") : ""
+  const traced = calls + replays + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
       `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; ${startLook}EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; ${endLook}made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', work ? `${summarizer} keep` : summarizer)}made "node: what it read"; (exit $c); ` +
@@ -1417,7 +1434,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     const before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }
-  const { incomplete, unknown, tools, files } = summary
+  const { incomplete, unknown, tools, files, tasks } = summary
   // Its own CLI never opened what the brought step read, and depends on it all the same.
   const reads = kept && "build" in kept ? withReads(summary.reads, kept.build.reads) : summary.reads
   const names = passed && plain ? reportedNames(variables) : undefined
@@ -1438,6 +1455,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     if ("no" in files) await coordinator.update(id, { files })
     else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: "no" in file ? file : { ...file, at: Date.now(), work,
       variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
+  }
+  if (options.tasks && tasks && passed && !mayShip(check)) {
+    if ("no" in tasks) await say(`Vite+'s results aren't shared: ${tasks.no}`)
+    else options.tasks.fill(fillCommand(options.tasks.url, tasks.commands))
   }
   if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
     return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }

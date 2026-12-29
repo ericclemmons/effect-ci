@@ -856,6 +856,36 @@
  "examples/vite-plus-cache/app/scripts/build.ts": {
   "node-builtin-import": 1
  },
+ "examples/vite-plus-monorepo/packages/admin/src/page.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/admin/src/page.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/api/src/index.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/api/src/index.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/core/src/index.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/ui/src/index.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/ui/src/index.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/web/src/page.test.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/vite-plus-monorepo/packages/web/src/page.ts": {
+  "typescript(TS2307)": 2
+ },
+ "examples/vite-plus-monorepo/vite.config.ts": {
+  "typescript(TS2307)": 1
+ },
  "examples/walkthrough/src/app.ts": {
   "no-throw": 1
  },
