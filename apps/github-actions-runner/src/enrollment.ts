@@ -1,13 +1,13 @@
 import type { Enrollment } from "./policy.ts";
 
-// Host-owned policy, NOT webhook input. Reuse the existing Effect CI App;
-// installation tokens are still reduced to this one trusted private repository.
+// Host-owned policy, NOT webhook input. Set the IDs and the name of your own, then enable it;
+// installation tokens are reduced to this one trusted private repository.
 export const enrollment: Enrollment = {
-  enabled: true,
+  enabled: false,
   appId: 5089816,
-  installationId: 165265172,
-  repositoryId: 1416063432,
-  repository: "ericclemmons/effect-ci-private-github-fixture",
+  installationId: 0,
+  repositoryId: 0,
+  repository: "your-name/your-private-repository",
   runnerGroupId: 1,
   lifetimeSeconds: 900,
 };
