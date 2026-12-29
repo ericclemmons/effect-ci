@@ -33,7 +33,7 @@ export const playScene = async ({ steps }: Scene, implementation: Implementation
   const wrong: string[] = [];
   let from = 0;
   for (const step of steps) {
-    if (step._tag === "When") { from = implementation.seen().length; await implementation.send(step.command as Command, step === steps[0] ? restartAfter : undefined); continue; }
+    if (step._tag === "When") { from = implementation.seen().length; await implementation.send(step.command as Command, step === steps[0] && restartAfter ? { atCall: restartAfter, what: "restart" } : undefined); continue; }
     // These, in this order, since the last `when`. Others may be in between.
     let at = from;
     const seen = implementation.seen();
@@ -68,12 +68,12 @@ type Move = { readonly command: Command; readonly restartAfter: number };
 const anyOrder: Arbitrary.Arbitrary<ReadonlyArray<Move>> = Arbitrary.array(Arbitrary.all({ command, restartAfter: restart }), { maxLength: 14 });
 
 /** What became of everybody. The rules say what must never be; the model also says what should have been. */
-const endOf = ({ changes }: State) => changes.map(({ name, landedOnTopOf, refused, deploys }) => `${name} ${landedOnTopOf ? "landed" : refused ? "is refused" : "waits"}${deploys ? " and is deployed" : ""}`).join(", ");
+export const endOf = ({ changes }: State) => changes.map(({ name, landedOnTopOf, refused, deploys }) => `${name} ${landedOnTopOf ? "landed" : refused ? "is refused" : "waits"}${deploys ? " and is deployed" : ""}`).join(", ");
 const tell = async (order: ReadonlyArray<Move>, implementation: Implementation) => {
   const lines: string[] = [];
   for (const { command, restartAfter } of order) {
     const from = implementation.seen().length, before = implementation.wentWrong?.().length;
-    await implementation.send(command, restartAfter || undefined);
+    await implementation.send(command, restartAfter ? { atCall: restartAfter, what: "restart" } : undefined);
     const wrong = implementation.wentWrong?.().slice(before) ?? [];
     lines.push(say(command), ...implementation.seen().slice(from).map((event) => `    → ${say(event)}`), ...wrong.map((what) => `    × ${what}`));
   }

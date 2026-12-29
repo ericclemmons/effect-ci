@@ -32,8 +32,9 @@ export const host = (): Implementation => {
 
   return {
     // The domain's commands, done to the host.
-    send: async (command, restartAfter) => {
-      sim.dieQueue = restartAfter;
+    send: async (command, trouble) => {
+      if (trouble?.what === "restart") sim.dieQueue = trouble.atCall;
+      else if (trouble) sim.failQueue = { at: trouble.atCall, how: trouble.what === "fails" ? "before" : "after" };
       if (command._tag === "PushToMain") {
         if (!sim.pushes.some(({ name }) => name === command.change)) await sim.push(command.change, `${command.change}.txt`, "new", start);
       } else {
@@ -41,7 +42,7 @@ export const host = (): Implementation => {
         if (run && sim.running().includes(run)) await sim.finish(run, command.result === "passed");
       }
       await untilNothingMoves();
-      if (sim.last) wrong.push(`the host restarted right after ${sim.last}`);
+      if (sim.last) wrong.push(sim.last.includes(" failed") ? sim.last : `the host restarted right after ${sim.last}`);
       sim.last = "";
     },
     // What the host did, in the domain's events.
