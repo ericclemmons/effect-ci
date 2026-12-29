@@ -15,7 +15,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec effect-ci oidc
+      - run: pnpm exec effect-ci oidc --worker effect-ci-oidc-cf -- pnpm --dir examples/oidc-cf run deploy
         env:
-          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
-      - run: pnpm exec effect-ci oidc -- pnpm --dir examples/oidc-cf run deploy
+          EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_OIDC_BROKER_URL }}

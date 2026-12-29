@@ -133,7 +133,6 @@ yourself with `workspace.exec(…)`.
 - [Keep unaffected checks running after a push](./supersede-by-inputs)
 - [Merge your own PR when it meets team rules](./small-change)
 - [Preinstall tools for every CI run](./custom-runner-image)
-- [Propose a repair](./flue-repair)
 - [Release the exact code you checked locally](./release-flywheel)
 - [Rerun a failed check and the jobs that depend on it](./dependency-aware-reruns)
 - [Resume a Cloudflare build from a saved step](./cloudflare-runner)

@@ -29,8 +29,7 @@ your existing job; do not rewrite its steps or Effect CI's execution model.
 
 Each YAML step has normal GitHub Actions logs and status. `effect-ci run test build`
 can replace commands later, but remains **one GitHub step**: its action graph does
-not become dynamic YAML steps. Existing native Cloudflare Workflows, event
-routing, Slack, attestation and dependency semantics are unchanged.
+not become dynamic YAML steps. 
 
 ## Design
 
@@ -63,29 +62,21 @@ Build compiles the Worker and builds the Linux/amd64 runner image locally (Docke
 required). `EFFECT_CI_GITHUB_RUNNER_NAME` names the Worker (default
 `effect-ci-github-actions-runner`). Deploy is separate:
 
-1. Reuse the existing Effect CI GitHub App. Add repository **Administration: write**
-   and **Actions: read**, accept its installation update, and subscribe to
-   **Workflow job** alongside **Check suite**. Keep the existing webhook URL and
-   secret. The main Worker authenticates workflow-job deliveries and forwards
-   them through its fixed `GITHUB_ACTIONS_RUNNER` service binding; other events
-   keep their existing CI route. No second GitHub App or public webhook is needed.
+1. Create a GitHub App with repository **Administration: write** and
+   **Actions: read**, subscribed to **Workflow job**. Set its webhook URL to
+   `https://<this Worker>/github/webhook`, with a random secret of at least
+   32 characters.
 2. Set the App/installation/repository's numeric IDs and full repository name in
    [`src/enrollment.ts`](./src/enrollment.ts), then set `enabled: true`.
    This demo uses App `5089816`, installation `165265172`, and only
    `ericclemmons/effect-ci-private-github-fixture` for runner tokens/admission,
    even if that App is installed on more repositories.
-3. Store the existing App key as `RUNNER_APP_PRIVATE_KEY` and its existing webhook
+3. Store the App key as `RUNNER_APP_PRIVATE_KEY` and its webhook
    secret as `RUNNER_WEBHOOK_SECRET` on this runner Worker. Neither enters the
-   image, GitHub YAML, logs or public config. Ordinary CI still requests its
-   reduced Contents/Checks tokens, never runner Administration authority.
-4. Run `pnpm run deploy` here first, then deploy the main Effect CI Worker with the
-   runner service binding. Apply the `runs-on` change above to a **push-triggered**
+   image, GitHub YAML, logs or public config.
+4. Run `pnpm run deploy` here. Apply the `runs-on` change above to a **push-triggered**
    workflow in the enrolled repository. `GET /health` reports enrollment, not a
    proof that credentials or runners work.
-
-A separate App is optional for installations that want separate credential and
-permission boundaries. With one App, its key can request the broader granted
-permissions; reduced tokens limit each operation but do not isolate the App key.
 
 For the first live proof, copy [`examples/smoke.yml`](./examples/smoke.yml) to
 `.github/workflows/cloudflare-runner-smoke.yml` in that private repository and
@@ -141,10 +132,8 @@ To retire the deployment, set `enabled: false` and deploy that change first.
 Allow any existing lease to finish or hit its deadline, then inspect its durable
 journal and confirm its container and exact GitHub registration are gone. Cleanup
 failure or quarantine requires inspection, not deletion of the journal to free
-capacity. Only after cleanup, remove the runner service binding and its
-Worker/Container application using the account's normal resource tools. Remove
-the runner-only permissions/event from the shared App if no other runner uses
-them; do not uninstall the shared Effect CI App or remove native Workers. Keep the journal
+capacity. Only after cleanup, remove its
+Worker/Container application and its GitHub App. Keep the journal
 until you no longer need its replay protection and audit history.
 
 ## Verification

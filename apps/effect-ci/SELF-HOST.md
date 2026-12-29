@@ -147,7 +147,7 @@ another machine. It does not belong in Git.
 The npm package carries the host's prebuilt Worker. Setup manages the Worker,
 Workflows, container, Artifacts binding, Access, service tokens, receipt key and
 optional token issuer, with [Alchemy](https://alchemy.run) as its
-infrastructure engine. `cloudflare.config.ts` is only for the separate demo host.
+infrastructure engine.
 
 [Host infrastructure](./infrastructure.ts#symbol=hostStack "source")
 
@@ -988,9 +988,3 @@ Artifacts repositories, which hold your pushed code. Teardown prints the command
 that delete the repositories. Keep the namespace itself: Artifacts does not
 reactivate a deleted namespace, so a host set up again under the same name could
 not receive pushes.
-
-## The complete demo host
-
-This repository's own host adds a GitHub App, Slack reviews, repair agents, a
-GitHub Actions runner and OIDC deployment credentials. That setup is
-[DEMO-HOST.md](./DEMO-HOST.md).

@@ -1040,15 +1040,17 @@ export interface ReusedFrom {
   /** The commit it ran on. */
   readonly commit: string
   readonly why: "same commit" | "only the commit id changed" | "inputs unchanged"
+  /** The run it ran in. Absent when that attempt took its pass over from another run. */
+  readonly run?: string
   /** What that pass said of the files it wrote (`placeholderNotes`): still true. */
   readonly notes?: ReadonlyArray<string>
 }
 /** A result with where it comes from. */
 export type ReusedCheck = CheckResult & { readonly reused: ReusedFrom }
-const reusedFrom = async (options: SupersedeOptions, { from: first, commit, result }: CheckAttempt, to: string): Promise<ReusedFrom> => {
+const reusedFrom = async (options: SupersedeOptions, { from: first, commit, result, run, reused }: CheckAttempt, to: string): Promise<ReusedFrom> => {
   const from = first ?? commit, { unknown, files, dirs } = await options.changes(from, to)
   const notes = CIInternal.placeholderNotes(`${result?.stdout ?? ""}\n${result?.stderr ?? ""}`)
-  return { commit: from, why: from === to ? "same commit" : !unknown && !files.size && !dirs.size ? "only the commit id changed" : "inputs unchanged", ...(notes.length ? { notes } : {}) }
+  return { commit: from, why: from === to ? "same commit" : !unknown && !files.size && !dirs.size ? "only the commit id changed" : "inputs unchanged", ...(first || reused ? {} : { run: ownRun(run) }), ...(notes.length ? { notes } : {}) }
 }
 
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */

@@ -1,6 +1,6 @@
 # Merge your own PR when it meets team rules
 
-Not every PR needs the same approval policy. Let the GitHub App approve changes
+Not every PR needs the same approval policy. Let a GitHub App approve changes
 your team considers safe, so authors and agents can self-merge once all checks pass.
 
 Here we arbitrarily define “safe” as **no code changes**: no `.ts`, `.tsx`, or
@@ -45,10 +45,10 @@ effect-ci run
 The local workflow compares committed changes with the remote default branch and
 only prints the approval. A dirty checkout or unknown comparison leaves normal review.
 
-## Approve through the GitHub App
+## Approve through a GitHub App
 
-The [GitHub App integration](../../apps/effect-ci/src/workflows/pull-request.ts)
-supplies the real approval. The [demo](./demo.ts) shows the wiring: its approval
-action reads the PR evidence, rechecks it before writing, and then approves:
+No Effect CI host does this for you. The [demo](./demo.ts) shows how your own
+GitHub App would: its approval action reads the PR evidence, rechecks it before
+writing, and then approves:
 
 [`demo.ts`](./demo.ts#symbol=smallChangeExample "source 'approveSmallChanges(approve)'")

@@ -20,7 +20,6 @@
 | ✅ Change-aware approval | [Approve safe changes](./examples/small-change) |
 | ✅ Credentials outside workloads | [Outbound authentication](./examples/secret-outbound) · [OIDC](./examples/oidc-cf) |
 | ✅ Previews and controlled releases | [Release recipes](./examples/README.md#recipes) |
-| ✅ Repair experiments | [Propose a fix](./examples/flue-repair) |
 
 ## Install
 
@@ -96,7 +95,7 @@ Already have an app? [Run its package scripts](./examples/zero-config/README.md)
 
 ## Guides
 
-[GitHub](./examples/GITHUB.md) · [Self-hosting](./apps/effect-ci/SELF-HOST.md) · [Demo host](./apps/effect-ci/DEMO-HOST.md) ·
+[GitHub](./examples/GITHUB.md) · [Self-hosting](./apps/effect-ci/SELF-HOST.md) ·
 [Ecosystem](./examples/ECOSYSTEM.md) · [Execution evidence](./examples/COVERAGE.md)
 
 ## Reference

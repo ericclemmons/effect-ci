@@ -45,9 +45,10 @@ effect-ci run
 
 ## Run it on Cloudflare
 
-For hosted execution, configure the GitHub App and service using the
-[host guide](../../apps/effect-ci/README.md). Remote dispatch runs that service's
-configured program against a pushed commit; it does not upload local edits.
+No Effect CI host in this repository receives GitHub App events. The example's
+[webhook test](./.agents/ci/tests/webhook.test.ts) shows a signed event starting the
+Workflow; deploying your own Worker around it needs your own GitHub App. To run checks on
+your host without an App, use the [GitHub Actions bridge](../github-actions-bridge/README.md).
 
 To pause for a human before release, see
 [approvals](../../packages/ci/APPROVAL.md).
