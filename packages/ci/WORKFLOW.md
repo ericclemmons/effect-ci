@@ -158,6 +158,9 @@ landed, red or green. `main` is protected without a line, and so is each branch 
 The `ci.ts` that `main` is at decides, for every branch, not the one you push: for `CI.protect` too. The order, one run for each commit and how
 commits are joined can't be changed.
 
+To remove the queue, push twice: first without `CI.mergeQueue`, then without the `MergeQueue` handler. One commit that does both is
+refused: the queue still checks it, and finds nothing to run.
+
 A run in the queue that reaches no step fails, and nothing lands:
 
 ```

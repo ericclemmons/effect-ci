@@ -68,9 +68,8 @@ required). `EFFECT_CI_GITHUB_RUNNER_NAME` names the Worker (default
    32 characters.
 2. Set the App/installation/repository's numeric IDs and full repository name in
    [`src/enrollment.ts`](./src/enrollment.ts), then set `enabled: true`.
-   This demo uses App `5089816`, installation `165265172`, and only
-   `ericclemmons/effect-ci-private-github-fixture` for runner tokens/admission,
-   even if that App is installed on more repositories.
+   Only that repository, `your-name/your-private-repository` until you change it, gets
+   runner tokens/admission, even if the App is installed on more repositories.
 3. Store the App key as `RUNNER_APP_PRIVATE_KEY` and its webhook
    secret as `RUNNER_WEBHOOK_SECRET` on this runner Worker. Neither enters the
    image, GitHub YAML, logs or public config.
