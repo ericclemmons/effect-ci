@@ -299,7 +299,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
         const text = command.replaceAll(broughtPath, join(workspace, "brought")).replaceAll("/workspace", workspace).replaceAll("/opt/effect-ci/src/hosted.ts", cli).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")
           // On a Mac, pnpm runs macOS's xattr on what it puts in a new store, and nothing sees what that reads: this machine's store.
           .replaceAll(/ p?npm_config_store_dir=\S+/g, "")
-        execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
+        execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, [CIInternal.callsName]: join(workspace, "calls"), ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
           (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr })).stdout?.on("data", (chunk: string) => {
             // When Vite+ was at work, for the timeline.
             if (/\$ vp |vp run: /.test(chunk)) vitePlus.set(workspace, [vitePlus.get(workspace)?.[0] ?? Date.now(), Date.now()])
@@ -349,8 +349,8 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           const granted = Object.fromEntries(names.flatMap((name) => secrets[name] === undefined ? [] : [[name, secrets[name]]]))
           const isRun = /\$r run /.test(command), began = since()
           if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
-          // A machine that starts from its project's image didn't install, so pnpm looks at the lockfile in the check.
-          if (isRun) for (const cache of [".cache", "Library/Caches"]) rmSync(join(home, cache, "pnpm/lockfile-verified.jsonl"), { force: true })
+          // Each check has a new machine. One that starts from its project's image didn't install, so pnpm looks at the lockfile in the check.
+          if (isRun) for (const file of [".cache/pnpm/lockfile-verified.jsonl", "Library/Caches/pnpm/lockfile-verified.jsonl", ".config/effect-ci/record-key"]) rmSync(join(home, file), { force: true })
           const result = command.includes(checkRunMarker)
             ? await runSuperseded(values.tasks && values.tasks !== "apart" ? { ...options, tasks: { url: cache.url, fill: (fill) => { fills.push([stepId, fill]) } } } : options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, files, interrupt: async () => {} })
             : await execute(command, granted)
