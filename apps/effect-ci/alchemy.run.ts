@@ -1,4 +1,4 @@
-// The standalone host is deployed entirely through Alchemy.
+// The host is deployed entirely through Alchemy.
 import { fileURLToPath } from "node:url"
 import { buildSources, hostStack, prepareDeployment } from "./infrastructure.ts"
 import { checkPlanner } from "./plan-sdk-source.ts"

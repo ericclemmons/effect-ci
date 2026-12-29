@@ -3,9 +3,6 @@
   "any-unknown-in-error-context": 36,
   "global-fetch-in-effect": 1
  },
- ".agents/ci/app-cd.ts": {
-  "any-unknown-in-error-context": 5
- },
  ".github/actions/cloudflare-auth/client.mjs": {
   "async-function": 2,
   "extends-native-error": 1,

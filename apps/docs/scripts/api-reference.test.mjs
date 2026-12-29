@@ -82,6 +82,8 @@ test("every ci command and flag in --help is in the CLI README", () => {
 /** Variables the code reads that users never set. Each needs a reason. */
 const internalEnvironment = {
   EFFECT_CI_SERVICE_TOKEN_VERSION: "named by setup's own error, when the agent token's secret is gone from this computer",
+  EFFECT_CI_API_TOKEN: "the bearer a host makes for one request it already let in (remote-identity.ts); the CLI also reads it as EFFECT_CI_REMOTE_TOKEN",
+  EFFECT_CI_DETAILS_URL: "set on the host Worker by its deploy: the Cloudflare dashboard's page of a run (infrastructure.ts)",
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
   EFFECT_CI_GROUP: "set by .github/workflows/effect-ci.yml when one workflow is split over several jobs",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",

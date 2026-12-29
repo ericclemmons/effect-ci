@@ -3,8 +3,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 export const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 export type InstanceType = (typeof instanceTypes)[number];
 
-export interface StandaloneProfile {
-  readonly profile: "standalone";
+export interface HostProfile {
   readonly name: string;
   readonly root: string;
   readonly artifactsNamespace: string;
@@ -26,13 +25,8 @@ export interface StandaloneProfile {
   readonly deployRefs?: string;
 }
 
-/** Deployment-time choices only. No credentials here. `standalone` (the
- * default) is the Artifacts-only self-host. `demo` is this repository's
- * complete host: GitHub App, connected services and demo Workers. */
-export function hostProfile(env: Environment): { profile: "demo" } | StandaloneProfile {
-  const profile = env.EFFECT_CI_PROFILE || "standalone";
-  if (profile === "demo") return { profile };
-  if (profile !== "standalone") throw Error("EFFECT_CI_PROFILE must be standalone or demo");
+/** Deployment-time choices only. No credentials here. */
+export function hostProfile(env: Environment): HostProfile {
   const name = env.EFFECT_CI_WORKER_NAME || "effect-ci";
   const root = env.EFFECT_CI_PROJECT_ROOT || ".";
   if (!/^[a-z][a-z0-9-]{0,48}[a-z0-9]$/.test(name))
@@ -74,6 +68,6 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const dockerfile = env.EFFECT_CI_DOCKERFILE;
   const image = env.EFFECT_CI_WORKSPACE_IMAGE;
   if (dockerfile && image) throw Error("Set EFFECT_CI_DOCKERFILE or EFFECT_CI_WORKSPACE_IMAGE, not both");
-  return { profile, name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, maxContainers, ...(deployRefs ? { deployRefs } : {}),
+  return { name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, maxContainers, ...(deployRefs ? { deployRefs } : {}),
     ...(image ? { image } : {}), ...(dockerfile ? { dockerfile } : {}) };
 }

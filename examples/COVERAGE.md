@@ -122,8 +122,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 ## Evidence boundaries
 
 - The demo has no `.agents/ci.ts` workflow, so the Effect CI host does not run
-  it and its Cloudflare cell is not applicable here. Its remote runs are recorded
-  in [actual runs](../apps/effect-ci/TRUSTED-REMOTE.md).
+  it and its Cloudflare cell is not applicable here.
 - Image fan-out's Cloudflare cell is the runs recorded in
   [its README](./image-fanout/README.md), driven by its own Worker. The Effect CI
   host does not run it, so Features shows that cell as not run. Its
@@ -135,10 +134,6 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 - Containerless recipes verify bounded formatting, project ESM and static-site
   paths separately. They do not imply full Vite+, native binaries or arbitrary
   lifecycle scripts can run in an isolate. Credentials stay in fixed-target brokers.
-- [Flue repair](./flue-repair/README.md) and the demo's
-  [HTTP error → verified unmerged PR](../apps/effect-ci/PUBLIC-REPAIR.md) are
-  verifier scripts, not workflows, so they have no row. No repair is
-  automatically merged or deployed.
 - The [containerless site](./containerless-site) runs on its own Worker host
   (`cf workflows instances create`), which provides the `SiteHost` service; it ran
   there without a Container. An Effect CI host has no such service, so its Effect

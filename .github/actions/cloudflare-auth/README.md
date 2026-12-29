@@ -6,11 +6,11 @@ Grant the job `id-token: write`; no Cloudflare or Access secret belongs in GitHu
 
 [Tutorial workflow](../../../examples/walkthrough/tutorial/oidc.example.yml "source")
 
-## Shared host
+## Credential service
 
-Set `enroll: "true"` to enroll the current `GITHUB_REPOSITORY` before exchanging
-its signed identity. The host independently checks the GitHub App installation
-and allowed numeric owner. Copying the action does not grant authority.
+The [runner app](../../../apps/github-actions-runner/OIDC.md) exchanges the job's
+signed identity for a token. Its operator allows exact repositories, branches,
+workflows and Workers. Copying the action does not grant authority.
 
 The service origin is read in this order: the `broker-url` action input,
 `EFFECT_CI_REMOTE_URL` in the job environment, that key in the checkout's `.env`,
@@ -18,9 +18,10 @@ then `issuer` in `.cloudflare/ci/oidc.json`. These files store public configurat
 not credentials. The action reads them from `GITHUB_WORKSPACE`.
 
 The `worker` and `scopes` inputs request the operator's allowed policy. Scopes
-default to `workers:edit`. On the shared host, account-scoped Workers Scripts Write
-permits creating a new Worker without bootstrap. A Worker name does not narrow
-that account-wide policy to one Worker. The host operator owns that trust decision.
+default to `workers:edit`.
+
+`enroll: "true"` first asks the service to allow the current `GITHUB_REPOSITORY`
+(`POST /api/oidc/repositories`). No service in this repository answers that request.
 
 ## Credential lifetime and cleanup
 
@@ -29,9 +30,3 @@ and `CLOUDFLARE_ACCOUNT_ID` through `GITHUB_ENV`, and saves only cleanup state f
 its post hook. The post hook runs even if a later step fails. Revocation failure
 fails cleanup; the token still expires within 15 minutes of issuance. Abruptly
 terminated jobs rely on that expiry if the post hook cannot run.
-
-## Legacy broker
-
-Existing workflows may keep their explicit `broker-url`, exact `worker`, and
-scopes. Enrollment defaults to false so a legacy broker is not sent a shared-host
-enrollment request. Legacy grant policy remains owned by that broker.

@@ -9,7 +9,6 @@ export default defineConfig({
     workersDev: false,
     exports: {
       ReleaseJournalObject: exports.durableObject({ storage: "sqlite" }),
-      CandidateInspectionWorkflow: exports.workflow({ name: "effect-ci-release-candidate-inspection" }),
     },
   },
 })

@@ -33,7 +33,4 @@ in memory; it is **not** a durable retry policy. The broker's persisted request 
 original-response receipts determine whether an identical call can be replayed.
 Pending, failed or mismatched calls must not cause a new paid call automatically.
 
-This extraction does not deploy or activate a hosted agent. Existing budget,
-provider, negative lifecycle, text-proposal and restart tests in
-`test/apps/repair-ai` now exercise this shared implementation. Local fake-model tests
-are not native inference or end-to-end repair proof.
+This package deploys nothing. The repository no longer has a budget app that uses it.

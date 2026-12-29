@@ -41,4 +41,4 @@ cd examples/cloudflare-runner
 effect-ci run
 ```
 
-For native execution, follow the [host setup](../../apps/effect-ci/DEMO-HOST.md).
+For native execution, deploy [`cloudflare.config.ts`](./cloudflare.config.ts) with `cf deploy`.

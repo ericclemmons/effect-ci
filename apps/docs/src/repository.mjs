@@ -10,7 +10,7 @@ export const repository = "https://github.com/ericclemmons/effect-ci"
 export const patterns = [
   "README.md", "examples/*.md", "examples/*/README.md",
   "examples/*/*.md", "apps/*/*.md",
-  "apps/repair-ai/scripts/README.md", "packages/*/*.md", "packages/cloudflare/src/*.md",
+  "packages/*/*.md", "packages/cloudflare/src/*.md",
 ]
 
 // Old benchmarks and predictions: their numbers aren't what a run gives today, so they stay in
@@ -71,7 +71,6 @@ export function sidebar() {
       { label: "GitHub", link: href("examples/github") },
       { label: "Migrate from GitHub Actions", link: href("examples/migrate") },
       { label: "Self-hosting", link: href("apps/effect-ci/self-host") },
-      { label: "Demo host", link: href("apps/effect-ci/demo-host") },
       { label: "Ecosystem", link: href("examples/ecosystem") },
       { label: "Execution evidence", link: href("examples/coverage") },
     ] },

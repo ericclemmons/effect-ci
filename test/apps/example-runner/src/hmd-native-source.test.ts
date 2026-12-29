@@ -3,8 +3,6 @@ import test from "node:test"
 import type { WorkflowStep } from "cloudflare:workers"
 import { nativeHmdSource, type HmdNativeSource } from "./hmd-native-source.ts"
 import { runHumanReviewedHmd, type HmdObservation } from "./hmd-review-runner.ts"
-import { hmdCardObserver } from "../../../../apps/effect-ci/src/hmd-card.ts"
-import { RunCard } from "../../../../packages/github-cloudflare/src/run-card.ts"
 
 const baseline = "f8526596-f9b8-4068-87c0-c517844488a8"
 const candidate = "27fca944-c549-433e-a1d4-15684b1c6cd9"
@@ -52,7 +50,7 @@ test("foreign version attribution is not an approvable statistical shortage", as
 })
 
 for (const mode of ["healthy", "uncertain", "baseline-missing", "query-error", "regression"] as const) {
-test(`native controller and existing card: ${mode}`, async () => {
+test(`native controller: ${mode}`, async () => {
   let captures = 0
   let baselineReads = 0
   let restores = 0
@@ -60,7 +58,6 @@ test(`native controller and existing card: ${mode}`, async () => {
   let inside = false
   const promotions: number[] = []
   let current: HmdObservation | undefined
-  const frames: string[] = []
   const keys: string[] = []
   const journal = { previous: [{ version: baseline, percentage: 100 }], deployment: { id: "restored" } }
   const broker = { begin: async () => journal, renew: async () => journal,
@@ -101,17 +98,9 @@ test(`native controller and existing card: ${mode}`, async () => {
       return { payload: { snapshot: current!.snapshot, decision: "approved", reason: "Automated fixture risk acceptance, not a human" } }
     },
   } as unknown as WorkflowStep
-  const card = new RunCard({ instanceId: "native-test", repository: "owner/repo", revision: "abcdef123" })
-  const bridge = hmdCardObserver("native-test", step, card, {
-    includeImage: true,
-    render: async (points) => { assert.equal(inside, true); assert.ok(points.at(-1)!.baselineSample); return new Uint8Array([1]) },
-    upload: async () => ({ ok: true, fileId: "F1" }),
-    publish: async (owned) => { assert.equal(owned, card); frames.push(JSON.stringify(card.render())) },
-  })
   const run = runHumanReviewedHmd("native-test", step, broker, async () => { throw new Error("HTTP fallback forbidden") },
     undefined, async update => {
       if (update.type === "observed") current = update.observations.at(-1)
-      await bridge(update)
     }, undefined, "healthy", native)
   if (["healthy", "uncertain"].includes(mode)) {
     const result = await run
@@ -128,8 +117,6 @@ test(`native controller and existing card: ${mode}`, async () => {
     if (mode === "query-error") assert.equal(keys.filter(k => k.startsWith("health:native-baseline")).length, 1)
   }
   assert.equal(restores, 1)
-  assert.ok(frames.every(frame => frame.includes("experimental-native-wobs")))
-  assert.ok(frames.every(frame => !frame.includes("HTTP cohort")))
   if (current?.telemetry?.complete === false) assert.equal(current.decision.status, "uncertain")
 })
 }

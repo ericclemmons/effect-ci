@@ -44,15 +44,13 @@ test("standalone uid/non-login policy cannot restore the old root runner's trans
   assert.notEqual(current, legacy);
 });
 
-test("standalone is the default deployment, with its own configurable identity; demo is explicit", () => {
-  assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
+test("a host has working defaults, and its own configurable identity", () => {
   assert.deepEqual(hostProfile({}), {
-    profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
+    name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
     maxRuns: 20, runContainers: 20, maxContainers: 20,
   });
   assert.deepEqual(
     hostProfile({
-      EFFECT_CI_PROFILE: "standalone",
       EFFECT_CI_WORKER_NAME: "acme-ci",
       EFFECT_CI_PROJECT_ROOT: "apps/web",
       EFFECT_CI_INSTANCE_TYPE: "standard-3",
@@ -60,24 +58,23 @@ test("standalone is the default deployment, with its own configurable identity; 
       EFFECT_CI_RUN_CONTAINERS: "8",
       EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
-    { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
+    { name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
       dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20 },
   );
   for (const input of [
-    { EFFECT_CI_PROFILE: "typo" },
     { EFFECT_CI_INSTANCE_TYPE: "huge" },
     { EFFECT_CI_MAX_RUNS: "0" },
     { EFFECT_CI_RUN_CONTAINERS: "101" },
     { EFFECT_CI_MAX_CONTAINERS: "0" },
     { EFFECT_CI_DOCKERFILE: "./Dockerfile.workspace", EFFECT_CI_WORKSPACE_IMAGE: "registry.cloudflare.com/a/b@sha256:" + "0".repeat(64) },
-    { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "../other" },
-    { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_PROJECT_ROOT: "/workspace" },
-    { EFFECT_CI_PROFILE: "standalone", EFFECT_CI_WORKER_NAME: "bad/name" },
+    { EFFECT_CI_PROJECT_ROOT: "../other" },
+    { EFFECT_CI_PROJECT_ROOT: "/workspace" },
+    { EFFECT_CI_WORKER_NAME: "bad/name" },
   ])
     assert.throws(() => hostProfile(input));
 });
 
-test("the standalone Alchemy stack owns its workflows without cross-Worker demo dependencies", () => {
+test("the standalone Alchemy stack owns its workflows without depending on another Worker", () => {
   const config = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
     encoding: "utf8", env: { ...process.env, EFFECT_CI_WORKER_NAME: "acme-ci", EFFECT_CI_PROJECT_ROOT: "apps/web" },
     stdio: ["ignore", "pipe", "pipe"],
