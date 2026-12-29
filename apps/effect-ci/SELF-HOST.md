@@ -500,18 +500,17 @@ When the merge queue lands a commit, the default branch's run of it takes the qu
 remote: effect-ci: ⚡ lint: reused from 1de112c: same commit
 ```
 
-The queue runs a check again unless an earlier commit that landed passed it with the same inputs, or
-the branch whose files are landing passed it, and nothing it read changed since the commit it
-ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
+The queue runs a check again unless it already passed with the same inputs, on any branch or on main.
+So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
 branch. When main moved, the queue rebases the commit, and a check runs only if main changed something it read.
 A deploy on main ships the files the build wrote on the branch or in the queue
 ([what makes a build run again](../../packages/ci/ALWAYS.md#what-makes-a-build-run-again)).
 The price: the project's code runs beside the tracer, so someone who can push could fake a pass on a
-branch, and main would take it, and ship the files of such a build, even when
+branch, and every branch and main would take it, and ship the files of such a build, even when
 the commit that faked it is gone from the final diff. Later commits can keep reusing it until
 something makes the check run: `--force`, another command, image or dependencies, or a new
 effect-ci version.
-The branch's pass doesn't count for a check that uses the event, reads the commit's message
+A branch's pass doesn't count in the queue for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
 
 When a check does run, Vite+ replays every task whose inputs match one that already ran, on any branch of the
@@ -539,10 +538,11 @@ Vite+ works inside a check the host traces, but there it stores no result of its
 declares its `input` and `output`; a result it already has does replay. For a script Vite+ traces itself, the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
 that same commit reads it.
 
-A pass belongs to the content the check read, not to a commit. The host keeps each check's
-latest results per branch, with the files it read. When a commit has the same content as one of them, that
-pass is reused and no container starts, whatever was pushed in between: change something and change it back,
-and nothing runs. When a check ran more than once on the same content, its last result counts. A check that asks Git only for its commit's name is
+A pass belongs to the content the check read, not to a commit or a branch. The host keeps each check's
+latest results, with the files it read, and every branch of the repository shares them. When a commit has the
+same content as one of them, that pass is reused and no container starts, whoever pushed it and whatever was
+pushed in between: two agents with the same files share one run, and changing something back runs nothing.
+Only runs on the host count, never a laptop's. When a check ran more than once on the same content, its last result counts. A check that asks Git only for its commit's name is
 reused too, and its output keeps the earlier name. It runs on every commit if it reads the
 commit's message or history, is granted a secret, asks for an approval or waits for one.
 
@@ -566,9 +566,11 @@ yield* workspace.exec("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright pnpm test") // an
 Another Container size (`EFFECT_CI_INSTANCE_TYPE`) runs every check again. A task that Vite+ caches gets neither telemetry
 setting: set them in the script, or list them in the task's `cache.untrackedEnv`.
 
-A check that a new branch never ran takes main's last pass, when the image, and every file and
-variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
-own passes never count for another branch, and in the merge queue only when that branch's files land.
+A check that a new branch never ran takes a pass from main or from any other branch, landed or not, when the
+image, and every file and variable it read, are the same. Checks that ask for an approval or are granted a secret run
+on the branch, and their passes never count for another one. Nor does the pass of a check that waits for one of
+those: such a check goes by what ran last on its own branch or on main. So a smoke test that comes after the deploy
+on main runs there, though it passed in the queue, where nothing was deployed. Two branches that run the same check at the same time each run it.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.

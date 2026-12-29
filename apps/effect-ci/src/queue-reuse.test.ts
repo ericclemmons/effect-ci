@@ -373,13 +373,13 @@ test("a new branch goes by the newest result on main's line, main's own or the q
     await land(commits[0]!, { ...now, force: true, fails: "check-a" });
     assert.deepEqual(await push("feature", commit(app(2, "9")), now), ["check-a"], "check-b passed there");
   });
-  await t.test("not when main failed, and the queue since only took over its own older pass", async () => {
+  await t.test("not when main failed: the queue runs it again too, and that pass counts", async () => {
     const { commit, push, queue, land, landed } = await updated([app(2)]), second = commit(app(2, "2")), third = commit(app(2, "3"));
     await queue(second, { ...now, plan: () => JSON.stringify({ plan: plannedSteps([{ id: "deploy", target: "deploy", dependencies: [], after: [] }]) }) });
     await land(second, { ...now, force: true, fails: "check-a" });
-    assert.deepEqual(await queue(third, now), [], "from the first landing's");
+    assert.deepEqual(await queue(third, now), ["check-a"], "check-b passed on main");
     landed.unshift(third);
-    assert.deepEqual(await push("feature", commit(app(2, "9")), now), ["check-a"], "check-b passed on main");
+    assert.deepEqual(await push("feature", commit(app(2, "9")), now), []);
   });
   await t.test("not what failed when someone ran main's checks by hand since", async () => {
     const { commit, push, byHand, commits } = await updated([app(2)]);

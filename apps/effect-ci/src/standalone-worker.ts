@@ -525,6 +525,7 @@ const landedLater = async (host: Environment, exports: unknown, parameters: GitH
 /** With what it asks each coordinator and Artifacts timed, for `ci profile`. */
 const timedSupersede = (plain: Awaited<ReturnType<typeof runSupersede>>, calls: Calls | undefined) => plain && calls ? { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
   ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
+  ...(plain.shared ? { shared: timedCalls(calls, "every branch's answers", plain.shared) } : {}),
   ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}),
   changes: (from: string, to: string) => calls.time("worker", "changes between commits", () => plain.changes(from, to)),
   ...(plain.pushed ? { pushed: (commit?: string) => calls.time("worker", "the branch's own runs", () => plain.pushed!(commit)) } : {}),
