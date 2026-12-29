@@ -5,12 +5,12 @@
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { nothing } from "../../domain/landing/words.ts";
-import * as push from "../../src/artifacts-push.ts";
-import * as mergeQueue from "../../src/merge-queue.ts";
 import type { Fact } from "./judge.ts";
 
+// Today's code, or another version's: LANDING_SRC is the `src` folder of its checkout.
+const src = process.env.LANDING_SRC ?? "../../src";
 // Not only the types: the harness answers with less than the real thing does.
-const real: any = push, { BranchQueue }: any = mergeQueue;
+const real: any = await import(`${src}/artifacts-push.ts`), { BranchQueue }: any = await import(`${src}/merge-queue.ts`);
 /** The host waits a while before it asks again. Nothing here needs that time. */
 globalThis.setTimeout = ((work: (...args: unknown[]) => void, _ms?: number, ...args: unknown[]) => setImmediate(work, ...args)) as never;
 /** The host's log. A story that ends wrong is told by the story, not by it. */
@@ -351,8 +351,9 @@ export class Sim {
     await this.#step(({ environment, workflow, index }) => real.dispatchArtifactsPush(body, environment, workflow, index));
   }
   /** A run's checks end. One with a question waits first, until somebody says yes. It speaks before its instance reads complete, as on Cloudflare. */
-  async finish(id: string) {
-    const run = this.runs.get(id)!, files = this.files(run.params.revision), passed = passes(files), queue = run.params.queue;
+  async finish(id: string, passed?: boolean) {
+    const run = this.runs.get(id)!, files = this.files(run.params.revision), queue = run.params.queue;
+    passed ??= passes(files);
     if (read(files).includes("ask") && queue && !run.asked) { run.asked = true; run.status = "waiting"; return "asks a question, and waits"; }
     if (queue && this.pushes.some(({ name, text }) => text === "stop me" && name === this.changeOf(run.params.revision))) { this.stop(id); return "is stopped by somebody"; }
     run.said = true;

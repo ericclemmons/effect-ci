@@ -1,0 +1,19 @@
+ 2.70 bad queued for main: first in line
+ 2.70 bad checking 32e2ae2 on main (5166c44)
+ 4.39 a   queued for main: 1 ahead of d981582
+ 4.39 a   rebased d981582 onto 32e2ae2 (the queue ahead) as 64cbafe; checking it
+ 4.40 b   queued for main: 2 ahead of 36a5163
+ 4.40 b   rebased 36a5163 onto 64cbafe (the queue ahead) as 569d642; checking it
+15.02 a   32e2ae2 ahead did not land; checking d981582 again without it
+15.02 a   checking d981582 on main (5166c44)
+15.03 b   32e2ae2 ahead did not land; checking 36a5163 again without it
+15.03 b   rebased 36a5163 onto d981582 (the queue ahead) as 5924a9a; checking it
+15.06 a   ✗ main d981582: checks failed: lint, build
+15.86 bad ✗ main 32e2ae2: checks failed: lint, build
+15.86 bad ✗ main was not updated: 32e2ae2 did not pass
+26.08 a   ✓ main d981582: checks passed
+27.08 a   ✓ main → d981582 (0.2 s)
+27.08 a   ✓ d981582 on main: already passed in the queue (0.2 s)
+30.97 b   ✓ main 36a5163: checks passed
+31.34 b   ✓ main → 5924a9a (0.2 s)
+31.34 b   ✓ 5924a9a on main: already passed in the queue (0.2 s)
