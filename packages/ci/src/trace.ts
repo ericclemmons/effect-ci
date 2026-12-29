@@ -165,10 +165,11 @@ const publicVariable = /^(NODE_ENV|CLOUDFLARE_ACCOUNT_ID)$/
  * Records name what they hold by hash, and a CI cache carries them off the machine: a plain hash of
  * a short value could be guessed. Records from another machine that depend on one never match.
  */
+export const machineKeyPath = () => join(homedir(), ".config", "effect-ci", "record-key")
 let machineKey: Buffer | undefined
 export const keyed = (value: string | Buffer): string => {
   if (!machineKey) {
-    const path = join(homedir(), ".config", "effect-ci", "record-key")
+    const path = machineKeyPath()
     try {
       mkdirSync(dirname(path), { recursive: true })
       // Written whole under its own name, then linked: a run at the same time never reads half a key.

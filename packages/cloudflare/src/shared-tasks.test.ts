@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
+import { callsName } from "@effect-ci/ci/internal"
 import { sharedTasksOf, taskCommandsPath, unsharedWhy } from "./shared-tasks.ts"
 
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
@@ -51,6 +52,7 @@ test("text before Vite+'s plan is skipped, and a plan that can't be read shares 
 
 test("what the host and pnpm keep for themselves doesn't stop sharing; a project's own Git read or file outside it does", () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ci-shared-home-")))
+  const { HOME } = process.env
   const why = (read: string, write: string) => {
     mkdirSync(dirname(join(home, write)), { recursive: true })
     writeFileSync(join(home, write), "{}")
@@ -59,7 +61,11 @@ test("what the host and pnpm keep for themselves doesn't stop sharing; a project
   try {
     const evidence = ".git/effect-ci-host-evidence.jsonl", verified = ".cache/pnpm/lockfile-verified.jsonl"
     assert.equal(why(evidence, verified), undefined)
+    process.env[callsName] = join(home, "check/calls")
+    assert.equal(why(evidence, "check/calls"), undefined)
+    process.env.HOME = home
+    assert.equal(why(evidence, ".config/effect-ci/record-key"), undefined)
     assert.match(why(".git/config", verified)!, /reads \.git\/config/)
     assert.match(why(evidence, ".cache/pnpm/other.jsonl")!, /leaves .*other\.jsonl outside the project/)
-  } finally { rmSync(home, { recursive: true, force: true }) }
+  } finally { process.env.HOME = HOME; delete process.env[callsName]; rmSync(home, { recursive: true, force: true }) }
 })

@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { resolve } from "node:path"
+import { callsName } from "@effect-ci/ci/internal"
 import { nothingMore } from "@effect-ci/ci/supersede"
 import { projectNodeHome } from "@effect-ci/ci/project-node"
-import { toolFiles, type RawTrace } from "@effect-ci/ci/trace"
+import { machineKeyPath, toolFiles, type RawTrace } from "@effect-ci/ci/trace"
 import { parseRunPlan } from "@effect-ci/ci/vite-plus"
 
 /**
@@ -49,7 +50,9 @@ export const unsharedWhy = (root: string, trace: RawTrace): string | undefined =
   // A tool's temporary files are gone by now. One that is still there, and not empty as a lock is, may be what a later command reads, or something it shipped.
   const left = trace.writes.find(path => path.startsWith("/") && !path.startsWith(`${root}/`) && !/^\/(dev|proc|sys)\//.test(path) && !own(path)
     // Vitest's own, a random one on each machine, and pnpm's note of the lockfiles it looked at.
-    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && !path.endsWith("/pnpm/lockfile-verified.jsonl") && existsSync(path) && statSync(path).isFile() && statSync(path).size > 0)
+    && !path.endsWith("/.local/share/vitest/.vitest-secret-token") && !path.endsWith("/pnpm/lockfile-verified.jsonl")
+    // Our CLI's: when each call ran, and this machine's key.
+    && path !== process.env[callsName] && path !== machineKeyPath() && existsSync(path) && statSync(path).isFile() && statSync(path).size > 0)
   return left && `it leaves ${left} outside the project`
 }
 
