@@ -770,7 +770,6 @@ agent split one long command into seven steps that run at the same time.
 | `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |
-| `ci oidc [--service <url>]` | Ask a credential service to allow this repository. The one in this repository uses its own setup instead. |
 | `ci oidc [--worker <name>] [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
 | `ci setup [--name <host>] [--plan]` | Deploy or update your project's host on Cloudflare, `effect-ci-<project>` unless you name one, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, has the host build the image of the project you run it in, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
 | `ci setup --budget <dollars>` | Change what the host's Containers may cost a month, or `off`, and nothing else ([budget](../../apps/effect-ci/SELF-HOST.md#budget)). |

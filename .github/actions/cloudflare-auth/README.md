@@ -20,9 +20,6 @@ not credentials. The action reads them from `GITHUB_WORKSPACE`.
 The `worker` and `scopes` inputs request the operator's allowed policy. Scopes
 default to `workers:edit`.
 
-`enroll: "true"` first asks the service to allow the current `GITHUB_REPOSITORY`
-(`POST /api/oidc/repositories`). No service in this repository answers that request.
-
 ## Credential lifetime and cleanup
 
 The action masks the token and cleanup receipt, exports `CLOUDFLARE_API_TOKEN`

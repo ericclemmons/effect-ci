@@ -25,6 +25,6 @@
 +      - run: pnpm install --frozen-lockfile
 +      - uses: ericclemmons/effect-ci/.github/actions/cloudflare-auth@main
 +        with:
-+          enroll: "true"
++          broker-url: ${{ vars.EFFECT_CI_OIDC_BROKER_URL }}
 +          worker: walkthrough
 +      - run: pnpm exec cf deploy

@@ -219,7 +219,7 @@ const checkHostAccess = async ({ remoteUrl, accessOnly, workload, requestHeaders
     if (response.status === 401 || response.status === 403 || accessLogin) {
       await response.body?.cancel().catch(() => {})
       throw new CliFailure("CI_REMOTE_AUTH_REQUIRED", ExitCode.providerUnavailable,
-        workload ? `Workload authentication was rejected. Grant id-token: write and enable this repository with ci oidc.`
+        workload ? `Workload authentication was rejected. Grant id-token: write, or use the host's Access service token (CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET).`
           : `Remote authentication needs refreshing. Run ci login ${new URL(remoteUrl).origin}, then ci doctor. Other hosts may require their private API profile.`)
     }
     if (response.ok) available = await response.json()
@@ -948,8 +948,7 @@ Usage:
   ci reject <commit>.<question>   The same with their no
   ci ssh <check> [-- <command>]  Run a failed check of your last push again, and get into its machine
   ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
-  ci oidc [--service https://your-ci-host]
-  ci oidc -- <deploy command>
+  ci oidc [--worker <name>] [--scopes <list>] -- <deploy command>
   ci                            Show this help and project targets
   ci --version [-v]             Print the running effect-ci version (-v: which install runs)
   ci run [targets...] [--force] [--log=prefixed|grouped] [--format=text|json]
@@ -1816,8 +1815,7 @@ export const runCli = async (
       return
     }
     if (args[0] === "oidc") {
-      const host = process.env.EFFECT_CI_REMOTE_URL || projectHost(cwd)
-      await runOidc(args.slice(1), cwd, host ? remoteHeaders(host) : new Headers({ "content-type": "application/json" }), host)
+      await runOidc(args.slice(1), cwd, projectHost(cwd))
       return
     }
     const explicit = args.some((arg) => arg === "--workflow" || arg.startsWith("--workflow=") || looksLikeWorkflowPath(arg))

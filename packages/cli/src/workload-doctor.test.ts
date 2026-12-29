@@ -7,7 +7,7 @@ import { createServer } from "node:http"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-test("an OIDC-enrolled project runs here; doctor checks the host with refreshed workload identity", async () => {
+test("a project that names its host runs here; doctor checks the host with refreshed workload identity", async () => {
   const directory = mkdtempSync(join(tmpdir(), "workload-doctor-"))
   let origin = "", identities = 0
   const paths: string[] = []
@@ -22,12 +22,8 @@ test("an OIDC-enrolled project runs here; doctor checks the host with refreshed 
     }
     assert.match(request.headers.authorization!, /^Bearer job-identity-\d+$/)
     assert.equal(request.headers["cf-access-token"], undefined)
-    if (url.pathname === "/api/oidc/repositories") {
-      response.end(JSON.stringify({ issuer: origin, repository: "owner/project", enabled: true }))
-    } else {
-      assert.equal(url.pathname, "/api/capabilities")
-      response.end(JSON.stringify({ protocol: "effect-ci-remote-v1", targets: [], targetDiscovery: "project", authentication: ["github-oidc"] }))
-    }
+    assert.equal(url.pathname, "/api/capabilities")
+    response.end(JSON.stringify({ protocol: "effect-ci-remote-v1", targets: [], targetDiscovery: "project", authentication: ["github-oidc"] }))
   })
   try {
     for (const args of [["init", "-q"], ["config", "user.name", "OIDC proof"], ["config", "user.email", "oidc@example.invalid"], ["remote", "add", "origin", "https://github.com/owner/project.git"]]) execFileSync("git", args, { cwd: directory })
@@ -47,18 +43,13 @@ test("an OIDC-enrolled project runs here; doctor checks the host with refreshed 
     delete env.EFFECT_CI_OIDC_TOKEN
     delete env.EFFECT_CI_REMOTE_URL
     const run = (args: string[]) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-      const [command] = args
-      const child = spawn(process.execPath, [fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), ...args, ...(command === "oidc" ? [] : ["--format=json"])], { cwd: directory, env })
+      const child = spawn(process.execPath, [fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), ...args, "--format=json"], { cwd: directory, env })
       let output = ""
       child.stdout.on("data", chunk => { output += chunk })
       child.stderr.on("data", chunk => { output += chunk })
       child.on("error", reject)
       child.on("exit", code => resolve({ code, output }))
     })
-    const enabled = await run(["oidc", "--service", origin])
-    assert.equal(enabled.code, 0, enabled.output)
-    assert.ok(paths.includes("/api/oidc/repositories"))
-    assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: directory, encoding: "utf8" }), "")
     const doctor = await run(["doctor"])
     assert.equal(doctor.code, 0, doctor.output)
     assert.equal(JSON.parse(doctor.output).host, origin)
@@ -67,7 +58,7 @@ test("an OIDC-enrolled project runs here; doctor checks the host with refreshed 
     const result = await run(["run", "build"])
     assert.equal(result.code, 0, result.output)
     assert.equal(readFileSync(join(directory, "built.txt"), "utf8"), "here")
-    assert.equal(paths.length, before, "an enrolled project's run never contacts the host")
+    assert.equal(paths.length, before, "a project's run never contacts the host")
     const remote = await run(["run", "build", "--remote"])
     assert.equal(remote.code, 2, remote.output)
     assert.match(JSON.parse(remote.output).error.message, /^Unknown option '--remote'/)

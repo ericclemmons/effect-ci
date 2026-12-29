@@ -243,8 +243,6 @@
   "packages/cloudflare/src/untraced-commit.test.ts": [5.5],
   "packages/cloudflare/src/wobs-logger.test.ts": [0.6],
   "packages/cloudflare/src/workspace-fanout.test.ts": [0.7],
-  "packages/flue-cloudflare-config/src/config.test.ts": [0.2],
-  "packages/flue-cloudflare-config/src/runtime.test.ts": [6.9],
   "packages/github-cloudflare/src/approval-answers-runtime.test.ts": [9],
   "packages/github-cloudflare/src/approval-route.test.ts": [0.8],
   "packages/github-cloudflare/src/ci-release-status-runtime.test.ts": [1.8],
