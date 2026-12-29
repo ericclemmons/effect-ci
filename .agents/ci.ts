@@ -1,10 +1,6 @@
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 
-// App runtime deployments of the GitHub App enrollment. Test hosts in test/apps
-// and the copy-out tutorial in examples/walkthrough are not CD targets.
-export const platformApps = ["github-actions-runner", "effect-ci"] as const;
-
 const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source;
   return yield* source.checkout();
@@ -87,23 +83,6 @@ export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, t
 // After each release, once, on main as it is then (a dispatch: publish.yml starts it on GitHub; the run names the commit).
 export const afterRelease = CI.all([oraclesTraced, ...oracles]);
 
-const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
-  yield* validate;
-  const workspace = (yield* install).directory(`apps/${app}`);
-  yield* workspace.exec("pnpm build");
-  yield* workspace.exec("./node_modules/.bin/cf workers triggers deploy --prebuilt");
-  return yield* workspace.exec("./node_modules/.bin/cf deploy --prebuilt");
-  // effect-ci pushes five fresh container images; Cloudflare prepares each one
-  // before the Worker upload. A deploy normally takes ~8.5 minutes, but one
-  // image preparation alone has taken 11 minutes. 30 minutes is the Workflows
-  // step maximum: https://developers.cloudflare.com/workflows/build/rules-of-workflows/#limit-timeouts-to-30-minutes-or-less
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }));
-
-export const deploy = CI.step<void>("deploy", function* () {
-  yield* validate;
-  for (const deployment of deployments) yield* deployment;
-});
-
 // The Effect CI host this repository runs on deploys itself: on a commit it landed on main, this step
 // runs `alchemy deploy` for the host (apps/effect-ci). Its credentials are the host's own HOST_*
 // secrets (apps/effect-ci/infrastructure.ts selfDeploySecrets), which the host grants only to
@@ -133,7 +112,7 @@ const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("
 
 // Each event runs its own handler; any other event runs nothing. Pushes, PRs and
 // merge-queue candidates run the checks; a push to main (a commit the host landed)
-// then deploys the host. The GitHub App enrollment adds `deploy` on main (ci/app-cd.ts).
+// then deploys the host.
 export default CI.on({
   Push: function* () {
     yield* validate;

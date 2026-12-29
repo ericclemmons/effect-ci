@@ -10,7 +10,6 @@ const forbidden = new RegExp(["w", "rangler"].join(""), "i")
 // Every entry says why it cannot change. Keep this list tiny.
 const allowedFiles: Record<string, string> = {
   // Recorded live evidence: rewriting a receipt would falsify what ran.
-  "apps/effect-ci/verification/oidc-shared-app.json": "recorded live evidence",
   "apps/effect-ci/verification/pnpm-cache/2026-11-03.md": "recorded live evidence",
   "apps/effect-ci/verification/pnpm-cache/github-oidc-2026-11-03.json": "recorded live evidence",
   "apps/github-actions-runner/verification/oidc/bootstrap.json": "recorded live evidence",

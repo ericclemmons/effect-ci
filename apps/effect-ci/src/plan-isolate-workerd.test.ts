@@ -567,8 +567,12 @@ test("the sandbox says which branches have a merge queue, and which are protecte
   try {
     const example = readFileSync(new URL("../../../examples/node-npm/.agents/ci/merge-queue.ts", import.meta.url), "utf8");
     const queues = async (text: string) => { const said = await push(commit({ ".agents/ci.ts": text, "package.json": "{}" })) as Planned & { readonly queues?: unknown; readonly protects?: unknown }; assert.equal(said.refused, undefined); return [said.queues, said.protects]; };
-    assert.deepEqual(await queues(example), [[{ branches: ["main", "staging"], atOnce: 4 }], ["main", "staging"]]);
+    assert.deepEqual(await queues(example), [[{ branches: ["main", "staging"], concurrency: 4 }], ["main", "staging"]]);
     assert.deepEqual(await queues(example.replace(".pipe(CI.provide(queue))", "")), [[], []]);
     assert.deepEqual(await queues(example.replace("CI.provide(queue)", 'CI.provide(CI.protect({ branches: ["staging"] }))')), [[], ["staging"]]);
+    // This repository's own host reads its queue from here (.agents/ci.ts).
+    const own = Object.fromEntries(["ci.ts", ...readdirSync(new URL("../../../.agents/ci", import.meta.url)).map(name => `ci/${name}`)].filter(name => /\.(ts|Dockerfile)$/.test(name)).map(name => [`.agents/${name}`, readFileSync(new URL(`../../../.agents/${name}`, import.meta.url), "utf8")]));
+    const said = await push(commit({ ...own, "package.json": "{}" })) as Planned & { readonly queues?: unknown };
+    assert.deepEqual([said.refused, said.queues], [undefined, [{}]]);
   } finally { dispose(); }
 });

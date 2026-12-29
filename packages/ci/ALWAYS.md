@@ -17,8 +17,8 @@ since a pass, the step can be reused, and the files it wrote come back:
 | an approved step | reuses its pass and replays its approval: `⚡ previously approved` |
 | `CI.step(…).pipe(CI.always)` | runs |
 
-The host skips a step from its own record of what each pass read, and starts no
-container. On your machine, a pass that wrote files runs through Vite+, whose cache
+The host skips a step from its own record of what each pass read, on whichever
+branch it ran, and starts no container. On your machine, a pass that wrote files runs through Vite+, whose cache
 restores what it wrote without running it. Signed Git notes can carry a pass between
 machines ([example](../../examples/verification-evidence)). When a traced input
 changed, the step runs, and the run prints the first difference. `effect-ci run --force` runs everything.

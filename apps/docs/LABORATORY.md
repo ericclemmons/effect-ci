@@ -40,29 +40,18 @@ workspace files. Check/build/fixture commands do not receive them. The local
 workflow uses your existing CLI login.
 
 `examples/walkthrough` is a human tutorial/template, not a monorepo deployment target.
-Its copied repository owns its own `main` and eventual release policy. The
-monorepo's App webhook no longer starts the legacy demo preview or human release
-gate. Repair/AI apps and verification fixtures are also excluded from this
-enrolled platform deployment path. Discovery alone never grants CD authority.
+Its copied repository owns its own `main` and eventual release policy. Verification fixtures are never deployed
+automatically either.
 
 ## Repository layout
 
 - `apps/effect-ci`: the native CI host.
 - `apps/github-actions-runner`: optional GitHub OIDC credentials and Actions execution.
 - `examples/walkthrough`: the standalone, copy-out human tutorial; tested, not deployed.
-- `test/apps`: deployable test hosts (repair, HMD, preview, notification and
+- `test/apps`: deployable test hosts (HMD, notification and
   hosted-example fixtures). They are not required product installations or CD targets.
-- `test/fixtures/demo`: the retained hosted demo/proof app and its original evidence.
+- `test/fixtures/demo`: the walkthrough app as a fixture, and its original evidence.
 - `packages`: reusable runtime, CLI and provider packages.
-
-Moving a test host does not delete its deployed resources or enable it. The
-repair fixtures remain separately operator-controlled; normal CI does not
-invoke a model or replay an incident.
-
-The [live demo proof](../effect-ci/TRUSTED-REMOTE.md) records exact runs and
-limits. Remote execution requires a pushed commit and an enrolled host program;
-it does not upload arbitrary workflows. Signed reuse is exact-commit, not
-cross-merge proof. This is a testbed, not a production-readiness claim.
 
 ## Execution model
 
@@ -79,8 +68,7 @@ Actions own prerequisites. Workflows request goals:
 - Remote runs select an enrolled hosted program; they do not upload local code.
 
 Host SDK: [record actual attempts](../../packages/cloudflare/src/host-attempt.md),
-[sign check/action results](../../packages/cloudflare/src/execution-receipt.md), and
-[keep private commit history](../../packages/cloudflare/src/execution-journal.md).
+and [sign check/action results](../../packages/cloudflare/src/execution-receipt.md).
 These hooks do not automatically enroll a signer or prove that outputs remain
 available. Reuse and PR approval stay in host/workflow policy.
 
@@ -92,20 +80,15 @@ available. Reuse and PR approval stay in host/workflow policy.
 
 [`apps/github-actions-runner`](../github-actions-runner/README.md) is an optional
 GitHub Actions runner on Cloudflare Containers: change `runs-on`, keep native YAML
-steps and logs. It is separate from Effect CI's native Workflow runner and reuses
-the existing GitHub App with optional runner permissions. Its private-fixture
+steps and logs. It is separate from Effect CI's native Workflow runner and needs its own GitHub App. Its private-fixture
 [live proof](../github-actions-runner/README.md#verification) includes
 checkout, Node/pnpm setup, install, build, native logs and ephemeral cleanup.
 
-[`apps/effect-ci`](../effect-ci/README.md) contains the self-hosted Cloudflare
-service and step-by-step setup: `cf` deployment, GitHub App integration, Cloudflare
-Access protection, remote runs, and live Slack checklists with inline release approval.
-Native hosted builds, real GitHub webhook/check delivery with logs, and Slack approval
-have been exercised, including Access-authenticated CLI remote dispatch and event-stream
-reconnection. See the guide for credentials and the exact supported remote contract.
+[`apps/effect-ci`](../effect-ci/README.md) is the self-hosted Cloudflare
+service: `ci setup` deploys it behind Cloudflare Access.
 
 [`test/apps/example-runner`](../../test/apps/example-runner) hosts unchanged consumer workflows
-for real Cloudflare coverage checks, separately from the GitHub/Slack service.
+for real Cloudflare coverage checks, separately from the host.
 
 Workflows and exported actions serve different entrypoints:
 

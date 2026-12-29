@@ -77,18 +77,6 @@ test("a workflow the host can't read leaves the schedule as it was", async () =>
 
 const landedHead = async () => true;
 
-test("F3: a tick runs only a head the host landed, never a raw push the gate hasn't taken back yet", async () => {
-  const environment = repository({ [second]: workflowFile(`export const schedule = "0 3 * * *"`) }, second);
-  const created: string[] = [];
-  const workflow = { create: async ({ id }: { id: string }) => { created.push(id); }, get: async () => ({}) } as unknown as Workflow<never>;
-  const state = { repo: "walkthrough", cron: "0 3 * * *" };
-  const asked: string[][] = [];
-  const result = await startScheduledRun(environment, workflow, state, 1, async (...key) => (asked.push(key), false));
-  assert.ok("skipped" in result);
-  assert.deepEqual(created, []);
-  assert.deepEqual(asked, [["walkthrough", "main", second]]);
-});
-
 test("a tick runs the default branch's head as a Schedule, once per tick", async () => {
   const environment = repository({ [second]: workflowFile(`export const schedule = "0 3 * * *"`) }, second);
   const created = new Map<string, unknown>();

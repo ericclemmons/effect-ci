@@ -62,6 +62,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Format code in a Cloudflare Worker](./dynamic-worker-checks) | Run the formatter without starting a container for a small code change. | ✅ | ✅ | ✅ | ✅ · containerless |
 | [Test an untrusted HTTP handler in isolation](./dynamic-project-checks) | Send a request to project code without giving it access to the CI host. | — | ✅ | — | ✅ · containerless |
 | [Run a Turborepo without writing a workflow](./turbo-ci) | Run the tasks of your turbo.json by name; Turborepo schedules them on one machine. | 🔜 | 🔜 | 🔜 | 🔜 |
+| [Check a Vite+ monorepo](./vite-plus-monorepo) | Lint, test and build five packages that use each other; Vite+ orders and caches their tasks. | 🔜 | 🔜 | 🔜 | 🔜 |
 
 <a id="caching-reruns-and-verification"></a>
 
@@ -113,7 +114,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Deploy the backend before the frontend](./ordered-deploy) | Dry-run the API deploy first so you can verify the release order without publishing either app. | ✅ | ✅ | ✅ | ✅ |
 | [Update your D1 database before deploying a Worker](./d1-migration) | Apply the schema change first so the Worker has the tables it needs. | ✅ | ✅ | ✅ | 🔜 |
 | [Deploy with cf without storing a Cloudflare token](./oidc-cf) | Give cf a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
-| [Merge your own PR when it meets team rules](./small-change) | Let the GitHub App approve qualifying edits so authors can merge once required checks pass. | — | ✅ | 🔜 | 🔜 |
+| [Merge your own PR when it meets team rules](./small-change) | Let your GitHub App approve qualifying edits so authors can merge once required checks pass. | — | ✅ | 🔜 | 🔜 |
 | [Approve a deploy in GitHub before it ships](./hitl-deploy) | Pause after the build for a GitHub reviewer. The example simulates the deploy. | ✅ | ✅ | ✅ | 🔜 |
 | [Release the exact code you checked locally](./release-flywheel) | Verify the local test result and approve the tested module before releasing it. | — | ✅ | — | ✅ |
 | [Undo a deploy if a later check fails](./rollback-compensation) | Restore the previous state if a deploy or a later check fails after retries. | ✅ | ✅ | ✅ | ✅ |
@@ -122,8 +123,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 ## Evidence boundaries
 
 - The demo has no `.agents/ci.ts` workflow, so the Effect CI host does not run
-  it and its Cloudflare cell is not applicable here. Its remote runs are recorded
-  in [actual runs](../apps/effect-ci/TRUSTED-REMOTE.md).
+  it and its Cloudflare cell is not applicable here.
 - Image fan-out's Cloudflare cell is the runs recorded in
   [its README](./image-fanout/README.md), driven by its own Worker. The Effect CI
   host does not run it, so Features shows that cell as not run. Its
@@ -135,10 +135,6 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 - Containerless recipes verify bounded formatting, project ESM and static-site
   paths separately. They do not imply full Vite+, native binaries or arbitrary
   lifecycle scripts can run in an isolate. Credentials stay in fixed-target brokers.
-- [Flue repair](./flue-repair/README.md) and the demo's
-  [HTTP error → verified unmerged PR](../apps/effect-ci/PUBLIC-REPAIR.md) are
-  verifier scripts, not workflows, so they have no row. No repair is
-  automatically merged or deployed.
 - The [containerless site](./containerless-site) runs on its own Worker host
   (`cf workflows instances create`), which provides the `SiteHost` service; it ran
   there without a Container. An Effect CI host has no such service, so its Effect

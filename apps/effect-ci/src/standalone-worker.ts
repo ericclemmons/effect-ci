@@ -2,10 +2,9 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import type * as CI from "@effect-ci/ci";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { operatorRemote } from "./remote-identity.ts";
+import { operatorRemote, type OperatorEnvironment } from "./remote-identity.ts";
 import { checkEndStep, gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
 import { accessIdentity, verifyGitSignIn } from "./git-auth.ts";
-import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
@@ -15,7 +14,7 @@ import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { endsAfterUpdate, runAgain } from "./run-again.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex, repositoryAt } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, mayExist, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex, repositoryAt } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -55,8 +54,7 @@ import { settleRun } from "./merge-queue.ts";
 import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
 import type { Host } from "./host-object.ts";
 
-// Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
-// Worker. Cloudflare Access on the whole Worker is the operator boundary.
+// Artifacts-only self-host. No GitHub App or OIDC enrollment. Cloudflare Access on the whole Worker is the operator boundary.
 const ci = GitHubCloudflare.worker({
   // The whole project workflow is discoverable inside the workspace. Do not
   // advertise a guessed fixed target list before reading an authored workflow.
@@ -65,7 +63,7 @@ const ci = GitHubCloudflare.worker({
   remoteAuthentication: ["api-token", "cloudflare-access-identity"],
 });
 
-type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & {
+type Environment = GitHubCloudflare.WorkerEnvironment & OperatorEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & {
   /** Signs `POST /events/<repo>` (event-ingest.ts). Unset: the host takes no events. */
   readonly EFFECT_CI_EVENTS_SECRET?: string;
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
@@ -206,7 +204,7 @@ const effectCIWorkflow = (context: { readonly exports: unknown }) =>
 /** Access authenticated this invocation (browser login or service token) for an
  * Access application covering this Worker. `EFFECT_CI_ACCESS_AUD`, when set,
  * pins that application. */
-export const accessAuthenticated = (context: ExecutionContext, environment: OidcEnvironment): boolean =>
+export const accessAuthenticated = (context: ExecutionContext, environment: OperatorEnvironment): boolean =>
   context.access !== undefined && (!environment.EFFECT_CI_ACCESS_AUD || context.access.aud === environment.EFFECT_CI_ACCESS_AUD);
 
 export default {
@@ -319,7 +317,7 @@ async function route(request: Request, environment: Environment, context: Execut
     if (!access && !environment.EFFECT_CI_API_TOKEN)
       return new Response("Cloudflare Access is required. Run the deploy script, which protects this Worker.", { status: 401 });
     const verify = async () => access;
-    const forward = async (verified: Request, auth: OidcEnvironment) => {
+    const forward = async (verified: Request, auth: OperatorEnvironment) => {
       // Asked only of a signed-in caller (ci.fetch refuses the rest), so neither answer reveals anything.
       const token = auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN;
       const [, again] = isAnswerRequest(verified, path) ? /^\/runs\/([^/]+)\/again$/.exec(path) ?? [] : [];
@@ -535,6 +533,7 @@ const landedLater = async (host: Environment, exports: unknown, parameters: GitH
 /** With what it asks each coordinator and Artifacts timed, for `ci profile`. */
 const timedSupersede = (plain: Awaited<ReturnType<typeof runSupersede>>, calls: Calls | undefined) => plain && calls ? { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
   ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
+  ...(plain.shared ? { shared: timedCalls(calls, "every branch's answers", plain.shared) } : {}),
   ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}),
   changes: (from: string, to: string) => calls.time("worker", "changes between commits", () => plain.changes(from, to)),
   ...(plain.pushed ? { pushed: (commit?: string) => calls.time("worker", "the branch's own runs", () => plain.pushed!(commit)) } : {}),
@@ -551,13 +550,15 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const defaultBranch = known ?? await ask();
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined, dependencies = runDependencies(parameters);
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
+  /** There was no queue, so nothing checked it before it landed. */
+  const landedFirst = async (branch: string) => !!await runIndex(exports).landedFirst?.(repo, branch, parameters.revision).catch(() => false);
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
     ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [] } : {}),
-    // The branch's own run of what its queue landed: that queue's passes count.
-    ...(!queue && defaultBranch && parameters.ref?.startsWith("refs/heads/") && parameters.ref !== `refs/heads/${defaultBranch}` && await runIndex(exports).landed?.(repo, parameters.ref.slice(11), parameters.revision).catch(() => false) ? { fromQueue: true } : {}),
-    // Before it landed, one of them asks: the queue, or, where none ran, the default branch's own run.
-    ...(queue || defaultBranch && parameters.ref === `refs/heads/${defaultBranch}` && await runIndex(exports).landedFirst?.(repo, defaultBranch, parameters.revision).catch(() => false) ? {
+    // The branch's own run of what its queue landed: that queue's passes count. Without one it is a branch like any other.
+    ...(!queue && defaultBranch && parameters.ref?.startsWith("refs/heads/") && parameters.ref !== `refs/heads/${defaultBranch}` && await runIndex(exports).landed?.(repo, parameters.ref.slice(11), parameters.revision).catch(() => false) && !await landedFirst(parameters.ref.slice(11)) ? { fromQueue: true } : {}),
+    ...(!queue && defaultBranch && parameters.ref === `refs/heads/${defaultBranch}` && await landedFirst(defaultBranch) ? { landedFirst: true } : {}),
+    ...(queue ? {
       pushed: commit => (commit ? pushedRuns(runIndex(exports), repo, commit) : pushedRunsLike(host, runIndex(exports), repo, parameters.revision)).catch(() => undefined) } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
@@ -648,8 +649,8 @@ const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readon
 
 /** Stops a Container for good: its Object writes that down before this returns, and a call lost to
  * the Object's restart (a deploy) is made again, on a fresh stub. */
-const releaseContainer = (exports: unknown, name: string, reason: string) => retryInternal(() =>
-  (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason), 500, 5, () => true)
+const releaseContainer = (exports: unknown, name: string, reason: string, frees?: { readonly instance: string; readonly stepId: string }): Promise<boolean> => retryInternal(() =>
+  (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason, frees), 500, 5, () => true)
   .catch(error => { console.warn("[workspace] not released", reason, String(error)); throw error; });
 
 /** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
@@ -750,6 +751,13 @@ const passOnBranch = async (environment: Environment, exports: unknown, repo: st
   // Its checks passed one by one, over more than one run.
   return undefined;
 };
+/** The run a pusher's line links to: the one all its reused passes ran in, while that run is there. No link beats a wrong one. */
+const answerLink = async (exports: unknown, { run, reused = [] }: AnsweredBy): Promise<{ readonly link?: string }> => {
+  const runs = new Set(reused.map(check => check.run)), [link] = reused.length ? runs : [run];
+  if (!link || runs.size > 1) return {};
+  // A host that can't tell shows none: the answer itself stands.
+  return await (async () => mayExist(effectCIWorkflow({ exports }) as unknown as Parameters<typeof mayExist>[0], link))().catch(() => false) ? { link } : {};
+};
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
 /** Which of a run's `mustRun.ahead` no check has released yet, by the run's instance. */
@@ -757,10 +765,9 @@ const startedAhead = new Map<string, Set<string>>();
 /** Frees a check's Container, and its slot in the host's Container budget (or its place in the queue). */
 const releaseCheck = async (exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string, stepId: string) => {
   startedAhead.get(instanceId)?.delete(stepId);
-  await Promise.allSettled([
-    releaseContainer(exports, Cloudflare.forkedWorkspaceName(GitHubCloudflare.runWorkspaceId(parameters, instanceId), stepId), "Check finished"),
-    containerBudget(exports).release(instanceId, stepId),
-  ]);
+  const storing = await releaseContainer(exports, Cloudflare.forkedWorkspaceName(GitHubCloudflare.runWorkspaceId(parameters, instanceId), stepId), "Check finished", { instance: instanceId, stepId }).catch(() => false);
+  // One that still stores Vite+ results keeps its slot, and frees it once it stopped.
+  if (!storing) await containerBudget(exports).release(instanceId, stepId).catch(() => undefined);
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run.
  * When a run must decide, the Containers of the checks it starts with start beside it (`startAhead`). */
@@ -830,7 +837,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const passed = heard && queue && question!.already() ? await onBranch ?? await passOnBranch(environment, exports, at.repo, revision) : undefined;
     const answer = heard && question!.already() ? queue ? { ...passed ?? { run: heard.run }, commit: passed?.commit ?? heard.commit, reused: heard.reused ?? [] } : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
-    if (answer) return answer;
+    if (answer) return { ...answer, ...await answerLink(exports, answer) };
     // Its run starts in the host's image, which asks for the other one: nothing said here is about that.
     if (kept.image) return undefined;
     mustRun = (await Promise.all(mustRun.map(async check => goingOn.has(await askedKey(check)) ? [] : [check]))).flat();
@@ -944,7 +951,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           .catch(error => console.warn("[approval-checkpoint] not released", { instanceId, error: String(error) }))),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
-        releasePlan: () => releaseContainer(exports, workspace, "Planned"),
+        releasePlan: async () => { await releaseContainer(exports, workspace, "Planned"); },
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: stepId => {
           const started = Date.now();

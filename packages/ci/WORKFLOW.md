@@ -152,7 +152,7 @@ landed, red or green. `main` is protected without a line, and so is each branch 
 | `CI.mergeQueue({ … })` | Default | |
 | --- | --- | --- |
 | `branches` | the default branch | Each has a line of its own. Give several layers for different settings: the last one that names a branch counts |
-| `atOnce` | `8` | How many are checked at once, each on top of those ahead. With `1`, each waits until the one ahead landed |
+| `concurrency` | `8` | How many are checked at once, each on top of those ahead. With `1`, each waits until the one ahead landed |
 | `afterFailure` | `"continue"` | Those behind a failure are checked again without it. `"stop"` refuses them too |
 
 The `ci.ts` that `main` is at decides, for every branch, not the one you push: for `CI.protect` too. The order, one run for each commit and how

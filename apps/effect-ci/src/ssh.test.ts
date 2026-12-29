@@ -9,7 +9,7 @@ import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import { checkEndLines } from "./git-endpoint.ts";
 import { RunSteps } from "./run-steps.ts";
-import { sshCommand, waitForSsh, writeSshShell } from "./ssh.ts";
+import { sshCommand, sshRefusal, waitForSsh, writeSshShell } from "./ssh.ts";
 import { standaloneProgram } from "./standalone-program.ts";
 import { image, run, worker, type Platform } from "./standalone-run.test-support.ts";
 
@@ -69,19 +69,11 @@ test("one that passes this time opens nothing", async () => {
   assert.ok(released.includes("run-1:step=build"));
 });
 
-test("what ships, asks a person, or uses secrets without a yes is refused before anything runs", async () => {
-  const cases: ReadonlyArray<readonly [string, Node, object, RegExp]> = [
-    ["the deploy token", { id: "deploy", secrets: ["CLOUDFLARE_API_TOKEN"] }, { yes: true }, /^deploy ships: ci ssh doesn't open it$/],
-    ["the host's own secrets", { id: "deploy", secrets: ["HOST_DEPLOY_TOKEN"] }, { yes: true }, /^deploy ships/],
-    ["an approval", { id: "deploy", asks: true }, { yes: true }, /^deploy waits for an approval/],
-    ["a secret", { id: "deploy", secrets: ["NPM_TOKEN"] }, {}, /^deploy uses NPM_TOKEN, .* ci ssh deploy --yes$/],
-    ["a name nobody knows", { id: "other" }, {}, /^there is no check deploy\. The checks: other$/],
-  ];
-  for (const [what, node, more, message] of cases) {
-    const { said, commands, started } = await look({ check: "deploy", ...more }, { plan: plan(node) });
-    assert.match((said[0] as { message: string }).message, message, what);
-    assert.deepEqual([said.length, commands, started.filter(name => name.includes("step="))], [1, [], []], what);
-  }
+test("a refusal says why, and how to go on", async () => {
+  const said = (secrets: ReadonlyArray<string>, more = {}) => sshRefusal({ stepId: "deploy", secrets, ...more }, false);
+  assert.deepEqual([said(["HOST_DEPLOY_TOKEN"]), said([], { approval: true })], ["deploy ships: ci ssh doesn't open it", "deploy waits for an approval: ci ssh doesn't open it"]);
+  assert.match(said(["NPM_TOKEN"])!, /^deploy uses NPM_TOKEN, and runs again: what it does with it happens again too\. To go on: ci ssh deploy --yes$/);
+  assert.equal((await look({ check: "deploy" })).said.map(({ message }: any) => message).join(), "there is no check deploy. The checks: build, lint");
 });
 
 test("a workflow that runs whole has no check to open, and doesn't run", async () => {

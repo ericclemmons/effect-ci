@@ -47,12 +47,5 @@ Worker `0797942d-3a46-469f-92d5-cfd8995b4675` and CI host
 URLs and container image. This work did not write a signer key/note, repair resource
 or AI ledger, or invoke inference.
 
-```sh
-LIVE_POLISHED_RELEASE=1 CF_BIN=apps/effect-ci/node_modules/.bin/cf \
-  node --test apps/effect-ci/src/live-polished-release.test.ts
-```
-
-GET-only historical acceptance. Add `LIVE_POLISHED_RELEASE_CURRENT=1` only while
-this is the currently committed deployment; a legitimate newer main release must
-not invalidate its immutable history. Do not rebuild, redispatch or approve an old
+Do not rebuild, redispatch or approve an old
 operation to refresh proof. Slack screenshots and full capabilities remain private.

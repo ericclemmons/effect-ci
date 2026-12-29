@@ -10,6 +10,7 @@ import type { QueuesRead } from "./host-object.ts";
 import { landingSettings } from "./landing-settings.ts";
 import type { WorkflowManifest } from "./plan-manifest.ts";
 import { git, setup } from "./git-host.test-support.ts";
+import { whatAPushMayDo } from "../domain/landing/protected.ts";
 
 type Host = Awaited<ReturnType<typeof setup>>;
 /** main's `ci.ts` provides the queues that file.txt says, as JSON after `#`. One with `protect` is a `CI.protect`. Without `#` it can't be read. */
@@ -33,6 +34,23 @@ const branch = (s: Host, name: string, from: string, text = name) => {
   writeFileSync(join(s.work, `${name}.txt`), text);
   git(s.work, "add", "."); git(s.work, "commit", "--quiet", "-m", name);
 };
+
+// ../domain/landing/protected.ts says what comes of each push.
+const given: Readonly<Record<string, ReadonlyArray<MergeQueueSettings | { readonly protect: ReadonlyArray<string> }>>> = {
+  "main": [], "main, with a queue": [{}], "staging, in CI.protect": [{ protect: ["staging"] }], "staging, with a queue": [{ branches: ["staging"] }], "any other branch": [{ protect: ["staging"] }] };
+for (const [which, may] of Object.entries(whatAPushMayDo)) test(`a push to ${which} that deletes it, force-pushes it, or fails its checks`, async () => {
+  const s = await host(), to = /^(main|staging)/.exec(which)?.[0] ?? "feature";
+  try {
+    const base = s.commit(says(given[which]!));
+    await s.push("main"); if (to !== "main") await s.push(`main:${to}`);
+    const came = async (spec: string) => { const before = s.storageHead(to), { output } = await s.push(spec); return s.storageHead(to) === before ? "refused" : output.includes(`✓ ${to} → `) ? "lands" : "taken"; };
+    branch(s, "red", base, "broken");
+    const fails = await came(`red:${to}`);
+    git(s.work, "switch", "-q", "--orphan", "off"); writeFileSync(join(s.work, "file.txt"), says([])); git(s.work, "add", "."); git(s.work, "commit", "--quiet", "-m", "off");
+    const forced = await came(`+off:${to}`);
+    assert.deepEqual([await came(`:${to}`), forced, fails], may);
+  } finally { await s.close(); }
+});
 
 test("no queue: a commit whose checks fail lands, its run comes after it, and the push says main is red", async () => {
   const s = await host();
@@ -236,7 +254,7 @@ test("a commit pushed to storage's main lands by main's queue run, never by stag
   } finally { await s.close(); }
 });
 
-for (const [named, given, behind] of [["atOnce: 1", { atOnce: 1 }, "waits, and lands without it"], ["afterFailure: \"stop\"", { afterFailure: "stop" }, "is checked beside it, and refused with it"]] as const)
+for (const [named, given, behind] of [["concurrency: 1", { concurrency: 1 }, "waits, and lands without it"], ["afterFailure: \"stop\"", { afterFailure: "stop" }, "is checked beside it, and refused with it"]] as const)
   test(`${named}: the push behind a failing one ${behind}`, async () => {
     let end = () => {};
     const failing = new Promise<void>(resolve => { end = resolve; }), checking: string[] = [];
@@ -255,13 +273,13 @@ for (const [named, given, behind] of [["atOnce: 1", { atOnce: 1 }, "waits, and l
       const red = s.push("red:main");
       await until(() => checking.includes("red"));
       const green = s.push("green:main");
-      if ("atOnce" in given) await new Promise(resolve => setTimeout(resolve, 1500)); else await until(() => checking.includes("green"));
-      assert.deepEqual(checking, "atOnce" in given ? ["red"] : ["red", "green"]);
+      if ("concurrency" in given) await new Promise(resolve => setTimeout(resolve, 1500)); else await until(() => checking.includes("green"));
+      assert.deepEqual(checking, "concurrency" in given ? ["red"] : ["red", "green"]);
       end();
       assert.notEqual((await red).status, 0);
       const { status, output } = await green;
-      if ("atOnce" in given) assert.equal(status, 0, output);
+      if ("concurrency" in given) assert.equal(status, 0, output);
       else assert.match(output, /ahead did not pass, and this queue stops then; push again/);
-      assert.equal(s.storageGit("log", "-1", "--format=%s", "main"), "atOnce" in given ? "green" : git(s.work, "log", "-1", "--format=%s", base));
+      assert.equal(s.storageGit("log", "-1", "--format=%s", "main"), "concurrency" in given ? "green" : git(s.work, "log", "-1", "--format=%s", base));
     } finally { end(); await s.close(); }
   });

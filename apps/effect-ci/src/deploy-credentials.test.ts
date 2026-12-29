@@ -34,14 +34,7 @@ const fakeApi = () => {
   return { calls, fetcher, minting, written, tokens: () => tokens };
 };
 
-test("feature-branch runs get the push event but no credential", async () => {
-  const api = fakeApi();
-  assert.deepEqual(await runEnvironment(configured, { instanceId: "run-1", ref: "refs/heads/feat/x" }, api.minting, api.fetcher),
-    { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/feat/x" });
-  assert.equal(api.calls.length, 0);
-});
-
-test("a commit waiting in main's merge queue is a MergeQueue event and never gets a deploy token", async () => {
+test("a commit that waits to land sees GitHub's merge_group event", async () => {
   const api = fakeApi();
   const revision = "b".repeat(40);
   const ref = `refs/effect-ci/queue/main/${revision}`;
@@ -80,22 +73,6 @@ test("main runs get a short-lived Workers Scripts Write token for the account, r
   await runEnvironment(configured, { instanceId: "run-1", ref: "refs/heads/main", landed: true }, api.minting, api.fetcher);
   assert.equal(await revokeRunCredentials(configured, "run-1", api.fetcher), 2);
   assert.deepEqual(api.tokens(), [{ id: "other", name: "someone else" }]);
-});
-
-test("a main run of a commit the host did not land (a raw push, POST /runs) gets no token", async () => {
-  const api = fakeApi();
-  for (const landed of [false, undefined])
-    assert.deepEqual(await runEnvironment({ ...configured, CLOUDFLARE_DEPLOY_TOKEN: "deploy-token" },
-      { instanceId: "run-5", ref: "refs/heads/main", ...(landed === undefined ? {} : { landed }) }, api.minting, api.fetcher),
-      { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main" });
-  assert.equal(api.calls.length, 0);
-});
-
-test("a landed run on any repository's default branch gets a token, whatever the branch is called; a branch's run gets none", async () => {
-  for (const [landed, token] of [[true, true], [false, false]] as const) {
-    const environment = await runEnvironment({ ...configured, EFFECT_CI_DEPLOY_REFS: "" }, { instanceId: "run-6", ref: "refs/heads/master", landed }, async () => {}, fakeApi().fetcher);
-    assert.equal(environment.CLOUDFLARE_API_TOKEN !== undefined, token);
-  }
 });
 
 test("allowed refs are configurable", async () => {

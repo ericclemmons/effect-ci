@@ -45,25 +45,20 @@ interface WorkspaceApprovalRequest {
   readonly key: string;
 }
 
-/** A step the approver approved, and the request they were shown. */
+/** A request the approver approved, and the step that asked it. */
 export interface HostApproval { readonly stepId: string; readonly key: string }
 
-/** The rerun's variables: each approved step, bound to the request its approver saw. */
+/** The rerun's variables: each approved step, bound to the requests its approver saw. */
 export const approvalVariables = (approved: ReadonlyArray<HostApproval>): ReadonlyArray<string> =>
-  approved.flatMap(({ stepId, key }) => [`${CIInternal.approvalEnvironmentName(stepId)}=true`,
-    `${CIInternal.approvedRequestEnvironmentName(stepId)}=${key}`]);
+  [...new Set(approved.map(({ stepId }) => stepId))].flatMap(step => [`${CIInternal.approvalEnvironmentName(step)}=true`,
+    `${CIInternal.approvedRequestEnvironmentName(step)}=${approved.filter(({ stepId }) => stepId === step).map(({ key }) => key).join(",")}`]);
 
-/** A request the rerun reported after `approved`: a new one to ask, or the end of the run. A step
- * asked again with another request (its upstream ran again and changed what it asks) is asked
- * again: the approver never saw that one. The same request again means the CLI can't use the
- * decision, so the run fails rather than loop. */
-export const nextApproval = (approved: ReadonlyArray<HostApproval>, request: Pick<WorkspaceApprovalRequest, "stepId" | "key">,
-  limit = maxApprovals): ReadonlyArray<HostApproval> | undefined => {
-  if (approved.length >= limit) return undefined;
-  const earlier = approved.find(entry => entry.stepId === request.stepId);
-  if (earlier?.key === request.key) return undefined;
-  return [...approved.filter(entry => entry !== earlier), { stepId: request.stepId, key: request.key }];
-};
+/** A request the rerun reported after `approved`: a new one to ask, or the end of the run. A step may ask
+ * another request: its next question, or its upstream ran again and changed what it asks. The approver never saw that one,
+ * so it is asked. The same request again means the CLI can't use the decision, so the run fails rather than loop. */
+export const nextApproval = (approved: ReadonlyArray<HostApproval>, { stepId, key }: Pick<WorkspaceApprovalRequest, "stepId" | "key">,
+  limit = maxApprovals): ReadonlyArray<HostApproval> | undefined =>
+  approved.length >= limit || approved.some(entry => entry.stepId === stepId && entry.key === key) ? undefined : [...approved, { stepId, key }];
 
 /** The request the workspace CLI reported on stderr, with its key; anything else is no request. */
 export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {
@@ -307,6 +302,8 @@ export interface PlannedCheck {
   readonly needs?: ReadonlyArray<string>;
   /** It asks for an approval, or waits for a check that does, maybe through others. */
   readonly approval?: true;
+  /** It waits for a check that is given a secret, maybe through others: that one may have shipped what this one looks at. */
+  readonly afterSecrets?: true;
   /** The one question it asks, prerequisites included, when a run surely asks this very one: the plan guessed nothing before it. */
   readonly question?: Pick<WorkspaceApprovalRequest, "stepId" | "key">;
   /** One of its steps runs only on some events (`CI.when`). */
@@ -337,7 +334,7 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "loaded" | "followed" | "needs" | "approval" | "answers" | "asks" | "given" | "why" | "noReceipts" | "work" | "brings">> & {
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "loaded" | "followed" | "needs" | "approval" | "afterSecrets" | "answers" | "asks" | "given" | "why" | "noReceipts" | "work" | "brings">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
   /** What `EFFECT_CI_FAILURE` says, for a check that asks. */
@@ -644,7 +641,9 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   const checks = next.map(checkOf);
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
   for (let count = -1; count !== asking.size;) { count = asking.size; for (const check of checks) if (check.after.some(id => asking.has(id))) asking.add(check.stepId); }
-  return { passes, asked: asked.map(hostStep), checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}) })) };
+  const shipped = new Set<string>();
+  for (let count = -1; count !== shipped.size;) { count = shipped.size; for (const check of checks) if (check.after.some(id => shipped.has(id) || checks.some(({ stepId, secrets }) => stepId === id && secrets.length))) shipped.add(check.stepId); }
+  return { passes, asked: asked.map(hostStep), checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}), ...(shipped.has(check.stepId) ? { afterSecrets: true as const } : {}) })) };
 };
 /** Why a check that uses step `id` always runs. `no`: why nothing compares its answer. */
 const usesAlways = (id: string, no?: string) => `"${id}" ${no ?? "always runs"}`;
@@ -906,7 +905,7 @@ export const checkCommands = ({ root, targets = [], workflow, verbose, force, re
       ...(check ? [checkRunMarker] : []),
       ...(marks.answers ? [`${CIInternal.answerVariable}="$PWD/${root === "." ? answerFile : `${root.split("/").map(() => "..").join("/")}/${answerFile}`}"`] : []),
       ...(marks.asks && marks.given ? [`${CIInternal.answersVariable}=${answersPath}`] : []),
-      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always || (marks.asks && !marks.given) ? [CIInternal.alwaysCheckMarker, ...(marks.why ? [`${CIInternal.alwaysCheckWhy}${shellQuote(marks.why)}`] : [])] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always || (marks.asks && !marks.given) ? [CIInternal.alwaysCheckMarker, ...(marks.why ? [`${CIInternal.alwaysCheckWhy}${shellQuote(marks.why)}`] : [])] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []), ...(marks.afterSecrets ? [CIInternal.afterSecretsMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
       ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),

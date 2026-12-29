@@ -211,7 +211,7 @@ export const approvalEnvironmentNames = (request: { readonly stepId: string; rea
 /**
  * What a host's step decision is bound to: the request key (`ApprovalRuntimeRequest.key`, a hash
  * of every field) of the request it showed the approver. A rerun whose request differs is not
- * answered by that decision: it asks again (`EFFECT_CI_APPROVED_REQUEST_DEPLOY=<key>`).
+ * answered by that decision: it asks again (`EFFECT_CI_APPROVED_REQUEST_DEPLOY=<key>,<key>`).
  */
 export const approvedRequestEnvironmentName = (stepId: string): string => `${approvedRequestPrefix}${approvalSuffix(stepId)}`
 /** In a host check's command: a person just approved it. */
@@ -526,6 +526,8 @@ export const broughtVariable = "EFFECT_CI_BROUGHT"
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */
 export const approvalCheckMarker = "EFFECT_CI_APPROVAL_CHECK=1"
+/** In a host check's command: it waits for a check that is given a secret, which may have shipped something that this one looks at. */
+export const afterSecretsMarker = "EFFECT_CI_AFTER_SECRETS=1"
 
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()

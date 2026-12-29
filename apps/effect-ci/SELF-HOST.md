@@ -147,7 +147,7 @@ another machine. It does not belong in Git.
 The npm package carries the host's prebuilt Worker. Setup manages the Worker,
 Workflows, container, Artifacts binding, Access, service tokens, receipt key and
 optional token issuer, with [Alchemy](https://alchemy.run) as its
-infrastructure engine. `cloudflare.config.ts` is only for the separate demo host.
+infrastructure engine.
 
 [Host infrastructure](./infrastructure.ts#symbol=hostStack "source")
 
@@ -503,32 +503,49 @@ When a merge queue lands a commit, the default branch's run of it takes the queu
 remote: effect-ci: ⚡ lint: reused from 1de112c: same commit
 ```
 
-The queue runs a check again unless an earlier commit that landed passed it with the same inputs, or
-the branch whose files are landing passed it, and nothing it read changed since the commit it
-ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
+The queue runs a check again unless it already passed with the same inputs, on any branch or on main.
+So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
 branch. When main moved, the queue rebases the commit, and a check runs only if main changed something it read.
 A deploy on main ships the files the build wrote on the branch or in the queue
 ([what makes a build run again](../../packages/ci/ALWAYS.md#what-makes-a-build-run-again)).
 The price: the project's code runs beside the tracer, so someone who can push could fake a pass on a
-branch, and main would take it, and ship the files of such a build, even when
+branch, and every branch and main would take it, and ship the files of such a build, even when
 the commit that faked it is gone from the final diff. Later commits can keep reusing it until
 something makes the check run: `--force`, another command, image or dependencies, or a new
 effect-ci version.
-The branch's pass doesn't count for a check that uses the event, reads the commit's message
+A branch's pass doesn't count in the queue for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
-A check never gets another check's Vite+ results: it runs those tasks itself.
 
-A rollback deploys. Land A, land B, then revert to A's files: A's pass matches again, but B
-changed what the deploy read in between, so the deploy runs and B doesn't stay live.
+When a check does run, Vite+ replays every task whose inputs match one that already ran, on any branch of the
+repository, in the same image and on the same Node.js. So a thousand agents share one cache, and each runs only what it changed. A script
+that only starts Vite+ tasks (`vp run -r test`) gets this, with no setting:
+
+- Only Vite+'s own `lint`, `fmt`, `check`, `test`, `build` and `pack` are shared. If the script starts anything
+  else, such as `tsc` or a deploy, all its tasks run.
+- A deploy doesn't belong in a Vite+ plugin or hook: the host takes it for part of the build, and may run it twice or replay it.
+- Nothing is shared if one of its tasks lists its own `cache.input` or `cache.output`: Vite+ compares and brings back only
+  those files, whatever else the task reads or writes.
+- Nothing is shared from a check that is given a variable or secret, waits for an approval, runs Docker, asks Git
+  about its files or history, or leaves a file outside the project.
+- Tasks that ran run once more after the run, only to be stored. Its Container stops up to 3 minutes later and
+  counts for `EFFECT_CI_MAX_CONTAINERS` until then, so a push waits for that only when the host is at that limit.
+- Results stay a day. `--force` runs every task.
+- Whoever can push can fake a result, as they can fake a pass.
+
+A rollback deploys. Land A, land B, then revert to A's files: A's checks and builds are reused, but the
+deploy runs, and so does what comes after it, so B doesn't stay live. On main that goes for every step that
+may have shipped something: one with a secret, and one the queue didn't check first.
 
 A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
-Only there can Vite+ trace a package script itself: inside a check the host traces, it can't. For such a
-script the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
+Vite+ works inside a check the host traces, but there it stores no result of its own unless the task
+declares its `input` and `output`; a result it already has does replay. For a script Vite+ traces itself, the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
 that same commit reads it.
 
-A check whose inputs no commit changed still starts no container. The host keeps
-each check's last pass per branch, with the files it read, and compares every
-commit the branch ran since then. A check that asks Git only for its commit's name is
+A pass belongs to the content the check read, not to a commit or a branch. The host keeps each check's
+latest results, with the files it read, and every branch of the repository shares them. When a commit has the
+same content as one of them, that pass is reused and no container starts, whoever pushed it and whatever was
+pushed in between: two agents with the same files share one run, and changing something back runs nothing.
+Only runs on the host count, never a laptop's. When a check ran more than once on the same content, its last result counts. A check that asks Git only for its commit's name is
 reused too, and its output keeps the earlier name. It runs on every commit if it reads the
 commit's message or history, is granted a secret, asks for an approval or waits for one.
 
@@ -552,9 +569,11 @@ yield* workspace.exec("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright pnpm test") // an
 Another Container size (`EFFECT_CI_INSTANCE_TYPE`) runs every check again. A task that Vite+ caches gets neither telemetry
 setting: set them in the script, or list them in the task's `cache.untrackedEnv`.
 
-A check that a new branch never ran takes main's last pass, when the image, and every file and
-variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
-own passes never count for another branch, and in the merge queue only when that branch's files land.
+A check that a new branch never ran takes a pass from main or from any other branch, landed or not, when the
+image, and every file and variable it read, are the same. Checks that ask for an approval or are granted a secret run
+on the branch, and their passes never count for another one. Nor does the pass of a check that waits for one of
+those: such a check goes by what ran last on its own branch or on main. So a smoke test that comes after the deploy
+on main runs there, though it passed in the queue, where nothing was deployed. Two branches that run the same check at the same time each run it.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
@@ -972,9 +991,3 @@ Artifacts repositories, which hold your pushed code. Teardown prints the command
 that delete the repositories. Keep the namespace itself: Artifacts does not
 reactivate a deleted namespace, so a host set up again under the same name could
 not receive pushes.
-
-## The complete demo host
-
-This repository's own host adds a GitHub App, Slack reviews, repair agents, a
-GitHub Actions runner and OIDC deployment credentials. That setup is
-[DEMO-HOST.md](./DEMO-HOST.md).

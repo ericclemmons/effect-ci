@@ -4,16 +4,16 @@ import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { parseArgs, parseEnv } from "node:util";
 
 const { values } = parseArgs({ args: process.argv.slice(2).filter(arg => arg !== "--"), options: {
-  "host-env": { type: "string", default: "../effect-ci/.env.production" },
+  "host-env": { type: "string" },
   account: { type: "string" }, subdomain: { type: "string" }, name: { type: "string" },
   repository: { type: "string" }, ref: { type: "string", multiple: true }, workflow: { type: "string", multiple: true },
   worker: { type: "string", multiple: true },
 } });
 const read = (path: string) => existsSync(path) ? parseEnv(readFileSync(path, "utf8")) : {};
-const host = read(values["host-env"]);
+const host = values["host-env"] ? read(values["host-env"]) : {};
 const previous = read(".env.production");
 const account = values.account ?? host.CLOUDFLARE_ACCOUNT_ID ?? previous.CLOUDFLARE_ACCOUNT_ID;
-if (!account || !/^[a-f0-9]{32}$/.test(account)) throw Error("Run the native host setup first, or pass --account and --subdomain");
+if (!account || !/^[a-f0-9]{32}$/.test(account)) throw Error("Pass --account and --subdomain");
 if (previous.CLOUDFLARE_ACCOUNT_ID && previous.CLOUDFLARE_ACCOUNT_ID !== account)
   throw Error("Existing runner configuration belongs to another account; use a separate checkout");
 const hostname = host.EFFECT_CI_PUBLIC_URL ? new URL(host.EFFECT_CI_PUBLIC_URL).hostname : "";

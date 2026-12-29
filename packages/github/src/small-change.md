@@ -13,8 +13,8 @@ head/base, verified check results and org-owned review evidence. It does not
 rerun tests or ask an agent to review a README.
 
 Org policy can be an ordinary CI workflow: inspect the PR, review its evidence,
-then run an approval action. The [host workflow](../../../apps/effect-ci/src/workflows/pull-request.ts)
-owns the rules; the provider capability rereads canonical evidence and journals
+then run an approval action. Your workflow
+owns the rules ([example](../../../examples/small-change/README.md)); the provider capability rereads canonical evidence and journals
 the exact-head write. Planning performs no API calls. This action is not a human
 approval prompt or a merge command.
 
@@ -95,20 +95,3 @@ node --test packages/github/src/small-change.test.ts
 This exercises both paths with fixture PR evidence and a captured writer. It also
 proves that stale checks, moving commits, missing reviews, duplicate history and
 the 1,000-line boundary cannot approve. It does not create a GitHub review.
-
-The hosted [PR workflow](../../../apps/effect-ci/src/small-change-review.ts) and
-[signed event router](../../../apps/effect-ci/src/small-change-webhook.ts) are
-deployed. [Hosted acceptance](../../../apps/effect-ci/TRUSTED-REMOTE.md) records
-the README approval and passing code change left for normal review. Running the
-library example changes no repository protection or auto-merge setting.
-
-The demo host uses the existing Effect CI App, restricted to this repository.
-Its short-lived token has Contents read, Checks write and Pull requests write;
-it cannot merge. PR events and completed native check suites select the separate
-review workflow. The host verifies test and build receipts through its private
-authority, not a key supplied by the PR. The numeric bot identity survives renames.
-
-The reader bounds history to 300 recent closed PRs and 100 same-author merged PR
-file lists. It may undercount experience; that means normal review, not invented
-qualification. Unavailable or incomplete evidence never grants approval. Code
-changes currently need normal review: no paid reviewer is configured.

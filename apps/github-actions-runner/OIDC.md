@@ -1,29 +1,18 @@
-# Legacy runner credential exchange
-
-New projects use the [shared CI app](../effect-ci/README.md#unified-cli-and-workload-identity)
-and `effect-ci oidc`. See the canonical
-[cf](../../examples/oidc-cf/README.md) example. It supports new Worker creation
-and repository self-enrollment without a deployment action or a separate broker URL.
-
-The remainder records the older single-Worker runner implementation and its
-historical evidence. Its bootstrap requirement and exact workflow/ref grants do
-not describe the shared app's account-wide owner enrollment.
+# Short-lived Cloudflare credentials for GitHub Actions
 
 ## Use your self-hosting account
 
-After the [native host setup](../effect-ci/DEMO-HOST.md), from the repository root:
+From the repository root:
 
 ```sh
 cd apps/github-actions-runner
-pnpm run setup:oidc -- --repository OWNER/REPO --ref main
+pnpm run setup:oidc -- --repository OWNER/REPO --ref main --account ID --subdomain NAME
 ```
 
-Setup reads `../effect-ci/.env.production` for the account and `workers.dev`
-subdomain, discovers repository IDs and Worker tags using `gh` and `cf`, generates
-this app's ignored `.env.production`, and sets the public GitHub repository variable
-`EFFECT_CI_OIDC_BROKER_URL`. It copies no native API token or Access credentials.
-Use `--host-env FILE` for another configuration, or `--account ID --subdomain NAME`
-without deploying the native host. `gh` and `cf` must already be authenticated.
+Setup discovers repository IDs and Worker tags using `gh` and `cf` (both already
+authenticated), generates this app's ignored `.env.production`, and sets the public
+GitHub repository variable `EFFECT_CI_OIDC_BROKER_URL`. Use `--host-env FILE` to read
+the account and subdomain from a file instead.
 
 The default target is `effect-ci-oidc-cf`. Bootstrap
 it once with operator credentials in the selected account before setup; Editor can

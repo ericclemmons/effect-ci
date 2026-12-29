@@ -41,9 +41,9 @@ export default CI.workflow("w", function* () { yield* verify })\n`)
 
   const objects = new Map<string, BranchState>(), seal = new BranchState(storage())
   const namespace = { getByName: (id: string) => objects.get(id) ?? objects.set(id, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(id)! } as unknown as DurableObjectNamespace
-  return async ({ run, commit, ref, plain, queue, landings, pushed }: { readonly run: string; readonly commit: string; readonly ref: string | undefined; readonly plain: Readonly<Record<string, string>>
-    readonly queue?: { readonly base: string }; readonly landings?: () => Promise<ReadonlyArray<string>>; readonly pushed?: () => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> }> }) => {
-    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "r", ref, revision: commit, defaultBranch: "main", environment: "image", tracer, ...(queue ? { queue } : {}), ...(landings ? { landings } : {}), ...(pushed ? { pushed } : {}),
+  return async ({ run, commit, ref, plain, queue, landings, pushed, landedFirst }: { readonly run: string; readonly commit: string; readonly ref: string | undefined; readonly plain: Readonly<Record<string, string>>
+    readonly queue?: { readonly base: string }; readonly landings?: () => Promise<ReadonlyArray<string>>; readonly landedFirst?: boolean; readonly pushed?: () => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> }> }) => {
+    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "r", ref, revision: commit, defaultBranch: "main", environment: "image", tracer, ...(queue ? { queue } : {}), ...(landings ? { landings } : {}), ...(pushed ? { pushed } : {}), ...(landedFirst ? { landedFirst } : {}),
       mainRun: async run => run === "main", variables: { given: async () => ({}), plain: async () => plain, seal }, changes: async (from, to) => Supersede.changesOf(from, to, []) })!, subscribe: async () => async () => {} }
     const check = { stepId: "verify", command: `${process.execPath} ${bin} run verify --format=text`, root, cwd: root, run, commit }
     if (await reusedResult(options, check)) return undefined
@@ -109,7 +109,7 @@ for (const [name, body, onMain] of [["the same on both", `yield* w.exec("echo sa
   test(`main's run of a commit that landed first takes its branch's pass of a check that ${onMain ? `doesn't: it ${name}` : `does ${name}`}`, { timeout: 120_000 }, async t => {
     const run = project(t, body), commit = "a".repeat(40), on = (branch: string) => ({ GITHUB_REF: `refs/heads/${branch}`, EFFECT_CI_EVENT: "push", EFFECT_CI_REVISION: commit })
     await run({ run: "push", commit, ref: "refs/heads/feature", plain: on("feature") })
-    const main = await run({ run: "main", commit, ref: "refs/heads/main", pushed: async () => ({ branch: "feature", runs: ["push"] }), plain: on("main") })
+    const main = await run({ run: "main", commit, ref: "refs/heads/main", landedFirst: true, plain: on("main") })
     if (onMain) assert.match(main?.stdout ?? "the branch's pass stood in", new RegExp(`^.*\\b${onMain}$`, "m"))
     else assert.equal(main, undefined)
   })

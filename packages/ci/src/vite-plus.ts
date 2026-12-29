@@ -321,6 +321,13 @@ export const aliasTasks = (cwd: string, script: string): ReadonlyArray<string> |
   return tasks.length ? tasks : undefined
 }
 
+/** What `command`, or the package script it runs, says when it does nothing but start cached Vite+ tasks. */
+export const onlyTasks = (cwd: string, command: string): string | undefined => {
+  const script = packageScript(cwd, command)
+  const body = script ? (JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts[script]! : command
+  return body.split("&&").every(part => /^(?:vpr|vp\s+run)(?:\s+[\w:.@/#-]+)+$/.test(part.trim()) && !part.includes("--no-cache")) ? body : undefined
+}
+
 /**
  * Why a command that nests a cached Vite+ task runs uncached, in one line, with what to do.
  * Undefined when it can be traced.

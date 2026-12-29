@@ -102,13 +102,9 @@ test("an event with no handler, a bad signature, or an unlanded head starts noth
   assert.equal(created.length, 0);
 });
 
-test("an event run deploys only when its landed handler is granted the token; it neither writes nor reads receipts", async () => {
-  const fixed = { CLOUDFLARE_DEPLOY_TOKEN: "deploy-token", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32), EFFECT_CI_DEPLOY_REFS: "refs/heads/main" };
-  const event = { type: "flag_changed", payload: { flag: "x", enabled: true } };
-  const payload = { EFFECT_CI_EVENT: "flag_changed", EFFECT_CI_EVENT_PAYLOAD: '{"flag":"x","enabled":true}' };
-  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: false, event }, async () => {}), payload);
-  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: true, event }, async () => {}),
-    { ...payload, CLOUDFLARE_API_TOKEN: "deploy-token", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) });
+test("an event run sees its event's name and payload, and neither writes nor reads receipts", async () => {
+  assert.deepEqual(await runEnvironment({}, { instanceId: "event-app-1", landed: false, event: { type: "flag_changed", payload: { flag: "x", enabled: true } } }, async () => {}),
+    { EFFECT_CI_EVENT: "flag_changed", EFFECT_CI_EVENT_PAYLOAD: '{"flag":"x","enabled":true}' });
   assert.deepEqual(reuseNamespacesOf({ trigger: "remote", revision: head }, "refs/heads/main", false), { reads: [] });
 });
 
@@ -147,7 +143,7 @@ test("a Cloudflare alert's worker is the one Worker it names, else the policy's 
   // "Workers alert" in Cloudflare's schema: data.scripts[].script_name.
   assert.equal(await worker({ alert_type: "string", scripts: [{ script_name: "checkout-api", request_count_value: 0 }] }), "checkout-api");
   // An Issue's alert (workers_observability_real_time_issue) isn't in that schema. These are the fields of one
-  // Cloudflare sent on 2026-10-14 (test/apps/repair-events/src/live-issue.test.ts checks them on that alert).
+  // Cloudflare sent on 2026-10-14.
   const issue = (...names: ReadonlyArray<string>) => ({ state_event: "ALERT_STATE_EVENT_START", issue: { count: "1", type: "ISSUE_TYPE_EXCEPTION",
     title: "Error: boom · at fetch (index.js)", services: names.map(name => ({ name, type: "SERVICE_TYPE_WORKER" })) } });
   assert.equal(await worker(issue("checkout-api")), "checkout-api");

@@ -500,7 +500,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
         if ("answered" in run) { earlier = run.answered; ran.reused(earlier.reused ?? []); }
-        if ("answered" in run) return answeredLines(label, run.answered, `: ${context.runUrl(run.instanceId)}`).forEach(progress);
+        if ("answered" in run) return answeredLines(label, run.answered, run.answered.link ? `: ${context.runUrl(run.answered.link)}` : "").forEach(progress);
         const signal = gated.length ? decided.signal : undefined;
         const verdict = `✗ ${label}: checks failed`, last: string[] = [];
         const outcome = await follow(context, run.instanceId, line => line.startsWith(verdict) || last.length && line.startsWith("  ") ? void last.push(line) : progress(line), label, of(update.ref.slice(11), update.after), context.unwatched ? {} : undefined, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []);

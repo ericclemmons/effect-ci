@@ -82,6 +82,8 @@ test("every ci command and flag in --help is in the CLI README", () => {
 /** Variables the code reads that users never set. Each needs a reason. */
 const internalEnvironment = {
   EFFECT_CI_SERVICE_TOKEN_VERSION: "named by setup's own error, when the agent token's secret is gone from this computer",
+  EFFECT_CI_API_TOKEN: "the bearer a host makes for one request it already let in (remote-identity.ts); the CLI also reads it as EFFECT_CI_REMOTE_TOKEN",
+  EFFECT_CI_DETAILS_URL: "set on the host Worker by its deploy: the Cloudflare dashboard's page of a run (infrastructure.ts)",
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
   EFFECT_CI_GROUP: "set by .github/workflows/effect-ci.yml when one workflow is split over several jobs",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
@@ -91,8 +93,6 @@ const internalEnvironment = {
   EFFECT_CI_APP_SLUG: "set by .github/workflows/effect-ci.yml from the GitHub App token step",
   EFFECT_CI_FIRST_BUDGET: "set on a new host's Worker by its first deploy, and kept: its budget until ci setup --budget writes another (apps/effect-ci/budget.ts)",
   EFFECT_CI_BUDGET: "Worker secret ci setup --budget writes: the host's monthly budget (apps/effect-ci/budget.ts)",
-  EFFECT_CI_CACHE_READS: "set by the host per command: the task cache namespaces its cache.ci grant reads (standalone-worker.ts)",
-  EFFECT_CI_CACHE_WRITE: "set by the host per command: the task cache namespace its cache.ci grant writes (standalone-worker.ts)",
   EFFECT_CI_CONTAINERS_TOKEN: "set by infrastructure.ts prepareDeployment to \"off\" when the cf login may not create the account's Containers token; the stack then skips it",
   EFFECT_CI_ENV_UNSET: "set by the host per command: the names its steps ask for that nobody set (secret-grants.ts)",
   EFFECT_CI_ENV_WITHHELD: "set by the host per command: the names its steps ask for that this run may not have (secret-grants.ts)",
@@ -143,6 +143,7 @@ const internalEnvironment = {
   EFFECT_CI_CONTAINER_MIB: "set by the host on a check's command: the memory its Container started with, so the CLI stops a step that asks for more (Container in packages/ci/src/index.ts)",
   EFFECT_CI_BROUGHT: "set by the host in a deploy's command: where the files of a build that passed earlier are, or why the build runs (kept-build.ts)",
   EFFECT_CI_APPROVAL_CHECK: "marks a host check that asks for an approval, or waits for one (internal.ts)",
+  EFFECT_CI_AFTER_SECRETS: "marks a host check that comes after one with a secret: its earlier pass goes by the order (internal.ts)",
   EFFECT_CI_TRUSTED_EVIDENCE: "set by the host for trusted check evidence",
   EFFECT_CI_VITE_TASKS: "output marker the CLI parses from its Vite+ probe, not a variable",
   EFFECT_CI_WORKFLOW: "set by the repository's GitHub workflows for packages/github/run.run.ts",
@@ -153,7 +154,7 @@ test("every EFFECT_CI_* variable the code reads is documented or listed as inter
     .split("\0").filter(Boolean)
   const names = (patterns) => new Set(files(patterns)
     .flatMap(path => [...readFileSync(resolve(root, path), "utf8").matchAll(/\bEFFECT_CI_[A-Z0-9_]*[A-Z0-9]/g)].map(([name]) => name)))
-  const read = names(["*.ts", "*.mts", "*.mjs", "*.js", ":!*.test.*", ":!*.oracle.*", ":!**/verification/**"])
+  const read = names(["*.ts", "*.mts", "*.mjs", "*.js", ":!*.test.*", ":!*.oracle.*", ":!apps/effect-ci/models/**", ":!**/verification/**"])
   const documented = names(["*.md"])
   const missing = [...read].filter(name => !documented.has(name) && !(name in internalEnvironment)).sort()
   assert.deepEqual(missing, [], `Document these in a README (or add them to internalEnvironment with a reason):\n  ${missing.join("\n  ")}`)
@@ -163,7 +164,7 @@ test("every EFFECT_CI_* variable the code reads is documented or listed as inter
 
 test("user examples read the event with CI.Event.$is or $match, never ._tag", () => {
   const paths = execFileSync("git", ["ls-files", "-z", "--", "*.md", "examples/*/.agents/**.ts", ".agents/**.ts",
-    ":!*.test.*", ":!*.oracle.*", ":!**/verification/**", ":!**/CHANGELOG.md"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean)
+    ":!*.test.*", ":!*.oracle.*", ":!apps/effect-ci/models/**", ":!**/verification/**", ":!**/CHANGELOG.md"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean)
   const found = paths.flatMap(path => readFileSync(resolve(root, path), "utf8").split("\n")
     .flatMap((line, index) => /\._tag\b/.test(line) ? [`${path}:${index + 1}: ${line.trim()}`] : []))
   assert.deepEqual(found, [], "Use CI.Event.$is(\"Push\")(event) or CI.Event.$match(event, {...}) instead of ._tag")

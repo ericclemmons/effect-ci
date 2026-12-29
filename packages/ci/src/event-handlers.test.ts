@@ -52,12 +52,12 @@ test("readJson decodes a file or names what is wrong with it, and a plan gets it
 test("CI.mergeQueue: none by default, one for each branch it names, the last one counts, and a workflow keeps its events", async () => {
   const checks = CI.on({ Push: check, MergeQueue: ({ base }) => base === "main" ? CI.all([check, deploy]) : check }), of = (workflow: CI.Workflow<void>, branch: string) => queueOf(queuesOf(workflow), branch, "main")
   assert.equal(of(checks, "main"), undefined)
-  const both = checks.pipe(CI.provide(CI.mergeQueue(), CI.mergeQueue({ branches: ["staging"], atOnce: 1 })), CI.provide(CI.notifier("n", () => {})))
-  assert.deepEqual([of(both, "main"), of(both, "staging"), of(both, "feature")], [{}, { branches: ["staging"], atOnce: 1 }, undefined])
+  const both = checks.pipe(CI.provide(CI.mergeQueue(), CI.mergeQueue({ branches: ["staging"], concurrency: 1 })), CI.provide(CI.notifier("n", () => {})))
+  assert.deepEqual([of(both, "main"), of(both, "staging"), of(both, "feature")], [{}, { branches: ["staging"], concurrency: 1 }, undefined])
   assert.deepEqual(of(both.pipe(CI.provide(CI.mergeQueue({ afterFailure: "stop" }))), "main"), { afterFailure: "stop" })
   assert.deepEqual(await ran(both, eventFromName("merge_group", { provider: "cloudflare", payload: { merge_group: { base_ref: "refs/heads/staging" } } })), ["check: complete"])
   assert.throws(() => CI.on(["Push"], check).pipe(CI.provide(CI.mergeQueue())), /no MergeQueue handler/)
-  for (const wrong of [{ atOnce: 0 }, { branches: [] }, { branches: ["-x"] }]) assert.throws(() => CI.mergeQueue(wrong), /CI\.mergeQueue: /)
+  for (const wrong of [{ concurrency: 0 }, { branches: [] }, { branches: ["-x"] }]) assert.throws(() => CI.mergeQueue(wrong), /CI\.mergeQueue: /)
 })
 
 test("CI.protect: the branches it names and those with a queue, and it needs no MergeQueue handler", () => {

@@ -14,7 +14,7 @@ export interface MergeQueueSettings {
   /** The branches whose pushes wait in line. Default: the repository's default branch. The `ci.ts` that branch is at decides for all of them. */
   readonly branches?: ReadonlyArray<string>
   /** How many run their checks at once, each on top of those ahead of it. Default 8. With 1, each waits until the one ahead has landed. */
-  readonly atOnce?: number
+  readonly concurrency?: number
   /** What a failure does to those behind it: they are checked again without it (`"continue"`, the default), or refused too (`"stop"`). */
   readonly afterFailure?: "continue" | "stop"
 }
@@ -35,9 +35,9 @@ export const isSetting = (layer: object): layer is SettingLayer => settings.has(
  * Without it a push lands at once, and its `Push` checks run after it.
  */
 export const mergeQueue = (given: MergeQueueSettings = {}): SettingLayer => {
-  const { branches, atOnce } = given
+  const { branches, concurrency } = given
   if (branches) namesOf("CI.mergeQueue", branches)
-  if (atOnce !== undefined && !(Number.isInteger(atOnce) && atOnce >= 1 && atOnce <= 16)) throw new Error(`CI.mergeQueue: atOnce is a whole number from 1 to 16, not ${atOnce}`)
+  if (concurrency !== undefined && !(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16)) throw new Error(`CI.mergeQueue: concurrency is a whole number from 1 to 16, not ${concurrency}`)
   const layer = Layer.succeed(MergeQueue, given)
   settings.add(layer)
   return layer

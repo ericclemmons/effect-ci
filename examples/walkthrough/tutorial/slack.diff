@@ -1,7 +1,7 @@
 --- a/.github/workflows/deploy.yml
 +++ b/.github/workflows/deploy.yml
 @@ -25,3 +25,11 @@
-           enroll: "true"
+           broker-url: ${{ vars.EFFECT_CI_OIDC_BROKER_URL }}
            worker: walkthrough
        - run: pnpm exec cf deploy
 +      - name: Notify Slack

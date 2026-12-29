@@ -14,7 +14,7 @@ const test = CI.step("test", function* () {
 
 const checks = CI.all([lint, test])
 
-export const queue = CI.mergeQueue({ branches: ["main", "staging"], atOnce: 4 })
+export const queue = CI.mergeQueue({ branches: ["main", "staging"], concurrency: 4 })
 
 export default CI.on({
   Push: checks,

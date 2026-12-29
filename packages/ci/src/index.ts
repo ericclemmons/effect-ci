@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { appendFileSync, constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -59,7 +59,7 @@ import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, givenAnswers, grantedSecrets, slackChannel, uncached } from "./uncached.ts"
 import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
-import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
+import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, onlyTasks, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -1222,6 +1222,13 @@ export class Workspace {
       }
       if (nested) {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
+        // For the host, which may keep these tasks' results for the check's next run (@effect-ci/cloudflare's shared-tasks.ts).
+        const tasks = bindings || declared || always ? undefined : onlyTasks(workspace.cwd, command)
+        if (tasks && onHost()) yield* Effect.sync(() => {
+          const root = Trace.cacheRoot(workspace.cwd)
+          mkdirSync(join(root, ".effect-ci/cache"), { recursive: true })
+          appendFileSync(join(root, ".effect-ci/cache/vite-plus-commands"), `${JSON.stringify({ command: tasks, cwd: realpathSync(workspace.cwd) })}\n`)
+        })
       } else if (cacheable && !bindings && !declared && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
         return yield* vitePlusExec(workspace, command, tracer, options?.[displayedCommand])
@@ -3777,7 +3784,9 @@ const makeRuntime = (
           const [from, to] = edge.split("->") as [string, string]
           if (from === id && !seen.has(to)) {
             seen.add(to)
-            upstream.push({ id: to, status: nodes.get(to)?.status ?? "planned" })
+            // An install checks the packages on each run, so that it ran says nothing. The steps that use them say whether they changed.
+            const install = to === "install" && definitions.get(to) === actionDefinitions.get(workspace as object)
+            upstream.push({ id: to, status: install ? "reused" : nodes.get(to)?.status ?? "planned" })
             visit(to)
           }
         }
@@ -4193,9 +4202,11 @@ const makeRuntime = (
           ? `${workflowId}:${request.id ?? position}`
           : `${workflowId}:${stepId}:${request.id ?? position}`
         const replay = mode === "execute" ? yield* ApprovalReplay : undefined
+        // The same question twice in a step is two questions: one yes doesn't answer both.
+        const asked = node.approvals.some(({ key }) => key === approvalKey(request))
         const input: ApprovalReplayInput = {
           stepId: node.kind === "approval" ? workflowId : stepId,
-          approval: { id, key: approvalKey(request), request },
+          approval: { id, key: asked ? approvalKey({ ...request, id }) : approvalKey(request), request },
           source: definitions.get(stepId)?.source,
           upstream: mode === "execute" ? upstreamOf(stepId, node, request.id ?? position) : [],
           force,

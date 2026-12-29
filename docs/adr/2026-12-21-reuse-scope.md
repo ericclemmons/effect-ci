@@ -1,6 +1,9 @@
 # Where a host run's check reuses a pass from
 
-Status: accepted (2026-12-21, DOG-1)
+Status: accepted (2026-12-21, DOG-1). Changed on 2026-12-28: a pass belongs to the content the check read,
+so branches share passes before they land. The scenes in `apps/effect-ci/domain/reuse` say the rule now. What is
+below still holds for a check that is given a secret, asks for an approval, or comes after one of those, and for
+receipts.
 
 A host check is reused when an earlier pass's inputs are unchanged. **Where** that pass may come
 from depends on the branch:
@@ -24,7 +27,10 @@ There are two mechanisms, and the scope is the same for both:
   - A run reads its own branch's namespace and main's, and writes only its own.
   - Main writes only once its commit landed (#708).
 
-## Why one branch never reuses another branch's pass
+## Why one branch never reused another branch's pass
+
+On 2026-12-28 Eric chose to share them: many agents work on the same files, and what ran on the host is trusted.
+The price is the forged pass named here: it now counts for every branch, not only when its own lands.
 
 - **Main's trust:** an unlanded run's receipts never count for main or a deploy. The queue does take a
   branch's pass when that branch's files land and nothing the check read changed since (2026-12-22): someone

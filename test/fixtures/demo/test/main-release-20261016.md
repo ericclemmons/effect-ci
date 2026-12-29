@@ -48,12 +48,5 @@ The broker now permits only bounded GET confirmation while reads exactly match
 the pre-write deployment; no deployment POST retry was added. Delayed visibility
 is an inference, not a proven platform root cause.
 
-```sh
-LIVE_MAIN_RELEASE=1 LIVE_MAIN_RELEASE_CURRENT=1 \
-  CF_BIN=apps/effect-ci/node_modules/.bin/cf \
-  node --test apps/effect-ci/src/live-main-release.test.ts
-```
-
-GET-only. Omit CURRENT after a legitimate newer release; never replay a completed
-operation to refresh proof. Historical syntax-only attestation, test-suite reuse,
+Historical syntax-only attestation, test-suite reuse,
 strict WOBS completeness and arbitrary-repository onboarding are separate claims.

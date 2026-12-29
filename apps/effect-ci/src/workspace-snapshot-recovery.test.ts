@@ -19,7 +19,7 @@ const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
 const compiled = await build({
   stdin: {
     resolveDir: new URL(".", import.meta.url).pathname,
-    contents: 'export { WorkspaceContainer, makeRunner } from "@effect-ci/cloudflare"; export { WorkspaceContainer as NativeWorkspaceContainer } from "./monorepo-container.ts"; export { runPromise, gen } from "effect/Effect"; export { Workspace, Source, workflow, step, runPromise as runWorkflow } from "@effect-ci/ci";',
+    contents: 'export { WorkspaceContainer, makeRunner } from "@effect-ci/cloudflare"; export { runPromise, gen } from "effect/Effect"; export { Workspace, Source, workflow, step, runPromise as runWorkflow } from "@effect-ci/ci";',
     loader: "ts",
   },
   bundle: true, write: false, format: "esm", platform: "node", target: "esnext",
@@ -33,7 +33,7 @@ const compiled = await build({
     ` }));
   } }],
 });
-const { WorkspaceContainer, NativeWorkspaceContainer, makeRunner, runPromise, gen, Workspace, Source, workflow, step, runWorkflow } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const { WorkspaceContainer, makeRunner, runPromise, gen, Workspace, Source, workflow, step, runWorkflow } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const revision = { id: "checkout", name: "checkout-workspace", size: 1 };
 
 test("recorded execution can be pending during workspace startup without treating a not-yet-started VM as lost", async () => {
@@ -108,6 +108,43 @@ test("a Container whose run never came stops at once; one a run took stays", asy
     await object.stopAhead("Its run didn't start");
     await settled();
     assert.deepEqual(events, took ? ["start one"] : ["start one", "stop: Its run didn't start"]);
+  }
+});
+
+test("a finished check's Container stops once it stored its Vite+ results, and with none at once", async () => {
+  const { object, events, stored, at, settled } = forked();
+  await object.startFork(...at, { image: "one" });
+  let end!: () => void;
+  object.fills.push(() => new Promise<void>(resolve => { end = () => { events.push("stored one"); resolve(); }; }), async () => { throw Error("no store"); });
+  await object.release("Check finished");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(events, ["start one"]);
+  assert.ok(stored.get("stopBy").at > Date.now() + 60_000, "a restart of the Object still stops it");
+  end();
+  await settled();
+  assert.deepEqual(events, ["start one", "stored one", "stop: Check finished"], "one that fails keeps nothing running");
+});
+
+test("a check that stores its Vite+ results frees its slot once its Container stopped, after a restart too", async () => {
+  const frees = { instance: "run", stepId: "test" };
+  const none = forked();
+  await none.object.startFork(...none.at, { image: "one" });
+  assert.equal(await none.object.release("Check finished", frees), false, "with nothing to store, its run frees it");
+  for (const restart of [false, true]) {
+    const { object, restarted, events, stored, at, settled } = forked();
+    await object.startFork(...at, { image: "one" });
+    const freed = (each: any) => { each.freeSlot = async (instance: string, stepId: string) => { events.push(`free ${instance} ${stepId}`); }; return each; };
+    let end!: () => void;
+    freed(object).fills.push(() => new Promise<void>(resolve => { end = resolve; }));
+    assert.equal(await object.release("Check finished", frees), true);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(events, ["start one"], "it holds its slot");
+    if (restart) {
+      stored.set("stopBy", { ...stored.get("stopBy"), at: Date.now() });
+      await freed(restarted()).alarm();
+    } else { end(); await settled(); }
+    assert.deepEqual(events, ["start one", "stop: Check finished", "free run test"]);
+    end();
   }
 });
 
@@ -580,42 +617,6 @@ test("a replacement workspace DO retrieves the same command after losing its liv
     assert.deepEqual(await new Enrolled(ctx, {}).recordedCommandResult(id, args), actual,
       'the committed result remains available independently of the original DO or VM');
   } finally { release(); await Promise.all(background); await rm(root, { recursive: true, force: true }); }
-});
-
-test("native result capture is limited to enrolled CI commands and reports only their closed result", async () => {
-  const root = await mkdtemp(join(tmpdir(), "effect-ci-native-result-")), boot = join(root, "boot");
-  await writeFile(boot, "fixture-boot");
-  const reports: unknown[] = [], originalInfo = console.info;
-  console.info = (label, event) => { reports.push({ label, event }); };
-  try {
-    for (const mode of ["native", "foreign-action", "showcase"] as const) {
-      const calls: string[][] = [], stored = new Map<string, unknown>();
-      const host = new NativeWorkspaceContainer({ container: { running: true,
-        async exec(input: string[]) {
-          const argv = [...input]; calls.push([...argv]);
-          const capture = argv.length > 6 && argv[5] === "/proc/sys/kernel/random/boot_id";
-          if (argv[5] === "/proc/sys/kernel/random/boot_id") argv[5] = boot;
-          // Only the platform process backend is simulated: execute a fixed
-          // shell fixture instead of pnpm, never the actual project command.
-          if (capture) argv.splice(6, argv.length - 6, "sh", "-c", "printf fixture-output; exit 7");
-          const output = mode !== "native" ? { exitCode: 7, stdout: Buffer.from("fixture-output"), stderr: Buffer.alloc(0) }
-            : await new Promise<any>((resolve, reject) => {
-              const child = spawn(argv[0]!, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
-              const stdout: Buffer[] = [], stderr: Buffer[] = [];
-              child.stdout.on("data", bytes => stdout.push(bytes)); child.stderr.on("data", bytes => stderr.push(bytes));
-              child.on("error", reject); child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }));
-            });
-          return { output: async () => output };
-        },
-      }, blockConcurrencyWhile: (operation: () => Promise<unknown>) => operation(), storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); } } }, {});
-      assert.deepEqual(await host.execute("pnpm check", "/workspace/repository", mode === "foreign-action" ? "foreign" : "check",
-        undefined, [], "/workspace/repository", { image: mode === "showcase" ? "showcase" : "ci", loginShell: false }),
-      { exitCode: 7, stdout: "fixture-output", stderr: "" });
-      assert.equal(calls.some(argv => argv[5] === "/proc/sys/kernel/random/boot_id"), mode === "native");
-      if (mode === "showcase") assert.equal(calls[0]?.[0], "/usr/bin/setpriv", "showcase restrictions remain in front of its direct command");
-    }
-    assert.deepEqual(reports, [{ label: "[native-command-result]", event: { operation: "check", exitCode: 7, recovered: false } }]);
-  } finally { console.info = originalInfo; await rm(root, { recursive: true, force: true }); }
 });
 
 test("the actual workspace executor returns a recorded nonzero result after transport loss without replay or restoring an ancestor", async () => {

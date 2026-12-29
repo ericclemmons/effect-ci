@@ -3,8 +3,8 @@
 Reuse valid results. Review the change, not the same test run twice.
 
 `signExecutionReceipt` records the actual `onAttempt` result: workflow conclusion,
-every step's observed status, and output commitments. It is not limited to the
-demo's test/build names or pure checks. Failed workflows retain successful outputs;
+every step's observed status, and output commitments. It is not limited to
+pure checks. Failed workflows retain successful outputs;
 failed steps gain no invented result. Void checks are distinct from missing output.
 Reused/verified statuses remain reused/verified; a receipt does not pretend they
 were freshly executed. The host retains the underlying evidence lineage.
@@ -28,8 +28,7 @@ The operator supplies that host implementation. Resolve repository/commit, event
 input, runtime and policy identities independently; never sign a digest supplied
 by a remote caller or project command. Keep the key outside the workspace. Journal
 uncertain writes under the same native instance/attempt identity, not a new UUID.
-The [private commit journal](./execution-journal.md) supplies immutable storage and
-verified reads without requiring the demo's account or signing policy.
+You supply the storage.
 
 `verifyExecutionReceipt` requires the expected identities and an enrolled issuer
 key. It returns the signed observation, not an automatic cache hit or merge grant.
@@ -50,4 +49,4 @@ defer to required owners. Neither signing nor verification changes GitHub rules.
 This observes the CI attempt before `finalize`, not a later release outcome. Tests
 cover real kernel attempts and local native adapters with fake persistence; no
 generic live signer, key enrollment, artifact availability or safe-skip proof is
-claimed. Self-hosting does not require the demo's keys, App or policy.
+claimed.
