@@ -872,13 +872,21 @@ const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: st
 /** The last of `answers` (newest first) that `check` gave on the very content of its commit, and given the same variables. A failure
  * counts too, so an older pass doesn't: it had the same content, and another answer. `counts`: whether a pass may be taken here at all. */
 const foundBefore = async (options: SupersedeOptions, check: AskedCheck, answers: ReadonlyArray<CheckAttempt>, counts: (attempt: CheckAttempt) => boolean | Promise<boolean> = () => true): Promise<CheckAttempt | undefined> => {
+  // A check that failed left no list of what it read, as it may have stopped early. What an older pass read says it: the same content there failed since.
+  const failures: Array<CheckAttempt> = [], sameFor = async (reads: CheckAttempt["reads"], { commit }: CheckAttempt) =>
+    changedRead(reads, await changesFor(options, check, commit, check.commit)) === undefined
   for (const attempt of answers) {
     const failed = attempt.state !== "passed"
-    // It may have been this content.
-    if (failed && !attempt.reads) return attempt
-    if (changedRead(attempt.reads, await changesFor(options, check, attempt.commit, check.commit)) !== undefined) continue
+    if (failed && !attempt.reads) { failures.push(attempt); continue }
+    if (!await sameFor(attempt.reads, attempt)) continue
+    for (const failure of failures) if (await sameFor(attempt.reads, failure)) return failure
     // Only a pass says which variables it read.
     if (failed || attempt.result && await changedVariable(options, attempt, check) === undefined && await counts(attempt)) return attempt
+  }
+  // Nothing older to go by: it failed on these very files.
+  for (const failure of failures) {
+    const { unknown, files, dirs } = await options.changes(failure.commit, check.commit)
+    if (!unknown && !files.size && !dirs.size) return failure
   }
   return undefined
 }
