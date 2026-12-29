@@ -103,7 +103,7 @@ import { checks, lint } from "./ci.steps.ts"
 
 const queue = CI.mergeQueue({
   branches: ["main", "staging"],
-  atOnce: 1, // Default: 8, each on top of those ahead
+  concurrency: 1, // Default: 8, each on top of those ahead
   afterFailure: "stop", // Default: check those behind again
 })
 

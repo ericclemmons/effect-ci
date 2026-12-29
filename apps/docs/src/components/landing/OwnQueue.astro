@@ -5,10 +5,10 @@ import Term from "./Term.astro"
 import TypedCode from "./TypedCode.astro"
 import { files, queue, queues, source, two } from "./agent-on-main"
 const lit = { line(node: { properties: Record<string, unknown> }, n: number) { const line = queue.split("\n")[n - 1]!
-  if (/^ {2}(branches|atOnce|afterFailure)/.test(line)) node.properties["data-during"] = `0-${two.main}`
+  if (/^ {2}(branches|concurrency|afterFailure)/.test(line)) node.properties["data-during"] = `0-${two.main}`
   if (line.includes("base ===")) node.properties["data-during"] = `${two.main}-${two.refused} ${two.staging}-${two.landed}` } }
 ---
-<div class="own-queue"><Demo label="one commit, pushed to two queues" end={two.end} tabs={{ left: "ci.ts", right: "Terminal" }} source={`${source}; atOnce and afterFailure were not set, and change nothing for one push at a time`}>
+<div class="own-queue"><Demo label="one commit, pushed to two queues" end={two.end} tabs={{ left: "ci.ts", right: "Terminal" }} source={`${source}; concurrency and afterFailure were not set, and change nothing for one push at a time`}>
   <div slot="left" class="source"><TypedCode code={queue} files={{ "ci.steps.ts": files }} transformers={[lit]} /></div>
   <Term slot="right" lines={queues} class="full" />
 </Demo></div>

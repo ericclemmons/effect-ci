@@ -1,6 +1,6 @@
 {
- "about": "Recordings on one Mac, 2026-12-23, effect-ci at dbbefb356: Git, the push endpoint, the merge queue, the runs and every check are real; the storage and the machine are this Mac, and `cf deploy` was a stand-in: nothing was deployed. The people are invented, the host's address is my-ci.example.com. Paths, run links, npm's install notes and stack frames are left out. `at` and `took`: when each line came and when the command ended, in ms, on this Mac.",
- "ci": "import * as CI from \"effect-ci\"\n\nexport const lint = CI.step(\"lint\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm run lint\")\n})\n\nexport const test = CI.step(\"test\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm test\")\n})\n\nexport const build = CI.step(\"build\", function* () {\n  const workspace = yield* CI.workspace\n\n  return yield* workspace.exec(\"npm run build\")\n})\n\nconst deploy = CI.step(\"deploy\", function* () {\n  const workspace = yield* build\n\n  yield* CI.env(\"CLOUDFLARE_API_TOKEN\")\n  yield* workspace.exec(\"npm run deploy\")\n})\n\nconst checks = CI.all([lint, test, build])\n\nexport default CI.on({\n  MergeQueue: checks,\n  Push: ({ branch }) => (branch === \"main\" ? deploy : checks),\n})\n",
+ "about": "Recordings on one Mac. `protected main`: effect-ci 0.1.384, 2026-12-29. `work done once`: 2026-12-23, effect-ci at dbbefb356, before a queue was a line in ci.ts. Git, the push endpoint, the merge queue, the runs and every check are real; the storage and the machine are this Mac, and `cf deploy` was a stand-in: nothing was deployed. The people are invented, the host's address is my-ci.example.com. Paths, run links, npm's install notes and stack frames are left out. `at` and `took`: when each line came and when the command ended, in ms, on this Mac.",
+ "ci": "import * as CI from \"effect-ci\"\n\nexport const lint = CI.step(\"lint\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm run lint\")\n})\n\nexport const test = CI.step(\"test\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm test\")\n})\n\nexport const build = CI.step(\"build\", function* () {\n  const workspace = yield* CI.workspace\n\n  return yield* workspace.exec(\"npm run build\")\n})\n\nconst deploy = CI.step(\"deploy\", function* () {\n  const workspace = yield* build\n\n  yield* CI.env(\"CLOUDFLARE_API_TOKEN\")\n  yield* workspace.exec(\"npm run deploy\")\n})\n\nconst checks = CI.all([lint, test, build])\n\nexport default CI.on({\n  MergeQueue: checks,\n  Push: ({ branch }) => (branch === \"main\" ? deploy : checks),\n}).pipe(CI.provide(CI.mergeQueue()))\n",
  "scenes": [
   {
    "scene": "protected main",
@@ -21,13 +21,13 @@
      "run": "git commit -am \"feat: Greet by name\"",
      "exit": 0,
      "output": [
-      "[main e40e15b] feat: Greet by name",
+      "[main bccb1d9] feat: Greet by name",
       " 2 files changed, 2 insertions(+), 2 deletions(-)"
      ],
-     "took": 45,
+     "took": 30,
      "at": [
-      45,
-      45
+      29,
+      29
      ]
     },
     {
@@ -35,7 +35,7 @@
      "exit": 1,
      "output": [
       "remote: effect-ci: queued for main: first in line",
-      "remote: effect-ci: checking e40e15b on main (5971c09)",
+      "remote: effect-ci: checking bccb1d9 on main (edcbcb7)",
       "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
       "remote: effect-ci: × test: failed (exit 1), src/greeting.ts changed",
       "remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test",
@@ -61,50 +61,52 @@
       "remote: effect-ci:       diff: 'simple'",
       "remote: effect-ci:     }",
       "remote: effect-ci:   Everything it prints: ci run test",
+      "remote: effect-ci:   look inside: ci ssh test",
       "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
-      "remote: effect-ci: ✗ main e40e15b: checks failed: test",
+      "remote: effect-ci: ✗ main bccb1d9: checks failed: test",
       "remote: effect-ci:   test: ✖ greets by name",
-      "remote: effect-ci: ✗ main was not updated: e40e15b did not pass",
+      "remote: effect-ci: ✗ main was not updated: bccb1d9 did not pass",
       "To https://my-ci.example.com/git/my-worker.git",
       " ! [remote rejected] main -> main (checks failed)",
       "error: failed to push some refs to 'https://my-ci.example.com/git/my-worker.git'"
      ],
-     "took": 11602,
+     "took": 3731,
      "at": [
-      781,
-      781,
-      4364,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      4386,
-      10978,
-      10978,
-      10978,
-      11599,
-      11600,
-      11600,
-      11600
+      614,
+      614,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      1432,
+      2543,
+      2543,
+      2543,
+      3729,
+      3730,
+      3730,
+      3730
      ]
     },
     {
@@ -113,17 +115,18 @@
      "output": [
       "Switched to a new branch 'greet-by-name'"
      ],
-     "took": 86,
+     "took": 29,
      "at": [
-      85
+      28
      ]
     },
     {
      "run": "git push -u origin greet-by-name",
      "exit": 0,
      "output": [
-      "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
-      "remote: effect-ci: × test: failed (exit 1), src/greeting.ts changed",
+      "remote: effect-ci: ⚡ lint: reused from bccb1d9: same commit",
+      "remote: effect-ci: ⚡ build: reused from bccb1d9: same commit",
+      "remote: effect-ci: × test: failed (exit 1), it didn't pass before",
       "remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test",
       "remote: effect-ci:   ✖ greets by name",
       "remote: effect-ci:   ℹ tests 1",
@@ -147,48 +150,49 @@
       "remote: effect-ci:       diff: 'simple'",
       "remote: effect-ci:     }",
       "remote: effect-ci:   Everything it prints: ci run test",
-      "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
-      "remote: effect-ci: ✗ greet-by-name e40e15b: checks failed: test",
+      "remote: effect-ci:   look inside: ci ssh test",
+      "remote: effect-ci: ✗ greet-by-name bccb1d9: checks failed: test",
       "remote: effect-ci:   test: ✖ greets by name",
-      "remote: effect-ci: greet-by-name is stored all the same: failed checks only stop main",
+      "remote: effect-ci: greet-by-name is stored all the same: its checks run after the push",
       "To https://my-ci.example.com/git/my-worker.git",
       " * [new branch]      greet-by-name -> greet-by-name",
       "branch 'greet-by-name' set up to track 'origin/greet-by-name'."
      ],
-     "took": 16900,
+     "took": 1460,
      "at": [
-      5700,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      6158,
-      16895,
-      16895,
-      16895,
-      16895,
-      16897,
-      16897,
-      16900
+      698,
+      698,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1456,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1457,
+      1460
      ]
     },
     {
@@ -207,34 +211,34 @@
      "run": "git commit -am \"fix: Say hello again\"",
      "exit": 0,
      "output": [
-      "[greet-by-name 83a3a7c] fix: Say hello again",
+      "[greet-by-name f5cf43e] fix: Say hello again",
       " 1 file changed, 1 insertion(+), 1 deletion(-)"
      ],
-     "took": 41,
+     "took": 29,
      "at": [
-      40,
-      40
+      29,
+      29
      ]
     },
     {
      "run": "git push",
      "exit": 0,
      "output": [
+      "remote: effect-ci: ⚡ test: reused from edcbcb7: inputs unchanged",
       "remote: effect-ci: ✓ lint: ran, src/greeting.ts changed",
-      "remote: effect-ci: ✓ test: ran, it didn't pass before",
       "remote: effect-ci: ✓ build: ran, src/greeting.ts changed",
-      "remote: effect-ci: ✓ greet-by-name 83a3a7c: checks passed",
+      "remote: effect-ci: ✓ greet-by-name f5cf43e: checks passed",
       "To https://my-ci.example.com/git/my-worker.git",
-      "   e40e15b..83a3a7c  greet-by-name -> greet-by-name"
+      "   bccb1d9..f5cf43e  greet-by-name -> greet-by-name"
      ],
-     "took": 8399,
+     "took": 2661,
      "at": [
-      3099,
-      3099,
-      8394,
-      8394,
-      8395,
-      8395
+      778,
+      1551,
+      2658,
+      2658,
+      2659,
+      2659
      ]
     },
     {
@@ -245,43 +249,43 @@
       "branch 'main' set up to track 'origin/main'.",
       "Your branch is up to date with 'origin/main'."
      ],
-     "took": 30,
+     "took": 25,
      "at": [
-      29,
-      30,
-      30
+      24,
+      25,
+      25
      ]
     },
     {
      "run": "git merge --squash greet-by-name",
      "exit": 0,
      "output": [
-      "Updating 5971c09..83a3a7c",
+      "Updating edcbcb7..f5cf43e",
       "Fast-forward",
       "Squash commit -- not updating HEAD",
       " src/index.ts | 2 +-",
       " 1 file changed, 1 insertion(+), 1 deletion(-)"
      ],
-     "took": 26,
+     "took": 21,
      "at": [
-      26,
-      26,
-      26,
-      26,
-      26
+      21,
+      21,
+      21,
+      21,
+      21
      ]
     },
     {
      "run": "git commit -m \"feat: Greet by name\"",
      "exit": 0,
      "output": [
-      "[main ed56c40] feat: Greet by name",
+      "[main c605d5e] feat: Greet by name",
       " 1 file changed, 1 insertion(+), 1 deletion(-)"
      ],
-     "took": 31,
+     "took": 27,
      "at": [
-      31,
-      31
+      27,
+      27
      ]
     },
     {
@@ -289,30 +293,30 @@
      "exit": 0,
      "output": [
       "remote: effect-ci: queued for main: first in line",
-      "remote: effect-ci: checking ed56c40 on main (5971c09)",
-      "remote: effect-ci: ⚡ lint: reused from 83a3a7c: only the commit id changed",
-      "remote: effect-ci: ⚡ test: reused from 83a3a7c: only the commit id changed",
-      "remote: effect-ci: ⚡ build: reused from 83a3a7c: only the commit id changed",
-      "remote: effect-ci: ✓ main ed56c40: checks passed",
-      "remote: effect-ci: ✓ main → ed56c40",
+      "remote: effect-ci: checking c605d5e on main (edcbcb7)",
+      "remote: effect-ci: ⚡ lint: reused from f5cf43e: only the commit id changed",
+      "remote: effect-ci: ⚡ test: reused from edcbcb7: inputs unchanged",
+      "remote: effect-ci: ⚡ build: reused from f5cf43e: only the commit id changed",
+      "remote: effect-ci: ✓ c605d5e: checks passed",
+      "remote: effect-ci: ✓ main → c605d5e",
       "remote: effect-ci: ✓ deploy: ran, src/index.ts changed",
-      "remote: effect-ci: ✓ ed56c40 on main: checks passed",
+      "remote: effect-ci: ✓ c605d5e on main: checks passed",
       "To https://my-ci.example.com/git/my-worker.git",
-      "   5971c09..ed56c40  main -> main"
+      "   edcbcb7..c605d5e  main -> main"
      ],
-     "took": 8489,
+     "took": 3052,
      "at": [
-      435,
-      435,
-      539,
-      539,
-      539,
-      539,
-      1748,
-      8482,
-      8482,
-      8484,
-      8484
+      976,
+      976,
+      976,
+      976,
+      976,
+      976,
+      976,
+      3050,
+      3050,
+      3050,
+      3050
      ]
     }
    ]
