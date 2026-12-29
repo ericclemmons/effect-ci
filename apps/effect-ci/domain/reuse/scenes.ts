@@ -1,59 +1,60 @@
 // Does an earlier pass still count, or does the check run again? The scenes. People own this folder.
-// There is one check, which reads app.txt. Its pass belongs to the content it really read, not to a commit or a moment: the same content
-// again is the same pass, whatever happened in between. When it ran more than once on that content, the last answer counts.
+// There is one check, which reads app.txt. Its pass belongs to the content it really read, not to a commit, a branch or a
+// moment: the same content again is the same pass, whoever pushed it and whatever happened in between. So many agents at work on the same files
+// share one run. When it ran more than once on that content, the last answer counts. Only a run on the host gives an answer, never a laptop's.
 //
 // Going back must ship again (../shipping). So a step that may ship something goes by the order too, and so does what comes after it: one that is
-// given a secret, and on main any step that the queue didn't check first.
+// given a secret, and on main any step that the queue didn't check first. No branch ever takes the pass of such a step from another one.
 //
 // Not in here: how the host finds out what a check read, the words that say why it ran, builds and deploys, how long anything takes.
-// Accepted: whoever can push to a branch can also make up a pass there, and it counts when the branch lands.
+// Accepted: whoever can push to a branch can also make up a pass there, and it counts for every branch, and for main.
 
 type Then =
   | "reused"                          // its pass counts, and not even a run starts
   | "reused, in a run"                // a run starts, and finds that pass
   | "runs"
-  | "runs on main"                    // the queue took the pass, main's own run doesn't
   | "runs twice";                     // for the queue, and again once it is on main
 
 /** Where the other commit is, for each table below. */
 export const columns = {
-  whatChanged: ["Ada pushes again to her branch", "her branch lands", "Bob starts a branch from main", "the next change lands on main"],
-  whatItIs: ["Ada pushes again to her branch", "her commit lands as it is", "her branch lands as a new commit", "Bob starts a branch from main", "the next change lands on main"],
+  whatChanged: ["Ada pushes again to her branch", "Bob pushes to his own branch", "her branch lands", "Bob starts a branch from main", "the next change lands on main"],
+  whatItIs: ["Ada pushes again to her branch", "Bob pushes to his own branch", "her commit lands as it is", "her branch lands as a new commit", "Bob starts a branch from main", "the next change lands on main"],
 } as const;
 
 // ── What is different in the other commit? ──────────────────────────────────
 
 /** The check passed on one commit. Now there is another one, in one of these places. */
-type Changed = readonly [Then, Then, Then, Then];
+type Changed = readonly [Then, Then, Then, Then, Then];
 
 export const whatChanged = {
-  "nothing, it is an empty commit":                   ["reused", "reused",     "reused", "reused"],
-  "a file the check didn't read":                     ["reused", "reused",     "reused", "reused"],
-  "nothing, but a month went by":                     ["reused", "reused",     "reused", "reused"],
-  "a file it read":                                   ["runs",   "runs",       "runs",   "runs"],
-  "a file it looked for in vain is there now":        ["runs",   "runs",       "runs",   "runs"],
-  "a folder it listed has one more file":             ["runs",   "runs",       "runs",   "runs"],
-  "the image it runs in":                             ["runs",   "runs",       "runs",   "runs"],
-  "nothing, but the host's Effect CI was updated":    ["runs",   "runs",       "runs",   "runs"],
-  "nothing, but the check's secret has a new value":  ["runs",   "runs",       "runs",   "runs"],
+  "nothing, it is an empty commit":                   ["reused", "reused", "reused",     "reused", "reused"],
+  "a file the check didn't read":                     ["reused", "reused", "reused",     "reused", "reused"],
+  "nothing, but a month went by":                     ["reused", "reused", "reused",     "reused", "reused"],
+  "a file it read":                                   ["runs",   "runs",   "runs",       "runs",   "runs"],
+  "a file it looked for in vain is there now":        ["runs",   "runs",   "runs",       "runs",   "runs"],
+  "a folder it listed has one more file":             ["runs",   "runs",   "runs",       "runs",   "runs"],
+  "the image it runs in":                             ["runs",   "runs",   "runs",       "runs",   "runs"],
+  "nothing, but the host's Effect CI was updated":    ["runs",   "runs",   "runs",       "runs",   "runs"],
+  "nothing, but the check's secret has a new value":  ["runs",   "runs",   "runs",       "runs",   "runs"],
 } satisfies Record<string, Changed>;
 
 // ── The other commit has the very same files. What is special about the check? ──
 
 /** Ada's branch may land as the commit she pushed, or as a new one. */
-type Special = readonly [Then, Then, Then, Then, Then];
+type Special = readonly [Then, Then, Then, Then, Then, Then];
 
 export const whatItIs = {
-  "it uses the commit's id":                         ["reused", "reused",     "reused",     "reused", "reused"],
-  "it reads the commit's history":                   ["runs",   "reused",     "runs",       "runs",   "runs"],
-  "it reads which branch it is on":                  ["reused", "runs twice", "runs twice", "runs",   "runs"],   // in the queue, each commit has one of its own
-  "it reads whether a push or the queue started it": ["reused", "runs twice", "runs twice", "reused", "reused"],
-  "it is given a secret":                            ["reused", "runs",       "runs",       "runs",   "reused"],
-  "it is given a secret, and uses the commit's id":  ["runs",   "runs",       "runs",       "runs",   "runs"],
-  "it asks a person":                                ["runs",   "runs twice", "runs twice", "runs",   "runs"],
-  "nobody knows what it read":                       ["runs",   "runs",       "runs",       "runs",   "runs"],
-  "it is marked CI.always":                          ["runs",   "runs twice", "runs twice", "runs",   "runs twice"],
-  "it didn't pass":                                  ["runs",   "runs",       "runs",       "runs",   "runs"],
+  "it uses the commit's id":                         ["reused", "reused", "reused",     "reused",     "reused", "reused"],
+  "it reads the commit's history":                   ["runs",   "runs",   "reused",     "runs",       "runs",   "runs"],
+  "it reads which branch it is on":                  ["reused", "runs",   "runs twice", "runs twice", "runs",   "runs"],   // in the queue, each commit has one of its own
+  "it reads whether a push or the queue started it": ["reused", "reused", "runs",       "runs",       "reused", "reused"],   // main's own run is a push again, as Ada's was
+  "it is given a secret":                            ["reused", "runs",   "runs",       "runs",       "runs",   "reused"],
+  "it is given a secret, and uses the commit's id":  ["runs",   "runs",   "runs",       "runs",       "runs",   "runs"],
+  "it asks a person":                                ["runs",   "runs",   "runs twice", "runs twice", "runs",   "runs"],
+  "nobody knows what it read":                       ["runs",   "runs",   "runs",       "runs",       "runs",   "runs"],
+  "it comes after a step that is given a secret":    ["reused", "runs",   "reused, in a run", "reused, in a run", "reused, in a run", "reused"],   // by the order: what ran last
+  "it is marked CI.always":                          ["runs",   "runs",   "runs twice", "runs twice", "runs",   "runs twice"],
+  "it didn't pass":                                  ["runs",   "runs",   "runs",       "runs",       "runs",   "runs"],
 } satisfies Record<string, Special>;
 
 // ── Whose pass counts? One thing after the other ────────────────────────────
@@ -78,9 +79,26 @@ export const stories: ReadonlyArray<Story> = [
     ["Ada pushes v2 with a new README", "reused"],
     ["Ada lands v2 with a new README", "reused"],
   ] },
-  { name: "One branch's pass never counts for another branch", happens: [
+  { name: "Two agents on two branches with the same files: it runs once", happens: [
     ["Ada pushes v2", "runs"],
+    ["Bob pushes v2", "reused"],
+    ["Bob lands v2", "reused"],
+    ["Ada lands v2 with a new README", "reused"],
+  ] },
+  { name: "… also when Ada went on to something else since", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada pushes v3", "runs"],
+    ["Bob pushes v2 with a new README", "reused"],
+  ] },
+  { name: "Other files are another check: Bob's change runs, whatever passed for Ada", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Bob pushes v3", "runs"],
+    ["Ada pushes v3", "reused"],
+  ] },
+  { name: "A failure is never taken from another branch: it runs there itself", happens: [
+    ["Ada pushes v2, and it fails", "runs"],
     ["Bob pushes v2", "runs"],
+    ["Ada pushes v2 with a new README", "reused"],
   ] },
   { name: "What passed on main counts for the same files, whatever landed since", happens: [
     ["Ada lands v1", "runs"],
@@ -126,17 +144,18 @@ export const stories: ReadonlyArray<Story> = [
   ] },
   { name: "Two branches with the same files: what the last one found counts", happens: [
     ["Ada pushes v2", "runs"],
-    ["Bob pushes v2, and it fails", "runs"],
-    ["Ada lands v2", "runs"],
+    ["Bob pushes v2", "reused"],
+    ["somebody runs v2 by hand on Ada's branch, and it fails", "runs"],
+    ["Bob lands v2", "runs"],
   ] },
   { name: "A change that fails and stays off main takes nothing away from main", happens: [
     ["Ada lands v1", "runs"],
     ["Ada lands v2, and it fails", "runs"],
     ["Ada lands v1 with a new README", "reused"],
   ] },
-  { name: "What passed for main but never landed counts for nobody", happens: [
+  { name: "What passed for main counts, also when it never landed", happens: [
     ["Ada queues v2, and it never lands", "runs"],
-    ["Bob pushes v2", "runs"],
+    ["Bob pushes v2", "reused"],
     ["Bob lands v2", "reused"],
   ] },
   { name: "A run by hand always runs, and the next change on main goes by its result", happens: [
@@ -144,7 +163,7 @@ export const stories: ReadonlyArray<Story> = [
     ["somebody runs v1 by hand on main", "runs"],
     ["Ada lands v1", "reused, in a run"],
     ["somebody runs v1 by hand on main, and it fails", "runs"],
-    ["Ada lands v1 with a new README", "runs on main"],
+    ["Ada lands v1 with a new README", "runs"],
   ] },
   { name: "… and so does whoever starts from there", happens: [
     ["Ada lands v1", "runs"],
@@ -157,7 +176,7 @@ export const stories: ReadonlyArray<Story> = [
     ["somebody runs v1 by hand on main", "runs"],
     ["Ada lands v2 with a new README", "reused, in a run"],
   ] },
-  { name: "What a run by hand passed counts for no other branch", happens: [
+  { name: "What somebody ran by hand on main, and the queue never checked, may have shipped: it counts for no branch", happens: [
     ["Ada lands v1", "runs"],
     ["somebody runs v2 by hand on main", "runs"],
     ["Bob pushes v2", "runs"],
@@ -168,10 +187,11 @@ export const stories: ReadonlyArray<Story> = [
     ["somebody runs v2 by hand on main", "runs"],
     ["Bob pushes v1", "reused"],
   ] },
-  { name: "What a run by hand passed on a branch doesn't count for main", happens: [
+  { name: "What a run by hand passed on a branch counts everywhere", happens: [
     ["Ada pushes v2, and it fails", "runs"],
     ["somebody runs v2 by hand on Ada's branch", "runs"],
-    ["Ada lands the very commit of v2", "runs"],
+    ["Bob pushes v2", "reused"],
+    ["Ada lands the very commit of v2", "reused"],
   ] },
 ];
 

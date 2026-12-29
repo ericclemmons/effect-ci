@@ -155,6 +155,8 @@ export interface BranchCoordinatorApi {
   since(id: string, asking?: string): Promise<{ readonly commits: ReadonlyArray<string>; readonly through: number } | undefined>
   start(attempt: CheckAttempt): Promise<void>
   update(id: string, patch: AttemptPatch): Promise<void>
+  /** Keeps an attempt that ended elsewhere among the answers at its key (`SupersedeOptions.shared`). */
+  keep(attempt: CheckAttempt): Promise<void>
   log(line: string): Promise<void>
   timeline(): Promise<ReadonlyArray<string>>
   /** Push-driven supersession: the coordinator sends `watcher` (a WorkspaceContainer's id) a
@@ -350,6 +352,12 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     if (dropped.length) await this.storage.delete(dropped.map(id => `attempt:${id}`))
   }
 
+  async keep(attempt: CheckAttempt): Promise<void> {
+    const ids = [...(await this.storage.get<ReadonlyArray<string>>(`attempts:${attempt.key}`) ?? []).filter(id => id !== attempt.id), attempt.id], dropped = ids.slice(0, -keptAttempts)
+    await this.storage.put({ [`attempt:${attempt.id}`]: { ...attempt, ...(attempt.result ? { result: capped(attempt.result) } : {}) }, [`attempts:${attempt.key}`]: ids.slice(-keptAttempts) })
+    if (dropped.length) await this.storage.delete(dropped.map(id => `attempt:${id}`))
+  }
+
   async update(id: string, patch: AttemptPatch): Promise<void> {
     const attempt = await this.storage.get<CheckAttempt>(`attempt:${id}`)
     if (!attempt) return
@@ -417,6 +425,10 @@ export const branchCoordinator = (namespace: DurableObjectNamespace, repository:
 /** The coordinator of one merge queue candidate: `commit`, waiting to land on `repository`'s `base`. */
 export const queueCoordinator = (namespace: DurableObjectNamespace, repository: string, base: string, commit: string): BranchCoordinatorApi =>
   namespace.getByName(sharedKey("queue", repository, base, commit)) as unknown as BranchCoordinatorApi
+
+/** What the checks of `repository` last found, on any branch and in the merge queue (`SupersedeOptions.shared`). */
+export const sharedAnswers = (namespace: DurableObjectNamespace, repository: string): Pick<BranchCoordinatorApi, "answers" | "keep" | "update"> =>
+  namespace.getByName(sharedKey("answers", repository)) as unknown as BranchCoordinatorApi
 
 /** The Object that hashes a repository's values, the same for its branches and merge queue. */
 export const variableSeal = (namespace: DurableObjectNamespace, repository: string): VariableSeal =>
@@ -527,6 +539,9 @@ export interface SupersedeOptions {
   readonly protected: boolean
   /** What changed between two commits (`artifactsChanges`, or any provider). */
   readonly changes: (from: string, to: string) => Promise<Supersede.CommitChanges>
+  /** What the repository's checks last found, whichever branch or queued commit they ran for (`sharedAnswers`). Only of checks whose answer
+   * belongs to the content they read (`byContent`): none that may ship something, or that comes after one. */
+  readonly shared?: Pick<BranchCoordinatorApi, "answers" | "keep" | "update">
   /** Another branch's coordinator to predict from when this branch has no trace yet (the default branch). */
   readonly fallback?: BranchCoordinatorApi
   /** A branch other than the default one: whether `run` is the default branch's own push run of `commit`,
@@ -625,8 +640,8 @@ export const branchSupersede = (options: {
   readonly tracer?: string
   readonly check?: SupersedeOptions["check"]
 }): SupersedeOptions | undefined => {
-  // A merge queue candidate has a coordinator of its own. Its passes count elsewhere only once it
-  // landed: for the branch's run of that commit (landedFrom), and for later candidates (landings).
+  // A merge queue candidate has a coordinator of its own. What may ship something counts elsewhere only once it
+  // landed: for the branch's run of that commit (landedFrom), and for later candidates (landings). The rest is shared.
   const { queue, revision, landings, pushed } = options
   if (queue && !revision) return undefined
   const branch = queue ? `${queue.base}'s merge queue`
@@ -638,6 +653,7 @@ export const branchSupersede = (options: {
   return {
     coordinator: queue ? queueCoordinator(options.namespace, options.repository, queue.base, revision!)
       : branchCoordinator(options.namespace, options.repository, branch),
+    shared: sharedAnswers(options.namespace, options.repository),
     // A queue candidate is one commit: nothing supersedes it.
     branch, protected: isDefault || !!queue,
     // Every checkout on a host is detached, with the run's own repository as its origin.
@@ -883,6 +899,28 @@ const foundBefore = async (options: SupersedeOptions, check: AskedCheck, answers
   return undefined
 }
 
+/** What any run on this host last found on the very content of `check`'s commit, whichever branch it ran for. Whoever can push may have
+ * forged that pass: accepted (SELF-HOST.md). The newest answer is compared alone: agents at work on the same files mostly find it there. */
+const foundAnywhere = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckAttempt | undefined> => {
+  if (!options.shared || !await byContent(options, check)) return undefined
+  const answers = await options.shared.answers(checkKey(options, check), check.run), newest = await foundBefore(options, check, answers.slice(0, 1))
+  if (newest) return newest
+  await Promise.all(answers.slice(1).map(({ commit }) => options.changes(commit, check.commit)))
+  return foundBefore(options, check, answers.slice(1))
+}
+
+/** What is known of `check` before it runs: `lastAttempt`, and what a run for another branch found on this content since. `taken`: that one passed.
+ * One that failed is the last answer, so it is `earlier`: no older pass counts. */
+const known = async (options: SupersedeOptions, check: AskedCheck): Promise<Awaited<ReturnType<typeof lastAttempt>> & { readonly taken?: CheckAttempt }> => {
+  const [own, found] = await Promise.all([lastAttempt(options, check), foundAnywhere(options, check)]), here = own.other ? undefined : own.earlier
+  // Without what it read, a failure here may have been on this content, and later.
+  if (!found || here?.state === "failed" && !here.reads) return own
+  if (found.state === "passed") return here?.state === "passed" ? own : { ...own, taken: found }
+  return here?.state === "running" ? own : { earlier: found }
+}
+const takeShared = (options: SupersedeOptions, check: AskedCheck, { taken }: { readonly taken?: CheckAttempt }) =>
+  taken?.result && adopt(options, check, taken, taken.result, ({ why }) => `passed on ${short(taken.commit)}, on whichever branch, counts for ${short(check.commit)}: ${why}, reused`)
+
 /** The attempt on this branch that says most about `check`: its last answer on this content, or one that still runs and by what it read last
  * has the same. `other`: there is none, and this is only its last attempt, on other content. */
 const lastAttempt = async (options: SupersedeOptions, check: AskedCheck): Promise<{ readonly earlier?: CheckAttempt; readonly other?: true }> => {
@@ -1117,7 +1155,9 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck,
   if (runsAlways(check) || options.forced) return undefined
   const landed = await landedResult(options, check)
   if (landed) { already?.(); return landed }
-  const { earlier, other } = await lastAttempt(options, check), elsewhere = !earlier || other
+  const last = await known(options, check), { earlier, other } = last, elsewhere = !earlier || other
+  const shared = await takeShared(options, check, last)
+  if (shared) return shared
   const pushed = elsewhere ? await pushedResult(options, check) : undefined
   if (pushed) { already?.(); return pushed }
   const landings = elsewhere ? await queuedResult(options, check) ?? await mainResult(options, check) : undefined
@@ -1241,7 +1281,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // An earlier run's attempt that counts for this commit.
   const latest = fresh ? await coordinator.latest(key, check.run) : undefined
   if (latest?.state === "running") (await endIfDead(options, latest, say))()
-  const { earlier, other } = fresh ? {} as Awaited<ReturnType<typeof lastAttempt>> : await lastAttempt(options, check), first = lookedUpOnce(options), elsewhere = !fresh && (!earlier || other)
+  const last = fresh ? {} as Awaited<ReturnType<typeof known>> : await known(options, check), { earlier, other } = last
+  const shared = await takeShared(options, check, last)
+  if (shared) return shared
+  const first = lookedUpOnce(options), elsewhere = !fresh && (!earlier || other)
   const pushed = options.pushed && elsewhere ? await pushedResult(first, check) : undefined
   if (pushed) return pushed
   const queued = options.landings && elsewhere ? await queuedResult(first, check) : undefined
@@ -1295,7 +1338,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   if (because) check.because?.(because)
-  wrote.push(coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
+  const attempt: CheckAttempt = { id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }
+  wrote.push(coordinator.start(attempt))
   if (inTurn) {
     await Promise.all(wrote)
     await turn(options, check, id, say)
@@ -1422,7 +1466,11 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const reads = kept && "build" in kept ? withReads(summary.reads, kept.build.reads) : summary.reads
   const names = passed && plain ? reportedNames(variables) : undefined
   const read = names && { variables: { ...kept && "build" in kept ? kept.build.files.variables : {}, ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
-  const saved = coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
+  const ended = { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) } as const
+  // For every other branch too. Without what it read, it says nothing about their content. That a step failed on the default branch counts there also
+  // when its pass wouldn't: then no older pass of the same content does.
+  const everywhere = reads && !runsAlways(check) && !check.command.includes(CIInternal.planCheckMarker) && (passed ? await byContent(options, check) : !mayShip(check)) ? options.shared : undefined
+  const saved = Promise.all([coordinator.update(id, ended), everywhere?.keep({ ...attempt, ...ended })])
   const note = async () => {
     if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
     if (!passed || current === check.commit) return say(`${passed ? "passed" : `failed (exit ${result.exitCode})`} on ${short(check.commit)}`)
@@ -1435,9 +1483,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // The result leaves only once its record is there.
   await Promise.all([saved, closed, note().finally(() => saved)])
   if (work && passed && reads && names && files) {
-    if ("no" in files) await coordinator.update(id, { files })
-    else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: "no" in file ? file : { ...file, at: Date.now(), work,
-      variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
+    const made = (files: NonNullable<CheckAttempt["files"]>) => Promise.all([coordinator.update(id, { files }), everywhere?.update(id, { files })])
+    if ("no" in files) await made(files)
+    else check.files!.keep(buildFile(tracePath), files.size, async file => void await made("no" in file ? file : { ...file, at: Date.now(), work,
+      variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) }))
   }
   if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
     return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }

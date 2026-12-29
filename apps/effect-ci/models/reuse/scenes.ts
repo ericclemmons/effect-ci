@@ -27,6 +27,7 @@ const words: Record<string, readonly [check: Options, other?: Files, host?: obje
   "it is given a secret, and uses the commit's id": [{ ...secret, trace: id }],
   "it asks a person": [{ asks: "test" }],
   "nobody knows what it read": [{ trace: { incomplete: "it can't be watched" } }],
+  "it comes after a step that is given a secret": [{ login: true }],
   "it is marked CI.always": [{ always: true }],
   "it didn't pass": [{}],
 };
@@ -49,14 +50,14 @@ const world = (options: Options) => {
 /** A row of a table: what the check does in each of its places. `as`: also when the very same commit lands. */
 export const everywhere = async (row: string, early: boolean, as: ReadonlyArray<"as it is"> = []) => {
   const [options, other = {}, by] = words[row]!, answers: string[] = [], now = Date.now, own = options.image ? { Dockerfile: "node:24" } : {};
-  for (const [before, after] of [["branch", "same branch"], ...as.map(as => ["branch", as] as const), ["branch", "main"], ["main", "new branch"], ["main", "main"]] as const) {
+  for (const [before, after] of [["branch", "same branch"], ["branch", "other branch"], ...as.map(as => ["branch", as] as const), ["branch", "main"], ["main", "new branch"], ["main", "main"]] as const) {
     const { commit, pushes, lands, hold, environment } = world({ ...options, early }), first = commit(own), then = after === "as it is" ? first : commit({ ...own, ...other });
     await lands(commit({ ...own, "app.txt": "v0" }));
     if (row === "it didn't pass") hold(first, "test").release(true);
     await (before === "branch" ? pushes("ada", first) : lands(first));
     Object.assign(environment, by);
     if (row.includes("a month")) Date.now = () => now() + 30 * 24 * 60 * 60 * 1000;
-    answers.push(await (after === "same branch" ? pushes("ada", then) : after === "new branch" ? pushes("bob", then) : lands(then, after === "main" && before === "branch" ? first : undefined)));
+    answers.push(await (after === "same branch" ? pushes("ada", then) : after === "new branch" || after === "other branch" ? pushes("bob", then) : lands(then, after === "main" && before === "branch" ? first : undefined)));
     Date.now = now;
   }
   return answers;
