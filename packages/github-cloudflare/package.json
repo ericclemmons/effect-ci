@@ -8,9 +8,7 @@
     "./worker": "./src/worker.ts",
     "./notifications": "./src/notification-service.ts",
     "./notification-delivery": "./src/notification-delivery.ts",
-    "./run-card": "./src/run-card.ts",
-    "./access-identity": "./src/access-identity.ts",
-    "./github-comment": "./src/github-comment.ts"
+    "./run-card": "./src/run-card.ts"
   },
   "scripts": {
     "check": "tsc --noEmit"
@@ -19,9 +17,7 @@
     "@effect-ci/ci": "workspace:*",
     "@effect-ci/cloudflare": "workspace:*",
     "@effect-ci/github": "workspace:*",
-    "@resvg/resvg-wasm": "2.6.2",
-    "effect": "4.2.1",
-    "jose": "6.2.12"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261001.1",

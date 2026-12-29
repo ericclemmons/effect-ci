@@ -111,9 +111,7 @@ export const createInstallationToken = async (
       },
       body: JSON.stringify(checkoutRepository
         ? { repositories: [checkoutRepository], permissions: { contents: "read" } }
-        // Explicit reduction matters when the parent App gains Contents write
-        // for the separate, fixed-target repair broker. Ordinary CI reporting
-        // must never inherit that writer authority by omission.
+        // Explicit, so CI reporting never inherits a wider permission the App has.
         : { permissions: { contents: "read", checks: "write" } }),
     },
   )

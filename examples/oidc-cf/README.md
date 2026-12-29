@@ -6,20 +6,18 @@ GitHub.
 
 The snippets on this page come from this example's files.
 
-## Enable the repository
+## Deploy the credential service
 
-Install the shared CI GitHub App on your repository. The hosted app operator
-allows your GitHub account once; each repository then enables itself with
-`effect-ci oidc`.
-
-Locally, sign into the shared service through Cloudflare Access, then run:
+The [runner app](../../apps/github-actions-runner/OIDC.md) exchanges a job's signed
+identity for a Cloudflare token. Its setup allows one repository, branch, workflow and
+Worker, and saves the service's address as the GitHub variable `EFFECT_CI_OIDC_BROKER_URL`.
+The Worker must exist already:
 
 ```sh
-effect-ci oidc --service https://your-ci-host
+cd apps/github-actions-runner
+pnpm run setup:oidc -- --repository OWNER/REPO --ref main --account ID --subdomain NAME \
+  --workflow .github/workflows/deploy.yml --worker effect-ci-oidc-cf
 ```
-
-Commit `.cloudflare/ci/oidc.json`, which contains only the public service origin
-and repository name.
 
 ## Keep your deploy script
 
@@ -32,20 +30,13 @@ in them knows about OIDC:
 
 ## Wrap the deploy in GitHub Actions
 
-Add a workflow with `id-token: write`. Run `effect-ci oidc` once to verify the
-job, then wrap the deploy command with `effect-ci oidc --`:
+Add a workflow with `id-token: write` and wrap the deploy command with
+`effect-ci oidc --worker <name> --`:
 
-[`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml "source {6,18-21}")
-
-For a fresh job without committed configuration, set the public
-`EFFECT_CI_REMOTE_URL`. `effect-ci oidc` verifies the signed job's repository and
-GitHub App installation; it does not modify the checkout in CI.
+[`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml "source {6,18-20}")
 
 The wrapper supplies a 15-minute Cloudflare credential only to the deploy command
-and revokes it when that command exits. Account-scoped Workers Scripts Write
-allows creation of a new Worker, so no bootstrap deployment is required.
-
-Hosted runs receive a short-lived internal identity for the same credential exchange.
+and revokes it when that command exits. It can edit that one Worker.
 
 ## Check the deployment
 
@@ -54,5 +45,5 @@ Hosted runs receive a short-lived internal identity for the same credential exch
 
 ## Related
 
-[Shared app setup](../../apps/effect-ci/README.md#unified-cli-and-workload-identity)
+[Credential service](../../apps/github-actions-runner/OIDC.md)
 and [CLI commands](../../packages/cli/README.md).

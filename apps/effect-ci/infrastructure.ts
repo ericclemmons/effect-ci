@@ -274,8 +274,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   providers: providers(),
   state: hostState(),
 }, Effect.gen(function* () {
-  const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
-  if (profile.profile !== "standalone") throw Error("Expected standalone host")
+  const profile = hostProfile(process.env)
   const people = wantedPeople(process.env), { emails } = people
   const tokenVersion = Number(process.env.EFFECT_CI_SERVICE_TOKEN_VERSION ?? "1")
   if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) throw Error("EFFECT_CI_SERVICE_TOKEN_VERSION must be a positive integer")
@@ -532,7 +531,7 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
   refuseNoAccount(host, recorded)
   const found = await hostThings(login, host, recorded, "teardown"), { runImagesAreOurs, workerIsOurs, bucketMade } = found
   refuseTaken(login, host, recorded, found, "teardown")
-  const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" }), artifactsNamespace = profile.profile === "standalone" ? profile.artifactsNamespace : host
+  const { artifactsNamespace } = hostProfile(process.env)
   const projects = recorded.names.length || recorded.tearingDown ? await hostProjects(login, artifactsNamespace) : []
   if (project) {
     refuseAnothers(host, recorded, project, "teardown")

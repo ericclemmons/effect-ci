@@ -109,9 +109,7 @@ failure may update an already-known message once; it never retries an ambiguous 
 update. Notification credentials remain host-only.
 
 This extension does not itself authenticate a human decision, acquire a release
-lease, promote a version, or commit a rollout. No demo continuation is enabled
-by adding the optional API. The dynamic candidate controller, signed human
-decisions and push routing must be integrated separately before live acceptance.
+lease, promote a version, or commit a rollout.
 
 ```sh
 node --test packages/github-cloudflare/src/finalizer-runtime.test.ts
@@ -132,8 +130,8 @@ history or notification records.
 rotating current status/step, linked source/details and latest health graph.
 The final result retains that graph. While a question waits, the parent
 also has it, with Approve and Reject; the answer or the end of the run takes both away. No
-checklist appears on the parent. The owned demo opts into this layout;
-other hosts keep their existing presentation unless they opt in.
+checklist appears on the parent. Hosts keep their existing
+presentation unless they opt in.
 
 The thread gets one reply per finished step, with its time and how its question was
 answered. A host without Slack approvals configured asks in the step's reply instead.
@@ -142,12 +140,9 @@ Dashboard and Preview stay beside the source link on the parent.
 Declared progress shows one segment per step and keeps the last completed step.
 
 `slackCommandOutput: "failed"` adds bounded, redacted command output to failed step
-replies. The owned demo also supplies `slackCommandLog`: long output becomes a text
-snippet in the same channel and parent thread, with a short inline excerpt.
-These are retained stdout/stderr tails, not unlimited process logs. A host-only
-Durable Object records upload intent before allocation; lost acknowledgements
-never allocate another file. Unavailable snippets retain the inline fallback.
-No public file URL, new Slack scope or project-side credential is required.
+replies. A host can supply `slackCommandLog` to upload
+long output as a text snippet in the same thread. These are retained stdout/stderr
+tails, not unlimited process logs.
 
 Each reply is non-broadcast and contains only that
 step's status and evidence—no numbering or repeated workflow/source/details header.

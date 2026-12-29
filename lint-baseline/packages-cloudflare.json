@@ -84,40 +84,9 @@
   "async-function": 1,
   "no-try": 1
  },
- "packages/cloudflare/src/demo-candidate.ts": {
-  "async-function": 2,
-  "global-json": 1,
-  "no-throw": 6,
-  "no-try": 1
- },
- "packages/cloudflare/src/demo-site.ts": {
-  "async-function": 4,
-  "global-json": 1,
-  "no-throw": 7
- },
- "packages/cloudflare/src/demo-test-check.ts": {
-  "async-function": 2,
-  "global-json": 4,
-  "no-throw": 3
- },
- "packages/cloudflare/src/demo-test-signer.ts": {
-  "async-function": 1,
-  "global-date": 2,
-  "global-json": 7,
-  "no-throw": 7,
-  "no-try": 2,
-  "node-builtin-import": 4,
-  "process-env": 2
- },
  "packages/cloudflare/src/durable-source.ts": {
   "async-function": 4,
   "no-throw": 5
- },
- "packages/cloudflare/src/execution-journal.ts": {
-  "async-function": 8,
-  "global-json": 2,
-  "no-throw": 11,
-  "no-try": 3
  },
  "packages/cloudflare/src/execution-receipt.ts": {
   "async-function": 7,
@@ -173,15 +142,6 @@
   "global-json": 3,
   "no-throw": 3
  },
- "packages/cloudflare/src/node-syntax-signer.ts": {
-  "async-function": 1,
-  "global-date": 2,
-  "global-json": 3,
-  "no-throw": 5,
-  "no-try": 2,
-  "node-builtin-import": 4,
-  "process-env": 2
- },
  "packages/cloudflare/src/output-manifest.ts": {
   "async-function": 2,
   "global-json": 9,
@@ -200,14 +160,6 @@
  },
  "packages/cloudflare/src/release-policy.ts": {
   "no-throw": 3
- },
- "packages/cloudflare/src/reviewed-release.ts": {
-  "async-function": 16,
-  "global-console": 1,
-  "global-date": 6,
-  "global-json": 4,
-  "no-throw": 19,
-  "no-try": 4
  },
  "packages/cloudflare/src/runner-check-receipt.ts": {
   "async-function": 6,

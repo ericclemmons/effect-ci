@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
-import { platformApps } from "../.agents/ci.ts";
-import workflow from "../.agents/ci/app-cd.ts";
+import workflow from "../.agents/ci.ts";
 
 async function capture(definition: CI.Workflow<unknown>, failure?: string,
   event: CI.Event = { _tag: "PullRequest", raw: { provider: "github" }, ref: "refs/heads/main" }) {
@@ -32,99 +31,30 @@ test("ordinary root CI tests/builds the tutorial without deployment or approval"
   assert.ok(commands.every(c => !/deploy|publish|approval/.test(c.command)));
 });
 
-test("normal main push performs CD for platform apps, never tutorial, repair or verification fixtures", async () => {
-  const { commands, run } = await capture(workflow, undefined, { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
+const deploysHost = (command: { command: string }) => command.command.includes("alchemy deploy");
+const pushTo = (ref: string): CI.Event => ({ _tag: "Push", raw: { provider: "github" }, ref });
+
+test("failed validation prevents the host's deployment", async () => {
+  const { commands, run } = await capture(workflow, "pnpm check", pushTo("refs/heads/main"));
+  await assert.rejects(run, /Command failed/);
+  assert.ok(commands.some(c => c.command === "pnpm check"));
+  assert.ok(!commands.some(deploysHost));
+});
+
+test("a push to a feature branch validates without deploying", async () => {
+  const { commands, run } = await capture(workflow, undefined, pushTo("refs/heads/feature/demo"));
   await run;
-  const deployments = commands.filter(c => c.command.includes("cf deploy"));
-  assert.deepEqual(deployments.map(c => c.cwd), platformApps.map(app => `/repo/apps/${app}`));
-  assert.ok(deployments.every(c => c.command === "./node_modules/.bin/cf deploy --prebuilt"));
-  for (const deployment of deployments) {
-    const index = commands.indexOf(deployment);
-    assert.deepEqual(commands[index - 1], { cwd: deployment.cwd,
-      command: "./node_modules/.bin/cf workers triggers deploy --prebuilt" });
-  }
-  assert.ok(!platformApps.some(app => /^(demo|hmd-demo|repair-.*)$/.test(app)));
-  assert.ok(commands.every(c => !/scripts\/deploy|access-only|secret/.test(c.command)));
+  assert.ok(commands.some(c => c.command === "pnpm check"));
+  assert.ok(!commands.some(c => /deploy/.test(c.command)));
 });
 
-test("platform deployments get the full Workflows step budget for slow image preparation", async () => {
-  const budgets = new Map<string, unknown>();
-  await CI.runPromise(workflow, {
-    output: "silent",
-    event: { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" },
-    source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
-    executor: { execute: input => {
-      if (input.command === "./node_modules/.bin/cf deploy --prebuilt") budgets.set(input.stepId, input.options?.timeout);
-      return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
-    } },
-  });
-  // A single Cloudflare image preparation took 11 minutes and timed out a
-  // 15-minute deploy. 30 minutes is the native Workflows step maximum.
-  assert.deepEqual(Object.fromEntries(budgets),
-    Object.fromEntries(platformApps.map(app => [`deploy ${app}`, "30 minutes"])));
-});
-
-test("failed trigger registration prevents rollout and every later app", async () => {
-  const { commands, run } = await capture(workflow,
-    "./node_modules/.bin/cf workers triggers deploy --prebuilt", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
-  await assert.rejects(run, /Command failed/);
-  assert.ok(commands.some(c => c.command.includes("triggers deploy")));
-  assert.ok(commands.every(c => !c.command.includes("cf deploy")));
-  assert.ok(commands.every(c => c.cwd !== "/repo/apps/effect-ci"));
-});
-
-test("failed validation prevents every platform deployment", async () => {
-  const { commands, run } = await capture(workflow, "pnpm check", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
-  await assert.rejects(run, /Command failed/);
-  assert.ok(commands.every(c => !c.command.includes("cf deploy")));
-});
-
-test("a failed app build stops CD before that deployment and every later target", async () => {
-  const { commands, run } = await capture(workflow,
-    "pnpm build", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
-  await assert.rejects(run, error => {
-    assert.ok(error instanceof AggregateError);
-    assert.equal(error.errors.length, 2, "both independent build validations retain their failures");
-    for (const failure of error.errors) {
-      assert.ok(failure instanceof CI.CommandError);
-      assert.equal(failure.command, "pnpm build");
-      assert.equal(failure.exitCode, 1);
-    }
-    return true;
-  });
-  assert.ok(commands.every(c => !c.command.includes("cf deploy")));
-  assert.ok(!commands.some(c => c.cwd === "/repo/apps/effect-ci"));
-});
-
-test("feature pushes and manual runs validate without automatic production deployment", async () => {
-  for (const event of [
-    { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/feature/demo" },
-    { _tag: "Dispatch", raw: { provider: "github" }, ref: "refs/heads/main" },
-    { _tag: "Push", raw: { provider: "github" } },
-  ] satisfies CI.Event[]) {
-    const { commands, run } = await capture(workflow, undefined, event);
-    await run;
-    assert.ok(commands.every(c => !c.command.includes("cf deploy")));
-  }
-});
-
-test("every product app has main-branch CD and test apps stay separate", () => {
+test("the docs site deploys from main", () => {
   const docs = JSON.parse(readFileSync("apps/docs/builds.json", "utf8"));
   assert.equal(docs.provider, "Workers Builds");
   assert.equal(docs.branch, "main");
   assert.equal(docs.worker, "effect-ci-docs");
   assert.equal(docs.buildCommand, "pnpm docs:build");
   assert.equal(docs.deployCommand, "pnpm --filter @effect-ci/docs exec cf deploy --prebuilt");
-  assert.deepEqual([...platformApps, "docs"].sort(), readdirSync("apps").sort());
-  assert.ok(readdirSync("test/apps").includes("repair-events"));
-  assert.ok(readdirSync("examples/walkthrough").includes("tutorial"));
-});
-
-test("native Cloudflare runs the same root graph, without a custom deployment protocol", () => {
-  const native = readFileSync("apps/effect-ci/src/monorepo-workflow.ts", "utf8");
-  assert.match(native, /from "\.\.\/\.\.\/\.\.\/\.agents\/ci\.ts"/);
-  assert.match(native, /return workflow;/);
-  assert.doesNotMatch(native, /publishPlatform|nativeMonorepoProgram|finalize:|versions\//);
 });
 
 test("GitHub pushes the checks to the Effect CI host, without Cloudflare deployment credentials", () => {
@@ -184,6 +114,6 @@ test("every check in .agents/ci.ts runs on GitHub: on pull requests or after a r
   const ci = await import("../.agents/ci.ts") as Record<string, unknown>;
   const steps = Object.entries(ci).filter(([, value]) => Effect.isEffect(value)).map(([name]) => name);
   const nowhere = steps.filter(name => !pr.includes(name) && !release.includes(name)
-    && !["validate", "afterRelease", "deploy", "deployHost"].includes(name));
+    && !["validate", "afterRelease", "deployHost"].includes(name));
   assert.deepEqual(nowhere, [], "these checks run on no pull request and after no release");
 });

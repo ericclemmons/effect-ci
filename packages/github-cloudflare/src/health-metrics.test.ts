@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { copyHealthMetrics, healthMetricsMarkdown, type HealthMetrics } from "./health-metrics.ts"
 import { RunCard } from "./run-card.ts"
-import { renderGitHubComment } from "./github-comment.ts"
 
 const metrics = (): HealthMetrics => ({ snapshot: "a".repeat(64), maxErrorRate: .1, maxIncrease: .05,
   previous: { version: "old", from: 1000, to: 2000, completeThrough: 2000, trials: 100, failures: 0,
@@ -23,13 +22,6 @@ test("semantic snapshots deep-copy numeric evidence without private images, URLs
   assert.ok(Object.isFrozen(snapshot.health!.metrics!.current))
   assert.ok(Object.isFrozen(snapshot.health!.metrics))
   assert.doesNotMatch(JSON.stringify(snapshot), /SECRET|private\/chart|F123/)
-  const comment = renderGitHubComment(snapshot)
-  assert.match(comment, /Release 10% · uncertain/)
-  assert.match(comment, /Previous `old` \| 0\/100 \| 0.00% \| 0.00%–20.00%/)
-  assert.match(comment, /Current `new` \| 8\/100 \| 8.00% \| 2.00%–30.00%/)
-  assert.match(comment, /allowed increase: 5.00 percentage points/)
-  assert.match(comment, /not a forecast or causal comparison/)
-  assert.match(comment, /1970-01-01T00:00:03.000Z/)
 })
 
 test("incomplete and weighted observations remain explicit unavailable metrics, never zero-rate health", () => {

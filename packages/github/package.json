@@ -5,16 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./pull-request-review": "./src/pull-request-review.ts",
-    "./small-change": "./src/small-change.ts",
-    "./small-change-host": "./src/small-change-host.ts",
-    "./recorded-proposal": "./src/recorded-proposal.ts",
-    "./incident-proposal": "./src/incident-proposal.ts",
-    "./incident-evidence": "./src/incident-evidence.ts",
-    "./incident-repair-operation": "./src/incident-repair-operation.ts",
-    "./public-incident": "./src/public-incident.ts",
-    "./public-proposal": "./src/public-proposal.ts",
-    "./public-repair": "./src/public-repair.ts"
+    "./small-change": "./src/small-change.ts"
   },
   "scripts": {
     "check": "tsc --noEmit"

@@ -19,14 +19,7 @@
     "./runner-check-receipt": "./src/runner-check-receipt.ts",
     "./runner-step-result": "./src/runner-step-result.ts",
     "./execution-receipt": "./src/execution-receipt.ts",
-    "./execution-journal": "./src/execution-journal.ts",
-    "./demo-site": "./src/demo-site.ts",
-    "./demo-candidate": "./src/demo-candidate.ts",
-    "./reviewed-release": "./src/reviewed-release.ts",
     "./node-syntax-check": "./src/node-syntax-check.ts",
-    "./node-syntax-signer": "./src/node-syntax-signer.ts",
-    "./demo-test-check": "./src/demo-test-check.ts",
-    "./demo-test-signer": "./src/demo-test-signer.ts",
     "./git-checkout-proxy": "./src/git-checkout-proxy.ts"
   },
   "scripts": {

@@ -24,26 +24,3 @@ Vite+ caches the configured tasks separately. A failed prerequisite
 stops its dependent command. Build does not depend on formatting or tests.
 Do not commit or push unless the user asks. These results do not provide signed
 dirty-worktree evidence, authorize a commit, or justify a verification trailer.
-
-Reusable evidence is commit-first, not dirty-tree feedback. In a clean enrolled
-checkout, after the authorized commit has been pushed:
-
-```sh
-effect-ci push --format=json
-```
-
-The trusted host uses the same check definitions for remote and SCM runs. It
-signs successful enrolled syntax/test commands with a separate host-owned key,
-after checking unchanged prepared inputs and runtime. The next exact-input run
-can verify that receipt. Local runs and local Git notes are not this authority.
-No key reaches project code or containers. A test receipt does not imply build
-success: build has its own completed-step receipt binding its returned workspace
-snapshot. A later run can restore that snapshot into its own workspace identity
-instead of rebuilding. Deployment and approval actions still execute. Changing the
-suite/config/dependencies or using a nonliteral demo message leaves ordinary
-execution intact. Never weaken enrollment to force a hit or copy evidence to
-another commit. Squash/rebase requires new verification.
-
-Historical local signers remain separate experiments. Keep their keys outside
-containers; never overwrite existing notes or describe them as host-issued
-receipts. See `../../../packages/cloudflare/src/trusted-runner-receipts.md`.
