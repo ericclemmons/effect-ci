@@ -888,13 +888,21 @@ const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: st
 /** The last of `answers` (newest first) that `check` gave on the very content of its commit, and given the same variables. A failure
  * counts too, so an older pass doesn't: it had the same content, and another answer. `counts`: whether a pass may be taken here at all. */
 const foundBefore = async (options: SupersedeOptions, check: AskedCheck, answers: ReadonlyArray<CheckAttempt>, counts: (attempt: CheckAttempt) => boolean | Promise<boolean> = () => true): Promise<CheckAttempt | undefined> => {
+  // A check that failed left no list of what it read, as it may have stopped early. What an older pass read says it: the same content there failed since.
+  const failures: Array<CheckAttempt> = [], sameFor = async (reads: CheckAttempt["reads"], { commit }: CheckAttempt) =>
+    changedRead(reads, await changesFor(options, check, commit, check.commit)) === undefined
   for (const attempt of answers) {
     const failed = attempt.state !== "passed"
-    // It may have been this content.
-    if (failed && !attempt.reads) return attempt
-    if (changedRead(attempt.reads, await changesFor(options, check, attempt.commit, check.commit)) !== undefined) continue
+    if (failed && !attempt.reads) { failures.push(attempt); continue }
+    if (!await sameFor(attempt.reads, attempt)) continue
+    for (const failure of failures) if (await sameFor(attempt.reads, failure)) return failure
     // Only a pass says which variables it read.
     if (failed || attempt.result && await changedVariable(options, attempt, check) === undefined && await counts(attempt)) return attempt
+  }
+  // Nothing older to go by: it failed on these very files.
+  for (const failure of failures) {
+    const { unknown, files, dirs } = await options.changes(failure.commit, check.commit)
+    if (!unknown && !files.size && !dirs.size) return failure
   }
   return undefined
 }
@@ -903,18 +911,17 @@ const foundBefore = async (options: SupersedeOptions, check: AskedCheck, answers
  * forged that pass: accepted (SELF-HOST.md). The newest answer is compared alone: agents at work on the same files mostly find it there. */
 const foundAnywhere = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckAttempt | undefined> => {
   if (!options.shared || !await byContent(options, check)) return undefined
-  const answers = await options.shared.answers(checkKey(options, check), check.run), newest = await foundBefore(options, check, answers.slice(0, 1))
-  if (newest) return newest
-  await Promise.all(answers.slice(1).map(({ commit }) => options.changes(commit, check.commit)))
-  return foundBefore(options, check, answers.slice(1))
+  const answers = await options.shared.answers(checkKey(options, check), check.run)
+  if (answers[0]?.state === "passed" && await foundBefore(options, check, answers.slice(0, 1))) return answers[0]
+  await Promise.all(answers.map(({ commit }) => options.changes(commit, check.commit)))
+  return foundBefore(options, check, answers)
 }
 
 /** What is known of `check` before it runs: `lastAttempt`, and what a run for another branch found on this content since. `taken`: that one passed.
  * One that failed is the last answer, so it is `earlier`: no older pass counts. */
 const known = async (options: SupersedeOptions, check: AskedCheck): Promise<Awaited<ReturnType<typeof lastAttempt>> & { readonly taken?: CheckAttempt }> => {
   const [own, found] = await Promise.all([lastAttempt(options, check), foundAnywhere(options, check)]), here = own.other ? undefined : own.earlier
-  // Without what it read, a failure here may have been on this content, and later.
-  if (!found || here?.state === "failed" && !here.reads) return own
+  if (!found) return own
   if (found.state === "passed") return here?.state === "passed" ? own : { ...own, taken: found }
   return here?.state === "running" ? own : { earlier: found }
 }
@@ -1466,9 +1473,9 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const names = passed && plain ? reportedNames(variables) : undefined
   const read = names && { variables: { ...kept && "build" in kept ? kept.build.files.variables : {}, ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
   const ended = { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) } as const
-  // For every other branch too. Without what it read, it says nothing about their content. That a step failed on the default branch counts there also
-  // when its pass wouldn't: then no older pass of the same content does.
-  const everywhere = reads && !runsAlways(check) && !check.command.includes(CIInternal.planCheckMarker) && (passed ? await byContent(options, check) : !mayShip(check)) ? options.shared : undefined
+  // For every other branch too, but not a pass that doesn't say what it read. That a step failed on the default branch counts there also when its
+  // pass wouldn't: then no older pass of the same content does.
+  const everywhere = !runsAlways(check) && !check.command.includes(CIInternal.planCheckMarker) && (passed ? reads && await byContent(options, check) : !mayShip(check)) ? options.shared : undefined
   const saved = coordinator.update(id, ended).then(async () => {
     const attempt = everywhere && await coordinator.attempt(id)
     if (attempt) await everywhere!.keep(attempt)
