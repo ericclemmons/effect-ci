@@ -345,7 +345,7 @@ export class BranchQueue implements MergeQueue {
         : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
       if ("answered" in run) {
         entry.answered = run.answered;
-        entry.lines.push(...answeredLines(short(result.built), run.answered, ` (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`));
+        entry.lines.push(...answeredLines(short(result.built), run.answered, ` (${since(asked)})${run.answered.link ? `: ${this.#dependencies.runUrl?.(run.answered.link) ?? run.answered.link}` : ""}`));
       }
       onto = result.built;
     }

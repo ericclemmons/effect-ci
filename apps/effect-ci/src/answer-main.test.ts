@@ -159,8 +159,8 @@ for (const how of ["squash", "rebase", "merge"] as const) for (const readmeFirst
   assert.equal(await branch(readme), "answered");
   const rebased = how === "rebase" ? commit({ "app.txt": "v2" }, base) : undefined, runs = created.length;
   const landing = commit(files, ...rebased ? [rebased] : how === "merge" ? [base, readme] : [base]);
-  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { reused?: ReadonlyArray<object>; run: string; why?: string } };
-  assert.deepEqual([start.answered?.reused, start.answered?.run], [[{ check: "test", commit: change, why: "inputs unchanged" }], artifactsRunId("app", change)]);
+  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { reused?: ReadonlyArray<object>; run: string; why?: string; link?: string } };
+  assert.deepEqual([start.answered?.reused, start.answered?.run, start.answered?.link], [[{ check: "test", commit: change, run: artifactsRunId("app", change), why: "inputs unchanged" }], artifactsRunId("app", change), artifactsRunId("app", change)]);
   assert.equal(start.answered?.why, "already passed on feature");
   assert.equal(created.length, runs);
 });

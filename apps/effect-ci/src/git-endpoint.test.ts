@@ -643,7 +643,7 @@ test("git push of a branch moves the branch at once and streams its run", async 
 test("a branch's commit that no check would run for is answered in the push, with no run", async t => {
   const { created, push, answerWith, restore } = host();
   t.after(restore);
-  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", commit: base, reused: ["lint", "build"].map(check => ({ check, commit: base, why: "inputs unchanged" })), skipped: ["ship: skipped, only on main"] } : undefined);
+  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", link: "earlier-run", commit: base, reused: ["lint", "build"].map(check => ({ check, commit: base, why: "inputs unchanged" })), skipped: ["ship: skipped, only on main"] } : undefined);
   const { progress, report } = await push("refs/heads/feature", zero, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/feature"]);
   assert.deepEqual(progress.filter(line => /[✓⚡]/.test(line)), ["effect-ci: ⚡ lint: reused from bbbbbbb: inputs unchanged", "effect-ci: ⚡ build: reused from bbbbbbb: inputs unchanged",
@@ -656,7 +656,7 @@ test("a commit for main that no check would run for lands in the push, with no r
   t.after(restore);
   tellCalls();
   const reused = [{ check: "lint", commit: base, why: "only the commit id changed" }];
-  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, why: "reused from bbbbbbb: only the commit id changed", reused: queue ? reused : [...reused, { check: "docs", commit: base, why: "inputs unchanged" }] }));
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", link: queue ? "queue-run" : "main-run", commit: base, why: "reused from bbbbbbb: only the commit id changed", reused: queue ? reused : [...reused, { check: "docs", commit: base, why: "inputs unchanged" }] }));
   const { progress, report } = await push("refs/heads/main", base, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
@@ -696,7 +696,7 @@ test("a commit whose queue run ran a check sums up main's own check answered on 
 test("a commit that passed on its branch lands saying that, not that nothing changed", async t => {
   const { push, answerWith, restore } = host();
   t.after(restore);
-  answerWith(async ({ queue }) => queue ? { run: "branch-run", commit: base, why: "already passed on retitle" } : { run: "main-run", commit: base, why: "already passed in the queue" });
+  answerWith(async ({ queue }) => queue ? { run: "branch-run", link: "branch-run", commit: base, why: "already passed on retitle" } : { run: "main-run", commit: base, why: "already passed in the queue" });
   const { progress } = await push("refs/heads/main", base, fresh);
   assert.deepEqual(progress.filter(line => line.includes("already")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")),
     ["effect-ci: ✓ 3333333: already passed on retitle (N s): https://host.invalid/runs/branch-run", "effect-ci: ✓ 3333333 on main: already passed in the queue (N s)"]);

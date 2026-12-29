@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { endsAfterUpdate, runAgain } from "./run-again.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, mayExist, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -728,6 +728,12 @@ const passOnBranch = async (environment: Environment, exports: unknown, repo: st
   // Its checks passed one by one, over more than one run.
   return undefined;
 };
+/** The run a pusher's line links to: the one all its reused passes ran in, while that run is there. No link beats a wrong one. */
+const answerLink = async (exports: unknown, { run, reused = [] }: AnsweredBy): Promise<{ readonly link?: string }> => {
+  const runs = new Set(reused.map(check => check.run)), [link] = reused.length ? runs : [run];
+  if (!link || runs.size > 1) return {};
+  return await mayExist(effectCIWorkflow({ exports }) as unknown as Parameters<typeof mayExist>[0], link) ? { link } : {};
+};
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
 /** Which of a run's `mustRun.ahead` no check has released yet, by the run's instance. */
@@ -807,7 +813,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const passed = heard && queue && question!.already() ? await onBranch ?? await passOnBranch(environment, exports, at.repo, revision) : undefined;
     const answer = heard && question!.already() ? queue ? { ...passed ?? { run: heard.run }, commit: passed?.commit ?? heard.commit, reused: heard.reused ?? [] } : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
-    if (answer) return answer;
+    if (answer) return { ...answer, ...await answerLink(exports, answer) };
     // Its run starts in the host's image, which asks for the other one: nothing said here is about that.
     if (kept.image) return undefined;
     mustRun = (await Promise.all(mustRun.map(async check => goingOn.has(await askedKey(check)) ? [] : [check]))).flat();

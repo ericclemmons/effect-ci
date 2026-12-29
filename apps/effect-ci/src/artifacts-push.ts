@@ -55,7 +55,8 @@ export interface AnsweredBy { readonly run: string; readonly commit: string; /**
   /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true 
   /** This commit's own checks, when `run` had others: main's, which may deploy too. */ readonly checks?: ReadonlyArray<string>;
   /** Each check of this commit, and the pass that answered it. Said to the pusher, not kept. */ readonly reused?: ReadonlyArray<AnsweredCheck>;
-  /** Those this event has nothing for: `ship: skipped, only on main`. */ readonly skipped?: ReadonlyArray<string> }
+  /** Those this event has nothing for: `ship: skipped, only on main`. */ readonly skipped?: ReadonlyArray<string>;
+  /** The run page the pusher's line links to: the one every reused pass ran in, while it is there. None when they ran in different runs. */ readonly link?: string }
 export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
 /** `⚡ lint: reused from 7ffcb8d: inputs unchanged`. */
 export const reusedLine = ({ check, commit, why }: { readonly check: string; readonly commit?: string | undefined; readonly why?: string | undefined }) =>
