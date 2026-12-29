@@ -9,6 +9,8 @@ packages:
   - "!examples/vite-react-cloudflare"
   # A Turborepo of its own, with its own lockfile.
   - "!examples/turbo-ci"
+  # A Vite+ monorepo of its own, with its own lockfile.
+  - "!examples/vite-plus-monorepo"
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
   - examples/supersede-by-inputs/worker

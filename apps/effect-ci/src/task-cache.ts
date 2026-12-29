@@ -1,8 +1,7 @@
-// A Vite+ remote task cache the host serves (`vp run` with VP_REMOTE_CACHE_URL), over any
-// object store: R2 in a deployed host. Only the host's own runs write, each into its own
-// branch's namespace (namespacedStore); a run reads its own and the default branch's. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
-// "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
-// checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
+// Vite+'s remote task cache (`vp run` with VP_REMOTE_CACHE_URL), served by the host over any object store: R2 in a
+// deployed host. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md, "Protocol"): keys, values
+// and blobs are opaque, and a hit is only a candidate the client checks against its own inputs. The host serves it to
+// its checks at cache.ci (TaskCacheOutbound); what may be stored is up to @effect-ci/cloudflare's shared-tasks.ts.
 
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 
@@ -12,10 +11,10 @@ export interface TaskCacheStore {
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
 
-/** The one namespace a run of `repo` reads and writes: its own (`run`, its instance). A task's result
- * never counts in another run: an older one would replay a deploy that a revert must run again. The queue takes
- * passes from other branches' runs because of this (`pushedRunsLike`): sharing results between runs would reopen that. */
-export const taskCacheNamespace = (repo: string, run: string): string => sharedDigest("task-cache", repo, run);
+/** The namespace of `repo`'s checks that run in the same `image`, on any branch. Whoever can push can write to it,
+ * as they can fake a whole pass: accepted (SELF-HOST.md). A task that may ship something is never in it: an older
+ * result would replay a deploy that a revert must run again. */
+export const taskCacheNamespace = (repo: string, image: string): string => sharedDigest("task-cache", repo, image);
 
 /** A task cache store seen through namespaces: reads from the first of `reads` that has the
  * name, writes into `write` only. */
@@ -30,8 +29,8 @@ export const namespacedStore = (store: TaskCacheStore, write: string | undefined
   };
 };
 
-/** Entries a key keeps, newest first: the client uses the first whose inputs match. */
-const entriesPerKey = 8
+/** Entries a key keeps, newest first: the client uses the first whose inputs match. Many branches change the same package at once. */
+const entriesPerKey = 32
 const blobLimit = 64 * 1024 * 1024
 
 type Cbor = Uint8Array | string | null | number | ReadonlyArray<Cbor> | { readonly [key: string]: Cbor }

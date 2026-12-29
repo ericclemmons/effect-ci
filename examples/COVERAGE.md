@@ -62,6 +62,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Format code in a Cloudflare Worker](./dynamic-worker-checks) | Run the formatter without starting a container for a small code change. | ✅ | ✅ | ✅ | ✅ · containerless |
 | [Test an untrusted HTTP handler in isolation](./dynamic-project-checks) | Send a request to project code without giving it access to the CI host. | — | ✅ | — | ✅ · containerless |
 | [Run a Turborepo without writing a workflow](./turbo-ci) | Run the tasks of your turbo.json by name; Turborepo schedules them on one machine. | 🔜 | 🔜 | 🔜 | 🔜 |
+| [Check a Vite+ monorepo](./vite-plus-monorepo) | Lint, test and build five packages that use each other; Vite+ orders and caches their tasks. | 🔜 | 🔜 | 🔜 | 🔜 |
 
 <a id="caching-reruns-and-verification"></a>
 
