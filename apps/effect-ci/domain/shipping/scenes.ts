@@ -185,6 +185,7 @@ export const whatRunsAgain = {
 export const whoDeploys = {
   "a commit that landed on main": "deploys",
   "a commit that landed on main, in a project that calls it trunk": "deploys",
+  "a commit that landed on main without a queue, and fails its check": "runs, and deploys nothing",
   "a commit that waits to land": "runs, and deploys nothing",
   "a commit on another branch": "runs, and deploys nothing",
   "a commit on another branch, that landed on main too": "runs, and deploys nothing",

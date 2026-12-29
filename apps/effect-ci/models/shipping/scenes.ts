@@ -89,7 +89,8 @@ export const runsAgain = async (what: keyof typeof whatRunsAgain): Promise<Reado
 export const deploys = async (who: keyof typeof whoDeploys) => {
   const w = world(who.includes("trunk") ? "trunk" : "main"), revision = w.commit("Ada", "v1"), landed = who.includes("that landed");
   w.outside.head = revision;
-  if (landed) await w.lands("Ada");
+  if (who.includes("without a queue")) { w.outside.fails.add("Ada check"); await w.landsFirst("Ada"); }
+  else if (landed) await w.lands("Ada");
   const feature = "refs/heads/feature", created: object[] = [];
   const workflow = { create: async ({ params }: { params: object }) => { created.push(params); } } as never, { index } = w;
   const environment = { ...w.environment(), EFFECT_CI_EVENTS_SECRET: "secret" }, hasLanded = async (...commit: [string, string, string]) => index.landed(...commit);

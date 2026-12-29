@@ -25,7 +25,7 @@ export const storage = () => {
 };
 export const account = "0db135ec469e2f216fcea26426f29755", url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", main = "refs/heads/main";
 export type Started = { readonly id: string; readonly params: { readonly revision: string } };
-export type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean | "test";
+export type Options = { /** False: main has no merge queue. */ readonly queue?: boolean; readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean | "test";
   /** What else the trace of `test` says. Paths are the checkout's. */ readonly trace?: { readonly reads?: ReadonlyArray<string>; readonly readDirs?: ReadonlyArray<string>; readonly answers?: object; readonly incomplete?: string };
   /** False: no push asks whether an earlier run answers it, so only its run does. */ readonly early?: boolean; readonly shared?: boolean; readonly first?: object; readonly two?: boolean | "smoke.txt";
   /** `test` runs after a step that is given a secret, or one that only main runs. */ readonly login?: boolean | "on main";
@@ -54,7 +54,7 @@ export const host = ({ always = false, names = [], asks = false, trace = {}, ear
     create: async (made: Started) => { if (status.has(made.id)) throw Error("instance.already_exists"); status.set(made.id, "queued"); created.push(made); },
     get: async (id: string) => { if (!status.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: status.get(id), output: { nodes: [{ id: "test", status: "complete" }] } }) }; },
   } as never;
-  const index = Object.fromEntries(["runFor", "setRunFor", "landed", "setLanded", "landings", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing", "answeredBy", "setAnswered", "setPendingMerge", "takePendingMerge"]
+  const index = Object.fromEntries(["runFor", "setRunFor", "landed", "setLanded", "landings", "landedFirst", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing", "answeredBy", "setAnswered", "setPendingMerge", "takePendingMerge"]
     .map(name => [name, store[name].bind(store)])) as unknown as Required<RunIndex> & { endPlan(repo: string, ref: string, run: string): Promise<void>; keptPlan(repo: string, ref: string): Promise<{ readonly commit: string } | undefined>; keepPlan(repo: string, ref: string, plan: object): Promise<void> };
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ...(image ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: account } : {}), ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: "one", hosts: ["api.example.com"] }) };
   const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([...(login ? [{ id: "login", target: "login", dependencies: [], after: [], secrets: ["TOKEN"], ...(login === "on main" ? skipped : {}) }] : []), { id: "test", target: "test", dependencies: [], after: login ? ["login"] : [], ...(always ? { always } : {}), ...first }, ...(two ? [{ id: "lint", target: "lint", dependencies: [], after: [] }] : []), ...(shared ? [] : [
@@ -105,7 +105,7 @@ export const host = ({ always = false, names = [], asks = false, trace = {}, ear
   const started = async (start: Promise<object | undefined>) => { const before = created.length, result = await start; assert.ok(result); return "answered" in result ? undefined : created.slice(before)[0]; };
   /** The queue's run of a commit, and main's once it landed: the checks each ran, or "answered". */
   const queue = async (revision: string) => { const made = await started(startQueueRun(environment, workflow, index, "app", "main", revision, atPush)); return made ? execute(made) : "answered"; };
-  const land = async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision, atPush)); };
+  const land = async (revision: string, first = false) => { await index.setLanded("app", "main", revision, first); return started(startLandedRun(environment, workflow, index, "app", "main", revision, atPush)); };
   const commit = (files: Files = {}, ...parents: string[]) => { const id = sha(`${name} ${count++}`); commits.set(id, { "app.txt": "v1", "smoke.txt": "1", "README.md": "1", ...files }); parentsOf.set(id, parents); return id; };
   return { commit, platform, queue, /** The next time a run waits for another one's check. */ waiting: () => new Promise<void>(resolve => { waits = resolve; }), /** Main's coordinator fails its next call of `method`. */ branchFails: (method: "push") => {
       const [state] = [...branches].filter(([id]) => /branch/.test(id) && /main/.test(id)).map(([, each]) => each as BranchState), works = state!.push.bind(state!);

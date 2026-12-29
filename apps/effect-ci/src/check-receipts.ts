@@ -92,11 +92,11 @@ export interface ReuseNamespaces {
   readonly reads: ReadonlyArray<string>;
 }
 
-/** A queue candidate's namespace: what its run proved, kept apart until it lands. */
-export const queueNamespace = (revision: string) => `queue:${revision}`;
+/** A queue candidate's namespace: what its run proved, kept apart until it lands on `branch`. */
+export const queueNamespace = (revision: string, branch = "main") => `queue:${branch}:${revision}`;
 
 /**
- * Receipts count for one commit: its queue run writes them, and the default branch's run of that
+ * Receipts count for one commit: its queue run for the default branch writes them (another branch's may ask for less), and the default branch's run of that
  * commit, once the host landed it (`landed`), reads them. Never across commits: after a commit and
  * its revert, the older receipt matches again, and would skip the deploy that takes the commit back.
  * A run's own container can forge what it reports, so no other run writes or reads any.
@@ -105,8 +105,8 @@ export const reuseNamespacesOf = (parameters: {
   readonly trigger?: string; readonly ref?: string; readonly revision?: string; readonly queue?: unknown;
 }, main: string | undefined, landed: boolean): ReuseNamespaces => {
   if (!main || !parameters.revision) return { reads: [] };
-  if (parameters.trigger === "remote" && parameters.queue) return { own: queueNamespace(parameters.revision), reads: [] };
-  return { reads: parameters.ref === main && landed ? [queueNamespace(parameters.revision)] : [] };
+  if (parameters.trigger === "remote" && parameters.queue) return { own: queueNamespace(parameters.revision, (parameters.queue as { readonly base?: string }).base), reads: [] };
+  return { reads: parameters.ref === main && landed ? [queueNamespace(parameters.revision, main.slice("refs/heads/".length))] : [] };
 };
 
 /** Whether this run's passing checks become receipts at all: its evidence is of no use to anyone else. */

@@ -53,14 +53,15 @@ export const onTheModel = (scene: Scene): Promise<Seen> => {
 };
 
 /** The host's real code, one line of the scene after the other, once `wrong` has been set up to happen. `then`: what an outsider saw after each line. */
-export const onTheHost = async (scene: Scene, wrong?: { readonly on: "queue" | "step"; readonly at: number; readonly how: "before" | "after" | "restart" }) => {
-  const sim = new Sim(), changes = changesIn(scene), start = sim.head, commits = new Map<string, string>(), files = new Map<string, string>(), then: string[][] = [];
+export const onTheHost = async (scene: Scene, wrong?: { readonly on: "queue" | "step"; readonly at: number; readonly how: "before" | "after" | "restart" }, queue = true) => {
+  const sim = new Sim(false, queue), changes = changesIn(scene), start = sim.head, commits = new Map<string, string>(), files = new Map<string, string>(), then: string[][] = [];
+  const hasQueue = queue;
   let went: string | undefined;
   connect(sim);
   if (wrong?.how === "restart") sim[wrong.on === "queue" ? "dieQueue" : "dieStep"] = wrong.at; else if (wrong) sim[wrong.on === "queue" ? "failQueue" : "failStep"] = { at: wrong.at, how: wrong.how };
   /** Everybody who can be answered now is, and no check ends meanwhile. */
   const still = async () => { for (let before = -1; before !== sim.facts.length;) { before = sim.facts.length; for (let turn = 0; turn < 3; turn++) { await sim.tick(); await sim.hear(); } } if (sim.last) went ??= sim.last; sim.last = ""; };
-  const running = (change: string) => sim.running().filter(id => { const { queue, revision } = sim.runs.get(id)!.params; return queue && sim.changeOf(revision) === change; });
+  const running = (change: string) => sim.running().filter(id => { const { queue, revision } = sim.runs.get(id)!.params; return !!queue === hasQueue && sim.changeOf(revision) === change; });
   for (const [what] of scene.happens) {
     const from = sim.facts.length, change = [...changes.keys()].find(change => what.includes(`pushes ${change}`)) ?? [...changes.keys()].find(change => what.startsWith(`${change} `) || what.endsWith(` ${change}`)) ?? "";
     const { on, sameLine, around, fails, stopped, asks, failsWith } = changes.get(change) ?? { around: false };
@@ -86,7 +87,7 @@ export const onTheHost = async (scene: Scene, wrong?: { readonly on: "queue" | "
   const over = sim.facts.length;
   await sim.settle();
   if (sim.last) went ??= sim.last;
-  const { broken } = look(sim.facts, [...changes.values()].some(({ around }) => around)), late = sim.facts.slice(over).filter(({ event }) => ["Landed", "LeftMain", "Heard"].includes(event._tag));
+  const { broken } = look(sim.facts, { aroundTheHost: [...changes.values()].some(({ around }) => around), queue }), late = sim.facts.slice(over).filter(({ event }) => ["Landed", "LeftMain", "Heard"].includes(event._tag));
   const answers = sim.pushes.filter(({ kind }) => kind === "queue").map(({ name }) => [name, String(sim.facts.filter(({ id, event }) => id === name && event._tag === "Heard").at(-1)?.event.answer ?? "nothing")] as const);
   const landed = sim.facts.flatMap(({ id, event }) => event._tag === "Landed" && id !== "A on nothing" ? [list(id).at(-1)!] : []), shipped = sim.facts.flatMap(({ id, event }) => event._tag === "Shipped" && id !== "A on nothing" ? [list(id).at(-1)!] : []);
   return { went, then, late: late.map(({ id, event }) => `${id}: ${event._tag}`), onMain: landed, shipped, refused: answers.flatMap(([name, answer]) => refusal(name, answer)),
@@ -94,23 +95,23 @@ export const onTheHost = async (scene: Scene, wrong?: { readonly on: "queue" | "
 };
 
 /** What is different from how the scene ends, in words. */
-export const differs = (scene: Scene, seen: Seen): ReadonlyArray<string> => {
+export const differs = (scene: Scene, seen: Seen, queue = true): ReadonlyArray<string> => {
   const said: string[] = [], end = endOf(scene), missing = seen.onMain.filter(name => !seen.shipped.includes(name));
   if (seen.onMain.join() !== end.onMain.join()) said.push(`main ends up with ${seen.onMain.join(", ") || "nothing new"}`);
-  if (missing.length) said.push(`${missing.join(", ")} landed and never shipped`);
+  if (queue && missing.length) said.push(`${missing.join(", ")} landed and never shipped`);
   if (seen.refused.join() !== end.refused.join()) said.push(seen.refused.join(", ") || "nobody is refused");
   return said.length ? said : seen.broken;
 };
 
 /** The same scene once for every call to the outside: it fails, only its answer is lost, or the host restarts right after it. */
-export const whileThingsGoWrong = async (scene: Scene) => {
+export const whileThingsGoWrong = async (scene: Scene, queue = true) => {
   const failed = new Map<string, string>(), around = [...changesIn(scene).values()].some(({ around }) => around);
   let tried = 0;
   // Until the scene is over before that call.
   for (const on of around ? ["queue", "step"] as const : ["queue"] as const) for (let at = 1, before = -1; before !== tried; at++) {
     before = tried;
     for (const how of ["before", "after", "restart"] as const) {
-      const seen = await onTheHost(scene, { on, at, how }), said = differs(scene, seen).join("; ");
+      const seen = await onTheHost(scene, { on, at, how }, queue), said = differs(scene, seen, queue).join("; ");
       if (!seen.went) continue;
       tried++;
       if (said && !failed.has(said)) failed.set(said, `${seen.went}${how === "restart" ? " was its last call before a restart" : ""}`);

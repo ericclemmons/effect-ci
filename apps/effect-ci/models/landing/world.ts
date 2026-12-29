@@ -68,8 +68,11 @@ export class Sim {
   /** Which of their next outside calls fails. */
   failQueue: Life["fail"]; failStep: Life["fail"];
 
+  /** Main's ci.ts asks for a queue. Without one, main's own run is the first to check a change, before it deploys it. */
+  readonly #hasQueue: boolean;
   /** `empty`: nothing was ever pushed, so there is no main yet. */
-  constructor(empty = false) {
+  constructor(empty = false, hasQueue = true) {
+    this.#hasQueue = hasQueue;
     if (!empty) {
       // It landed and shipped long ago.
       const first = this.commit(zero, { "readme": "hello" }, "A"), id = this.idOf(first);
@@ -93,7 +96,7 @@ export class Sim {
   readonly #passed = new Set<string>(); readonly #landedSaid = new Set<string>(); #live = "";
   #checked(commit: string, found: string) {
     // Once it landed, checking it again changes nothing about how it got there.
-    if (this.#landedSaid.has(commit)) return;
+    if (this.#landedSaid.has(commit) && this.#hasQueue) return;
     if (found === "it passed") this.#passed.add(read(this.files(commit)));
     const fact = { _tag: "Checked", change: this.changeOf(commit), onto: this.idOf(this.#commitOf(commit)!.parents[0]), found };
     this.fact("Candidate", this.idOf(commit), fact);
@@ -108,11 +111,20 @@ export class Sim {
     this.#shipped.add(commit); this.#live = read(this.files(commit));
     this.fact("Candidate", this.idOf(commit), { _tag: "Shipped" });
   }
+  /** Main's own run of it starts, or its checks end. */
+  #mains(commit: string, now: "starts" | "it passed" | "it did not pass") {
+    if (this.#hasQueue) { if (now === "starts") this.#ship(commit); return; }
+    if (this.#shipped.has(commit)) return;
+    this.#checked(commit, now === "starts" ? "its checks still run" : now);
+    if (now === "it passed") this.#ship(commit);
+  }
   /** `before`: where main was. A push of several commits stands on more than its last commit's parent: main was at one of those. */
   #landed(commit: string, before: string) {
     if (this.#landedSaid.has(commit)) return;
     this.#landedSaid.add(commit);
     const was = before === zero || this.chain(commit).includes(before) ? this.#commitOf(commit)!.parents[0] : before;
+    // Without a queue that is when Git put it there: no check began before.
+    if (!this.#hasQueue) this.#checked(commit, "its checks still run");
     this.fact("Candidate", this.idOf(commit), { _tag: "Landed", mainWas: this.idOf(was) });
   }
   /** Our own three-way merge, not the host's: both sides changed that file since `base`, and not to the same. */
@@ -251,7 +263,7 @@ export class Sim {
       create: ({ id, params }: { id: string; params: Params }) => life.io("workflow.create", () => {
         if (this.runs.has(id)) return Promise.reject(Error("instance.already_exists"));
         this.runs.set(id, { params, status: "running" });
-        if (params.queue) this.#checked(params.revision, "its checks still run"); else if (params.ref === main) this.#ship(params.revision);
+        if (params.queue) this.#checked(params.revision, "its checks still run"); else if (params.ref === main) this.#mains(params.revision, "starts");
         return undefined;
       }),
       get: (id: string) => life.io("workflow.get", () => { const run = this.runs.get(id); return run ? { status: () => life.io("workflow.status", () => ({ status: run.status, ...(run.status === "complete" ? { output: {} } : {}) })) } : Promise.reject(Error("instance.not_found")); }),
@@ -280,7 +292,7 @@ export class Sim {
       return life.io("host.answered", () => {
         const same = read(this.files(revision));
         if (queue ? !this.#passed.has(same) : this.#live !== same) return undefined;
-        if (queue) this.#checked(revision, "it passed"); else this.#ship(revision);
+        if (queue) this.#checked(revision, "it passed"); else { if (!this.#hasQueue) this.#checked(revision, "it passed"); this.#ship(revision); }
         return { run: "earlier", commit: revision };
       });
     };
@@ -288,7 +300,7 @@ export class Sim {
   }
   #open() {
     const life = new Life(), world = this.#world(life);
-    const queue = new BranchQueue({ ...world, repo: "demo", branch: "main", later: () => {}, pollTickMs: 1e9 }, {
+    const queue = new BranchQueue({ ...world, repo: "demo", branch: "main", settings: async () => this.#hasQueue ? {} : undefined, later: () => {}, pollTickMs: 1e9 }, {
       load: () => life.io("load", () => this.#saved && JSON.parse(this.#saved)),
       save: (state: unknown) => life.io("save", () => { this.#saved = JSON.stringify(state); }),
     });
@@ -356,7 +368,7 @@ export class Sim {
     if (read(files).includes("ask") && queue && !run.asked) { run.asked = true; run.status = "waiting"; return "asks a question, and waits"; }
     if (queue && this.pushes.some(({ name, text }) => text === "stop me" && name === this.changeOf(run.params.revision))) { this.stop(id); return "is stopped by somebody"; }
     run.said = true;
-    if (queue) this.#checked(run.params.revision, passed ? "it passed" : "it did not pass");
+    if (queue) this.#checked(run.params.revision, passed ? "it passed" : "it did not pass"); else if (run.params.ref === main) this.#mains(run.params.revision, passed ? "it passed" : "it did not pass");
     if (passed && queue && this.kv.has(`pending:${run.params.revision}`)) await this.#step(({ environment, workflow, index }) => real.landPendingMerge(environment, index, "demo", run.params.revision, workflow, run.params));
     if (queue && passed) await this.#withQueue(async opened => { opened.passed?.(id); await opened.tick(true); });
     this.#closing.push(() => { run.status = passed ? "complete" : "errored"; });
@@ -367,7 +379,7 @@ export class Sim {
   /** Somebody stops a run in Cloudflare's dashboard: it is a no, and the run tells nobody. */
   stop(id: string) {
     const run = this.runs.get(id)!;
-    if (run.params.queue) this.#checked(run.params.revision, "it did not pass");
+    if (run.params.queue) this.#checked(run.params.revision, "it did not pass"); else if (run.params.ref === main) this.#mains(run.params.revision, "it did not pass");
     run.said = true; run.status = "terminated";
   }
   /** The alarm of the queue's Object. */

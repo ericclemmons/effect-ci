@@ -5,6 +5,7 @@
 //
 // Going back must ship again (../shipping). So a step that may ship something goes by the order too, and so does what comes after it: one that is
 // given a secret, and on main any step that the queue didn't check first. No branch ever takes the pass of such a step from another one.
+// Where main has no queue (../landing), a step counts as checked first when that very command passed on some branch, on any content.
 //
 // Not in here: how the host finds out what a check read, the words that say why it ran, builds and deploys, how long anything takes.
 // Accepted: whoever can push to a branch can also make up a pass there, and it counts for every branch, and for main.
@@ -19,6 +20,7 @@ type Then =
 /** Where the other commit is, for each table below. */
 export const columns = {
   whatChanged: ["Ada pushes again to her branch", "Bob pushes to his own branch", "her branch lands", "Bob starts a branch from main", "the next change lands on main"],
+  withoutAQueue: ["her commit lands as it is", "her branch lands as a new commit", "the next change lands on main"],
   whatItIs: ["Ada pushes again to her branch", "Bob pushes to his own branch", "her commit lands as it is", "her branch lands as a new commit", "Bob starts a branch from main", "the next change lands on main"],
 } as const;
 
@@ -59,6 +61,15 @@ export const whatItIs = {
   "it didn't pass":                                  ["runs",   "runs",   "runs",       "runs",       "runs",   "runs"],
 } satisfies Record<string, Special>;
 
+/** The same without a queue: a change lands before main's own run checks it, and that run takes what the branch passed. */
+export const withoutAQueue = {
+  "nothing":                                         ["reused", "reused",     "reused"],
+  "it is given a secret":                            ["runs",   "runs",       "reused"],
+  "it comes after a step that is given a secret":    ["runs",   "runs",       "reused"],     // never by a branch's pass
+  "it comes after a deploy, which only main runs":   ["runs",   "runs",       "reused"],
+  "it didn't pass":                                  ["runs",   "runs",       "runs"],
+} satisfies Record<string, readonly [Then, Then, Then]>;
+
 // ── Whose pass counts? One thing after the other ────────────────────────────
 
 /** v1, v2 and v3 are what app.txt says. The README is a file the check never reads. */
@@ -69,6 +80,41 @@ type Happens =
   | `Ada queues ${Files}, and it never lands`
   | `somebody runs ${Files} by hand on ${"main" | "Ada's branch"}${"" | ", and it fails"}`;
 export type Story = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, Then]> };
+
+/** Main has no queue: `lands` is before its check. */
+export const storiesWithoutAQueue: ReadonlyArray<Story> = [
+  { name: "Without a queue, what passed on a branch isn't run again when it lands", happens: [
+    ["Ada pushes v2", "runs"],
+    ["Ada lands v2", "reused"],
+    ["Bob pushes v2 with a new README", "reused"],
+  ] },
+  { name: "Without a queue, a red commit is on main, and counts as passed for nobody", happens: [
+    ["Ada lands v2, and it fails", "runs"],
+    ["Bob pushes v2", "runs"],
+  ] },
+  { name: "… not for the next commit on main either", happens: [
+    ["Ada lands v2, and it fails", "runs"],
+    ["Bob lands v2 with a new README", "runs"],
+  ] },
+  { name: "… also when the same files passed on a branch before", happens: [
+    ["Ada pushes v2", "runs"],
+    ["somebody runs v2 by hand on main, and it fails", "runs"],
+    ["Bob pushes v2", "runs"],
+    ["Ada lands v2 with a new README", "reused, in a run"],
+  ] },
+  { name: "Without a queue, changed and changed back: what only main ever ran may have shipped, so it runs again", happens: [
+    ["Ada lands v1", "runs"],
+    ["Ada lands v2", "runs"],
+    ["Ada lands v1", "runs"],
+  ] },
+  { name: "… and what a branch checked is a check, so its pass counts again", happens: [
+    ["Ada pushes v1", "runs"],
+    ["Ada lands v1", "reused"],
+    ["Ada pushes v2", "runs"],
+    ["Ada lands v2", "reused"],
+    ["Ada lands v1", "reused"],
+  ] },
+];
 
 export const stories: ReadonlyArray<Story> = [
   { name: "What passed on a branch isn't run again when it lands, nor by whoever starts from there", happens: [
@@ -271,6 +317,7 @@ export const atWork: ReadonlyArray<AtWork> = [
 
 export const whoseWord: Readonly<Record<string, ReadonlyArray<string>>> = {
   "the queue's run of a commit": ["main's run of that commit, once it landed"],
+  "staging's queue's run of a commit": [],   // staging may ask for less than main
   "the queue's run of another commit, changed to name this one": [],
   "a run of a branch": [],
   "main's own run": [],

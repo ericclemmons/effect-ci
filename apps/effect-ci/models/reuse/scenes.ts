@@ -10,6 +10,7 @@ const id = { answers: { "its commit": "", "nothing more": "" } }, secret = { fir
 const token = (value: string) => ({ EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value, hosts: ["api.example.com"] }) });
 /** What the words of the tables mean: what the check is, what the other commit has, and what is different on the host by then. */
 const words: Record<string, readonly [check: Options, other?: Files, host?: object]> = {
+  "nothing": [{}],
   "nothing, it is an empty commit": [{}],
   "a file the check didn't read": [{}, { "README.md": "2" }],
   "nothing, but a month went by": [{}],
@@ -40,6 +41,7 @@ const world = (options: Options) => {
   /** The queue checks it, on top of what main is by now, and once it landed main's own run does. */
   const lands = async (revision: string, pushedAs?: string) => {
     if (pushedAs) await rebased(at.index, "app", pushedAs, revision);
+    if (options.queue === false) { const made = await at.land(revision, true); return did(made ? await at.execute(made) : "answered"); }
     const queued = await at.queue(revision), run = at.created.filter(({ params }) => params.revision === revision).at(-1);
     if (run && at.status.get(run.id) === "errored") return did(queued);
     const made = await at.land(revision);
@@ -48,11 +50,15 @@ const world = (options: Options) => {
   return { ...at, did, lands, pushes: async (who: string, revision: string) => did(await at.branch(revision, who)) };
 };
 
+type Places = ReadonlyArray<readonly ["branch" | "main", "same branch" | "other branch" | "as it is" | "main" | "new branch"]>;
+const places = (as: ReadonlyArray<"as it is">): Places => [["branch", "same branch"], ["branch", "other branch"], ...as.map(as => ["branch", as] as const), ["branch", "main"], ["main", "new branch"], ["main", "main"]];
+/** `withoutAQueue`: only the places on main. */
+export const onMainAlone = (row: string, early: boolean) => everywhere(row, early, [], { queue: false }, [["branch", "as it is"], ["branch", "main"], ["main", "main"]]);
 /** A row of a table: what the check does in each of its places. `as`: also when the very same commit lands. */
-export const everywhere = async (row: string, early: boolean, as: ReadonlyArray<"as it is"> = []) => {
+export const everywhere = async (row: string, early: boolean, as: ReadonlyArray<"as it is"> = [], more: Options = {}, where = places(as)) => {
   const [options, other = {}, by] = words[row]!, answers: string[] = [], now = Date.now, own = options.image ? { Dockerfile: "node:24" } : {};
-  for (const [before, after] of [["branch", "same branch"], ["branch", "other branch"], ...as.map(as => ["branch", as] as const), ["branch", "main"], ["main", "new branch"], ["main", "main"]] as const) {
-    const { commit, pushes, lands, hold, environment } = world({ ...options, early }), first = commit(own), then = after === "as it is" ? first : commit({ ...own, ...other });
+  for (const [before, after] of where) {
+    const { commit, pushes, lands, hold, environment } = world({ ...options, ...more, early }), first = commit(own), then = after === "as it is" ? first : commit({ ...own, ...other });
     await lands(commit({ ...own, "app.txt": "v0" }));
     if (row === "it didn't pass") hold(first, "test").release(true);
     await (before === "branch" ? pushes("ada", first) : lands(first));
@@ -64,9 +70,9 @@ export const everywhere = async (row: string, early: boolean, as: ReadonlyArray<
   return answers;
 };
 
-export const played = async ({ happens: story }: Story, early: boolean) => {
+export const played = async ({ happens: story }: Story, early: boolean, queued = true) => {
   const images = story.some(([what]) => what.includes("image")), node = (version: number) => images ? { Dockerfile: `node:${version}` } : {};
-  const { commit, pushes, lands, queue, byHand, hold, did } = world({ early, ...(images ? { image: true } : {}) }), told: Array<readonly [string, string]> = [], last = new Map<string, string>();
+  const { commit, pushes, lands, queue, byHand, hold, did } = world({ early, queue: queued, ...(images ? { image: true } : {}) }), told: Array<readonly [string, string]> = [], last = new Map<string, string>();
   await lands(commit({ ...node(24), "app.txt": "v0" }));
   for (const [what] of story) {
     const [, version] = /(v\d)/.exec(what)!, who = what.split(" ")[0]!.toLowerCase();
@@ -130,9 +136,9 @@ const key = { EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519
 export const believed = async (writer: string) => {
   const [one, other] = ["1".repeat(40), "2".repeat(40)], remote = (more: object) => ({ trigger: "remote", repository: url, revision: one, ...more });
   const queued = (revision: string) => remote({ revision, ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } });
-  const writers: Record<string, object> = { "the queue's run of a commit": queued(one), "the queue's run of another commit, changed to name this one": queued(other),
+  const writers: Record<string, object> = { "staging's queue's run of a commit": remote({ ref: `refs/effect-ci/queue/staging/${one}`, queue: { base: "staging" } }), "the queue's run of a commit": queued(one), "the queue's run of another commit, changed to name this one": queued(other),
     "a run of a branch": remote({ ref: "refs/heads/ada" }), "main's own run": remote({ ref: main }), "a run by hand": remote({ ref: main, force: true }) };
-  const readers: Record<string, readonly [object, landed?: true]> = { "main's run of that commit, once it landed": [remote({ ref: main }), true], "main's run of that commit, before it landed": [remote({ ref: main })],
+  const readers: Record<string, readonly [object, landed?: true]> = { "main's run of that commit, once it landed": [remote({ ref: main }), true], "staging's run of that commit, once it landed there": [remote({ ref: "refs/heads/staging" }), true], "main's run of that commit, before it landed": [remote({ ref: main })],
     "main's run of another commit": [remote({ ref: main, revision: other }), true], "the queue's run of that commit": [queued(one)], "the queue's run of another commit": [queued(other)], "a branch's run of that commit": [remote({ ref: "refs/heads/bob" }), true] };
   const kept: Array<{ claim: { subject: object } }> = [];
   const exports = { Host: { getByName: () => ({ add: async (_repo: string, _key: string, receipt: typeof kept[number]) => { kept.push(receipt); }, forRepository: async () => kept }) } };

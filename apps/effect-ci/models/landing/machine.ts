@@ -1,4 +1,5 @@
 // The simplest machine that keeps the rules: one change at a time, in the order they came. Agents own this file.
+// It has a queue. Without one there is nothing to decide but whether a change fits: only orders.ts and scenes.ts play that, on the host's code.
 // The host's own code is cleverer: it checks eight at once, each on top of the ones ahead. orders.ts holds it to the same rules.
 import * as Domain from "@alchemy.run/domain";
 import * as Effect from "effect/Effect";
@@ -39,7 +40,9 @@ export class Candidate extends Domain.Aggregate("Candidate", {
     Ship: (candidate) => (candidate.landed && candidate.timesShipped === 0 ? [new Shipped()] : []),
   },
   evolve: Words.candidateAfter, invariants: {
-    "What lands has passed, on top of exactly what main was": (state) => Rules.candidate["What lands has passed, on top of exactly what main was"](state as never),
+    "What lands is on top of exactly what main was": (state) => Rules.candidate["What lands is on top of exactly what main was"](state as never),
+    "Only what passed ships": (state) => Rules.candidate["Only what passed ships"](state as never),
+    "What lands has passed, on top of exactly what main was": (state) => Rules.withAQueue["What lands has passed, on top of exactly what main was"]({ candidate: state } as never),
     "Only what landed ships, and only once": (state) => Rules.candidate["Only what landed ships, and only once"](state as never),
   },
 }) {}
@@ -104,19 +107,19 @@ const all = (everything: { readonly Change: ReadonlyArray<{ readonly id: string;
 export class Model extends Domain.Model("Model", {
   aggregates: [Change, Candidate, Main, Line], decisions: [Pushing, Deciding], policies: [SomebodysTurn, CheckTheNext, ShipWhatLanded],
   relations: {
-    "Main is only ever at a commit that passed": Domain.Relation({ over: { main: Main, candidate: Candidate }, holds: ({ main, candidate }) => Rules.together["Main is only ever at a commit that passed"]({ main: plain(main), candidate: plain(candidate) } as never) }),
+    "Main is only ever at a commit that passed": Domain.Relation({ over: { main: Main, candidate: Candidate }, holds: ({ main, candidate }) => Rules.withAQueue["Main is only ever at a commit that passed"]({ main: plain(main), candidate: plain(candidate) } as never) }),
     "People hear what really became of it": Domain.Relation({ over: { change: Change, candidate: Candidate }, holds: ({ change, candidate }) => Rules.together["People hear what really became of it"]({ change: plain(change), candidate: plain(candidate) } as never) }),
     "Whoever is refused hears about their own change": Domain.Relation({ over: { change: Change, candidate: Candidate }, holds: ({ change, candidate }) => Rules.together["Whoever is refused hears about their own change"]({ change: plain(change), candidate: plain(candidate) } as never) }),
     "Nobody is refused because of a change that did not land": Domain.Relation({ over: { change: Change, below: Candidate }, holds: ({ change, below }) => Rules.together["Nobody is refused because of a change that did not land"]({ change: plain(change), below: plain(below) } as never) }),
     "Changes land in the order they came": Domain.Relation({ over: { first: Change, later: Change }, holds: ({ first, later }) => Rules.together["Changes land in the order they came"]({ first: plain(first), later: plain(later) } as never) }),
   },
   eventually: {
-    "What landed has shipped": (everything) => Rules.inTheEnd["What landed has shipped"](all(everything as never)),
+    "What landed and passed has shipped": (everything) => Rules.inTheEnd["What landed and passed has shipped"](all(everything as never)),
     "Whoever pushed has heard, unless they wait for checks that still run": (everything) => Rules.inTheEnd["Whoever pushed has heard, unless they wait for checks that still run"](all(everything as never)),
   },
   sometimes: {
     "A change lands": (everything) => Rules.canHappen["A change lands"](all(everything as never)),
-    "A change is refused because it did not pass": (everything) => Rules.canHappen["A change is refused because it did not pass"](all(everything as never)),
+    "With a queue, a change is refused because it did not pass": (everything) => Rules.canHappen["With a queue, a change is refused because it did not pass"](all(everything as never)),
     "A change is refused because it conflicts with main": (everything) => Rules.canHappen["A change is refused because it conflicts with main"](all(everything as never)),
   },
 }) {}
