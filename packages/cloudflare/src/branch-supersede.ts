@@ -1046,11 +1046,12 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 }
 
 type Landings = Awaited<ReturnType<NonNullable<SupersedeOptions["landings"]>>>
-/** The last answer on this content among the candidates that landed, newest first. The newest is asked alone: mostly it has it. */
-const foundLanded = async (options: SupersedeOptions, check: AskedCheck, landings: Landings, ranThere = false): Promise<CheckAttempt | undefined> => {
+/** The last answer on this content among the candidates that landed, newest first. The newest is asked alone: mostly it has it.
+ * `failed`: where it failed elsewhere, which may be since. */
+const foundLanded = async (options: SupersedeOptions, check: AskedCheck, landings: Landings, ranThere = false, failed: ReadonlyArray<CheckAttempt> = []): Promise<CheckAttempt | undefined> => {
   const answers = async (some: Landings) => (await Promise.all(some.map(({ coordinator }) => coordinator.latest(checkKey(options, check), check.run))))
     .filter(attempt => attempt !== undefined && (attempt.state === "passed" || attempt.state === "failed") && !attempt.abandoned && !(ranThere && attempt.reused)) as ReadonlyArray<CheckAttempt>
-  return await foundBefore(options, check, await answers(landings.slice(0, 1))) ?? await foundBefore(options, check, await answers(landings.slice(1)))
+  return await foundBefore(options, check, [...failed, ...await answers(landings.slice(0, 1))]) ?? await foundBefore(options, check, [...failed, ...await answers(landings.slice(1))])
 }
 const takeLanded = (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt | undefined) => proven?.state === "passed" && proven.result
   ? adopt(options, check, proven, proven.result, ({ why }) => `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: ${why}, reused`, true) : undefined
@@ -1101,8 +1102,10 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
   if (await byContent(options, check)) {
     const newer = await landedSince(options, check), older = (await options.mainLandings?.() ?? []).filter(({ commit }) => !newer.some(landing => landing.commit === commit))
     const pushRun = ({ run, commit, variables }: CheckAttempt) => !Object.values(variables ?? {}).some(({ secret }) => secret) && options.mainRun!(ownRun(run), commit)
-    return takeLanded(options, check, newer.length ? await foundLanded(options, check, newer, await options.fallback.ran(checkStep(check))) : undefined
-      ) ?? takeLanded(options, check, await foundBefore(options, check, await options.fallback.answers(checkKey(options, check), check.run), pushRun) ?? await foundLanded(options, check, older))
+    const [here, main] = await Promise.all([options.coordinator, options.fallback].map(from => from.answers(checkKey(options, check), check.run)))
+    const failed = (answers: ReadonlyArray<CheckAttempt>) => answers.filter(({ state }) => state !== "passed")
+    return takeLanded(options, check, newer.length ? await foundLanded(options, check, newer, await options.fallback.ran(checkStep(check)), failed(here!)) : undefined
+      ) ?? takeLanded(options, check, await foundBefore(options, check, [...failed(here!), ...main!], pushRun) ?? await foundLanded(options, check, older, false, [...failed(here!), ...failed(main!)]))
   }
   const landings = await landedSince(options, check), own = landings.length > 0 && await options.fallback.ran(checkStep(check))
   for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check)) && !(own && (await coordinator.latest(checkKey(options, check), check.run))?.reused))
