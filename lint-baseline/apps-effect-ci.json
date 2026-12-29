@@ -79,18 +79,6 @@
   "no-throw": 10,
   "no-try": 1
  },
- "apps/effect-ci/models/approval.tla.ts": {
-  "typescript(TS2454)": 2
- },
- "apps/effect-ci/models/queue.tla.ts": {
-  "typescript(TS2454)": 9
- },
- "apps/effect-ci/models/receipts.tla.ts": {
-  "typescript(TS2339)": 2
- },
- "apps/effect-ci/models/supersede.tla.ts": {
-  "typescript(TS2454)": 13
- },
  "apps/effect-ci/repo-browser/src/checks.tsx": {
   "async-function": 2,
   "global-fetch": 1,

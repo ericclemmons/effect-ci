@@ -4,5 +4,8 @@
     "resolveJsonModule": true,
     "types": ["@cloudflare/workers-types", "node"]
   },
-  "include": ["src/**/*.ts", "scripts/**/*.ts", "*.ts"]
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "*.ts"],
+  // These play the CLI's own code too, which isn't written for a Worker's types. scripts/lint.ts checks them.
+  "exclude": ["src/access-domain.test.ts", "src/approvals-domain.test.ts", "src/ownership-domain.test.ts", "src/host-access.test.ts",
+    "src/host-project.test.ts", "src/host-refusals.test.ts", "src/host-state-store.test.ts", "src/host-updates.test.ts"]
 }

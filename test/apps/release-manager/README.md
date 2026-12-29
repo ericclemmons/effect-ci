@@ -180,11 +180,6 @@ push-to-Slack/human-reviewed rollout. Native timestamps give queue 3559 ms,
 execution 940 ms and total 4499 ms (one orchestration sample, not a benchmark).
 
 ```sh
-# Reads the two retained histories, version identity and public preview only:
-LIVE_DEMO_CANDIDATE_RECOVERY=1 CF_BIN=cf node --test apps/effect-ci/src/live-demo-candidate-recovery.test.ts
-```
-
-```sh
 # From the repository root:
 pnpm install --frozen-lockfile
 node --test test/apps/release-manager/src/*.test.ts packages/cloudflare/src/demo-candidate.test.ts

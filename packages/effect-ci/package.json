@@ -85,7 +85,7 @@
     "build": "node build.ts",
     "check": "tsc --noEmit && node build.ts && node --test package.test.ts",
     "prepack": "node build.ts",
-    "test:setup": "SETUP_CODE=\"$PWD/dist/host-setup.js\" node --test ../../apps/effect-ci/src/host-ownership.test.ts ../../apps/effect-ci/src/host-project.test.ts ../../apps/effect-ci/src/host-proof.test.ts ../../apps/effect-ci/src/host-record.test.ts ../../apps/effect-ci/src/host-state-store.test.ts ../../apps/effect-ci/src/host-stopped.test.ts ../../apps/effect-ci/src/host-teardown.test.ts ../../apps/effect-ci/src/host-teardown-apps.test.ts ../../apps/effect-ci/src/host-updates.test.ts ../../apps/effect-ci/src/kept-settings.test.ts"
+    "test:setup": "SETUP_CODE=\"$PWD/dist/host-setup.js\" node --test ../../apps/effect-ci/src/ownership-domain.test.ts ../../apps/effect-ci/src/host-refusals.test.ts ../../apps/effect-ci/src/host-project.test.ts ../../apps/effect-ci/src/host-state-store.test.ts ../../apps/effect-ci/src/host-updates.test.ts ../../apps/effect-ci/src/kept-settings.test.ts"
   },
   "dependencies": {
     "@babel/parser": "8.0.7",

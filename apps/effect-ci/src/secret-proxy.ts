@@ -23,8 +23,9 @@ const inQuery = (value: string) => /^(?:[\w.~!$'()*,;:@/?-]|%[0-9A-Fa-f]{2})*$/.
 
 /** `value` and the other ways an address or an answer may write it, longest first. */
 export const writtenForms = (value: string): ReadonlyArray<string> => {
-  const encoded = [inPath(value), inQuery(value), encodeURIComponent(value)];
-  return [...new Set([value, ...encoded, ...encoded.map(text => text.replace(/%[0-9A-F]{2}/g, code => code.toLowerCase()))])].sort((a, b) => b.length - a.length);
+  const encoded = [inPath(value), inQuery(value), encodeURIComponent(value)], once = [...encoded, ...encoded.map(text => text.replace(/%[0-9A-F]{2}/g, code => code.toLowerCase()))];
+  // And encoded again: a redirect often has the whole address it was asked in its own (`?return_to=`).
+  return [...new Set([value, ...once, ...once.map(encodeURIComponent)])].sort((a, b) => b.length - a.length);
 };
 
 const basicText = (credentials: string): string | undefined => {

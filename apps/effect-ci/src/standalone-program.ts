@@ -44,25 +44,20 @@ interface WorkspaceApprovalRequest {
   readonly key: string;
 }
 
-/** A step the approver approved, and the request they were shown. */
+/** A request the approver approved, and the step that asked it. */
 export interface HostApproval { readonly stepId: string; readonly key: string }
 
-/** The rerun's variables: each approved step, bound to the request its approver saw. */
+/** The rerun's variables: each approved step, bound to the requests its approver saw. */
 export const approvalVariables = (approved: ReadonlyArray<HostApproval>): ReadonlyArray<string> =>
-  approved.flatMap(({ stepId, key }) => [`${CIInternal.approvalEnvironmentName(stepId)}=true`,
-    `${CIInternal.approvedRequestEnvironmentName(stepId)}=${key}`]);
+  [...new Set(approved.map(({ stepId }) => stepId))].flatMap(step => [`${CIInternal.approvalEnvironmentName(step)}=true`,
+    `${CIInternal.approvedRequestEnvironmentName(step)}=${approved.filter(({ stepId }) => stepId === step).map(({ key }) => key).join(",")}`]);
 
-/** A request the rerun reported after `approved`: a new one to ask, or the end of the run. A step
- * asked again with another request (its upstream ran again and changed what it asks) is asked
- * again: the approver never saw that one. The same request again means the CLI can't use the
- * decision, so the run fails rather than loop. */
-export const nextApproval = (approved: ReadonlyArray<HostApproval>, request: Pick<WorkspaceApprovalRequest, "stepId" | "key">,
-  limit = maxApprovals): ReadonlyArray<HostApproval> | undefined => {
-  if (approved.length >= limit) return undefined;
-  const earlier = approved.find(entry => entry.stepId === request.stepId);
-  if (earlier?.key === request.key) return undefined;
-  return [...approved.filter(entry => entry !== earlier), { stepId: request.stepId, key: request.key }];
-};
+/** A request the rerun reported after `approved`: a new one to ask, or the end of the run. A step may ask
+ * another request: its next question, or its upstream ran again and changed what it asks. The approver never saw that one,
+ * so it is asked. The same request again means the CLI can't use the decision, so the run fails rather than loop. */
+export const nextApproval = (approved: ReadonlyArray<HostApproval>, { stepId, key }: Pick<WorkspaceApprovalRequest, "stepId" | "key">,
+  limit = maxApprovals): ReadonlyArray<HostApproval> | undefined =>
+  approved.length >= limit || approved.some(entry => entry.stepId === stepId && entry.key === key) ? undefined : [...approved, { stepId, key }];
 
 /** The request the workspace CLI reported on stderr, with its key; anything else is no request. */
 export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequest | undefined => {

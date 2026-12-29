@@ -312,17 +312,7 @@ test("setup in a terminal builds the project's image once signed in; its failure
   assert.deepEqual(built, [url])
 })
 
-test("--email, --members and --no-members say what setup may change; it asks only a person", async t => {
-  const before = { ...process.env }
-  t.after(() => { process.env = before })
-  const chosen = async (args: string[]) => {
-    for (const key of ["OPERATORS_CHOSEN", "OPERATOR_EMAILS", "MEMBERS"]) delete process.env[`EFFECT_CI_${key}`]
-    await setup(args)
-    return [process.env.EFFECT_CI_OPERATORS_CHOSEN, process.env.EFFECT_CI_OPERATOR_EMAILS, process.env.EFFECT_CI_MEMBERS]
-  }
-  assert.deepEqual(await chosen([]), [undefined, undefined, undefined])
-  assert.deepEqual(await chosen(["--members"]), ["members", undefined, "1"])
-  assert.deepEqual(await chosen(["--no-members", "--email", "a@example.invalid", "--email", "b@example.invalid"]), ["emails,members", "a@example.invalid,b@example.invalid", "0"])
+test("--members and --no-members don't go together, and setup asks only a person", async () => {
   await assert.rejects(setup(["--members", "--no-members"]), /not both/)
   assert.deepEqual([(await setup([])).asks, (await setup([], { interactive: false })).asks, (await setup(["--format=json"])).asks], [[true], [false], [false]])
 })

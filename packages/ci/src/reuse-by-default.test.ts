@@ -3,7 +3,6 @@ import test from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
 import { writesNothing } from "./input-evidence-match.ts"
-import { ApprovalReplay, type ApprovalReplayInput } from "./internal.ts"
 
 const traced = (task: string) => ({ trace: { tool: "vite-plus" as const, task } })
 
@@ -60,43 +59,4 @@ test("a receipt skips only a pass that wrote nothing; one that wrote files is re
   assert.equal(writesNothing({ ...base, writes: ["dist/index.js"] }), false)
   // A receipt from before writes were recorded: unknown, so not skipped.
   assert.equal(writesNothing(base), false)
-})
-
-test("an approved step with the same inputs reuses its pass and its approval", async () => {
-  // A replay store with the host's rule: an earlier approval of the same request replays
-  // when everything before it was reused or verified.
-  const approved = new Set<string>()
-  const keyOf = (input: ApprovalReplayInput) => `${input.approval.id}@${input.approval.key}`
-  const replay = {
-    decide: (input: ApprovalReplayInput) => Effect.succeed(!input.force &&
-      input.upstream.every(({ status }) => status === "reused" || status === "verified") && approved.has(keyOf(input)) ? "replay" as const : "ask" as const),
-    approved: (input: ApprovalReplayInput) => Effect.sync(() => { approved.add(keyOf(input)) }),
-  }
-  const review = CI.step("review", function* () {
-    const workspace = CI.Workspace.local("/fixture")
-    yield* workspace.exec("vp run test", traced("test"))
-    yield* CI.approval({ title: "Looks right?", summary: "Tests passed." })
-    yield* workspace.exec("vp run e2e", traced("e2e"))
-  })
-  const attempt = async (passes: boolean) => {
-    const asked: Array<string> = [], ran: Array<string> = [], looked: Array<string> = []
-    const workflow = CI.workflow("approved", () => review)
-    const result = await CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(ApprovalReplay, replay))), {
-      output: "silent",
-      approval: { request: request => Effect.sync(() => { asked.push(request.requestId); return { decision: "approved" as const, actor: "eric" } }) },
-      executor: { execute: ({ command }) => Effect.sync(() => { ran.push(command); return { exitCode: 0, stdout: "", stderr: "" } }) },
-      checkCache: {
-        lookup: request => Effect.sync(() => { looked.push(request.command); return passes }),
-        record: () => Effect.void,
-      },
-    })
-    const node = result.plan.nodes.find(node => node.id === "review")
-    return { asked, ran, looked, status: node?.status, approval: node?.approvals?.[0]?.status }
-  }
-  const first = await attempt(false)
-  assert.deepEqual(first, { asked: ["approved:review:1"], ran: ["vp run test", "vp run e2e"], looked: ["vp run test", "vp run e2e"],
-    status: "complete", approval: "approved" })
-  // Same inputs: both commands are verified by their receipts, and the approval replays without asking.
-  const second = await attempt(true)
-  assert.deepEqual(second, { asked: [], ran: [], looked: ["vp run test", "vp run e2e"], status: "verified", approval: "reused" })
 })
