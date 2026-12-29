@@ -103,8 +103,8 @@ export const meanwhile = async ({ happens, firstTime }: AtWork, early: boolean) 
       let other: string | undefined;
       void waits.then(() => { other = [...pushed].filter(([, each]) => each !== one && each.said.has("runs") && !each.ends).map(([name]) => name).at(-1); one.said.add(`waits for ${other}`); });
       const done = lands ? land(one.revision).then(made => execute(made!)) : who === "Bob" ? branch(one.revision, "bob")
-        : startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/ada", one.revision, older || early && !heard ? answered : undefined, older ? pushed.get(older)!.revision : undefined).then(() => execute(created.at(-1)!));
-      void done.then(ran => { if (!Array.isArray(ran) || !ran.includes("test")) one.said.add("takes its pass"); });
+        : startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/ada", one.revision, older || early && !heard ? answered : undefined, older ? pushed.get(older)!.revision : undefined).then(async () => created.length > at ? await execute(created[at]!) : "answered");
+      void done.then(ran => { if (!Array.isArray(ran) || !ran.includes("test")) one.said.add([...one.said].some(said => said.startsWith("waits")) ? "takes its pass" : "reused"); });
       await still();
       one.run = created[at]?.id;
     } else if (what.startsWith("somebody stops")) {

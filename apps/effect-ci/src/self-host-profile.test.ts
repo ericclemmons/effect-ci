@@ -970,7 +970,7 @@ test("a project's checks are the steps its workflow asks for itself; ordering, s
   const workflow = function* () { yield* CI.all([lint, test]); yield* deploy; yield* CI.optional(e2e); };
   const deploys = { target: "deploy", id: "deploy", stepId: "deploy", after: ["lint", "unit tests"], secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"], followed: true };
   const tests = [{ target: "lint", id: "lint", stepId: "lint", after: [], secrets: [], followed: true }, { target: "test", id: "unit tests", stepId: "unit tests", after: [], secrets: [], followed: true }];
-  const last = { target: "e2e", id: "e2e", stepId: "e2e", after: ["deploy"], recovers: "own", secrets: ["NPM_TOKEN"] };
+  const last = { target: "e2e", id: "e2e", stepId: "e2e", after: ["deploy"], afterSecrets: true, recovers: "own", secrets: ["NPM_TOKEN"] };
   // What a step needs counts for its secrets too: one `effect-ci run deploy` runs build on its way.
   // A check that isn't exported runs by its id.
   assert.deepEqual(await checksOf(workflow, { lint, test, deploy }), [...tests, deploys, { ...last, byId: true, loaded: true }]);

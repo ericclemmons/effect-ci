@@ -71,23 +71,18 @@ export const runsAgain = async (what: keyof typeof whatRunsAgain): Promise<Reado
   const run = async (by: string, app: string, readme?: string) => { w.commit(by, app, readme); await w.lands(by); return w.mainRuns(by); };
   if (what.includes("since the last deploy started")) outside.secretChangedTo = "two";
   if (what.includes("last deploy failed")) outside.held.add("Ada deploy");
-  if (what.includes("at work at once")) outside.held.add("Ada check").add("Bob check");
   const first = run("Ada", "v1");
   await w.still();
   if (what.includes("last deploy failed")) w.end("Ada deploy", "fails");
-  if (what.includes("at work at once")) {
-    void run("Bob", "v2");
-    for (const by of ["Ada", "Bob"]) { await w.still(); w.end(`${by} check`); }
-    await w.still();
-  }
   await first;
   if (what.includes("again by hand")) await byHand(w, "Ada");
+  if (what.includes("Bob changed")) await run("Bob", "v2");
   if (what.includes("an older commit")) { await run("Bob", "v2"); await byHand(w, "Ada"); }
   if (what.includes("secret")) { outside.secret = "two"; outside.secretChangedTo = undefined; }
   if (what.includes("account")) outside.account = "f".repeat(32);
   w.happened.length = 0;
   await (what === "nothing, but somebody starts it by hand" ? byHand(w, "Ada")
-    : run("Cid", what.includes("every step reads") ? "v3" : /at once|older/.test(what) ? "v2" : "v1", what.includes("no step reads") ? "2" : ""));
+    : run("Cid", what.includes("every step reads") ? "v3" : what.includes("older") ? "v2" : "v1", what.includes("no step reads") ? "2" : ""));
   return w.happened.flatMap(line => line.match(/^\w+ (\w+) starts$/)?.[1] ?? []);
 };
 

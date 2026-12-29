@@ -76,18 +76,19 @@ export const host = ({ always = false, names = [], asks = false, trace = {}, ear
       const files = commits.get(supersede.commit)!, plan = stepId === "project workflow", reads = [`${root}/${plan ? ".agents/ci.ts" : stepId === "smoke" || stepId === "lint" && two === "smoke.txt" ? "smoke.txt" : "app.txt"}`];
       const asking = (asks === "test" ? stepId === "test" : asks && stepId === "ship") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : stepId === "smoke" && files["smoke.txt"] === "red" ? CIInternal.checkExit.own : 0;
       const { listeners } = options.coordinator as unknown as { readonly listeners: Set<(event: BranchEvent) => void> };
+      let ended = exitCode;
       return runSuperseded({ ...options, subscribe: async listener => { listeners.add(listener); return async () => { listeners.delete(listener); }; } }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
         execute: async () => {
           const hold = asking ? undefined : holds.get(`${stepId} ${supersede.commit}`);
           if (hold) { hold.reached(); if (!asking && !plan) ran.push(stepId); }
-          if (await hold?.until) return { exitCode: CIInternal.checkExit.own, stdout: "", stderr: "" };
+          if (await hold?.until) return { exitCode: ended = CIInternal.checkExit.own, stdout: "", stderr: "" };
           if (plan) return { exitCode: 0, stdout: "", stderr: `planned ${createHash("sha256").update(planned(skipped)).digest("hex")}\n` };
           if (!asking && !hold) ran.push(stepId);
           if (stepId === "ship" && !asking) live.push(files["app.txt"]!);
           if (stepId === "smoke" && exitCode) live.push(live.at(-2)!);
           return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` : "" };
         },
-        readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(stepId === "test" ? names : []) : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads, readDirs: [], writes: [], ...(stepId === "test" ? { ...trace, reads: [...reads, ...(trace.reads ?? []).map(path => `${root}/${path}`)], readDirs: (trace.readDirs ?? []).map(path => `${root}${path}`) } : {}) }) });
+        readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(stepId === "test" ? names : []) : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: ended, incomplete: null, followed: true, reads, readDirs: [], writes: [], ...(stepId === "test" ? { ...trace, reads: [...reads, ...(trace.reads ?? []).map(path => `${root}/${path}`)], readDirs: (trace.readDirs ?? []).map(path => `${root}${path}`) } : {}) }) });
     } });
   const answered: Answered = Object.assign((...asked: Parameters<Answered>) => answering(platform())(...asked), { started: answering(platform()).started! });
   const atPush = early ? answered : undefined;

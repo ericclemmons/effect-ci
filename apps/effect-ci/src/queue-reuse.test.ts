@@ -229,12 +229,13 @@ test("after an update, a check says what changed since its newest pass, wherever
 });
 
 test("a check that lists a folder names the file that came or went in it, and the folder when there are many", async () => {
-  const { commit, push, said } = landing(), first = { "app.txt": "1", "src/App.tsx": "1", "src/lib/a.ts": "1" }, options = { lists: ["src"], secrets: [] };
+  const { commit, push, said } = landing(), first = { "app.txt": "1", "src/App.tsx": "1", "src/lib/a.ts": "1" }, old = { ...first, "src/old.ts": "1" }, options = { lists: ["src"], secrets: [] };
   const ran = async (files: Readonly<Record<string, string>>) => { await push("feature", commit(files), options); return said()["check-a"]; };
-  await ran(first);
+  await ran(old);
   // The file deeper down is new as well, and no news to the listing.
-  assert.deepEqual(await ran({ ...first, "src/bad.ts": "1", "src/lib/b.ts": "1" }), { reason: "inputs-changed", files: ["src/bad.ts"], is: "new" });
-  assert.deepEqual(await ran(first), { reason: "inputs-changed", files: ["src/bad.ts"], is: "gone" });
+  assert.deepEqual(await ran({ ...old, "src/bad.ts": "1", "src/lib/b.ts": "1" }), { reason: "inputs-changed", files: ["src/bad.ts"], is: "new" });
+  assert.deepEqual(await ran({ ...first, "src/bad.ts": "1" }), { reason: "inputs-changed", files: ["src/old.ts"], is: "gone" });
+  await ran(first);
   assert.deepEqual(await ran({ ...first, "src/new/x.ts": "1" }), { reason: "inputs-changed", files: ["src/new/x.ts"], is: "new" });
   assert.deepEqual(await ran({ ...first, ...Object.fromEntries([1, 2, 3, 4].map(n => [`src/${n}.ts`, "1"])) }), { reason: "inputs-changed", files: ["src/"] });
 });
@@ -316,18 +317,18 @@ test("the queue takes a branch's pass only when what changed since is known, and
 });
 
 // `MergeQueue: test`, and main only deploys: `test` is never a check of main's own.
-test("a check that only the queue runs for main: its pass counts for a new branch, not with a secret, nor once main changed what it read", async () => {
+test("a check that only the queue runs for main: its pass counts for a new branch, not with a secret, whatever main changed since", async () => {
   const only = (id: string, secrets: ReadonlyArray<string> = []) => ({ plan: () => JSON.stringify({ plan: plannedSteps([{ id, target: id, dependencies: [], after: [], secrets }]) }) });
   for (const secrets of [[], ["TOKEN"]]) {
     const { commit, push, queue, land } = landing(), revision = commit(tree), checks = only("check-a", secrets);
     assert.deepEqual(await queue(revision, checks), ["check-a"]);
     await land(revision, only("deploy"));
     assert.deepEqual(await push("feature", commit(tree), checks), secrets.length ? ["check-a"] : []);
-    // What it read changed on main and back since, while no run had this check.
+    // What it read changed on main since, and back.
     const changed = commit({ ...tree, "app.txt": "2" });
     await queue(changed, only("deploy"));
     await land(changed, only("deploy"));
-    assert.deepEqual([await queue(commit(tree), checks), await push("other", commit(tree), checks)], [["check-a"], ["check-a"]]);
+    assert.deepEqual([await queue(commit(tree), checks), await push("other", commit(tree), checks)], secrets.length ? [["check-a"], ["check-a"]] : [[], []]);
   }
 });
 
@@ -350,7 +351,7 @@ test("a new branch goes by the newest result on main's line, main's own or the q
     assert.deepEqual(await push("empty", commit(app(4)), now), []);
     assert.deepEqual(await push("readme", commit(app(4, "9")), now), []);
     assert.deepEqual(await push("source", commit(app(5)), now), both);
-    assert.deepEqual(await push("older", commit(app(3)), now), both, "the same files as an older landing's: another ran since");
+    assert.deepEqual(await push("older", commit(app(3)), now), [], "the same files as an older landing's");
   });
   await t.test("the run behind a pass that the last landing only took over", async () => {
     const { commit, push } = await updated([app(2), app(2, "2")]);
@@ -380,16 +381,10 @@ test("a new branch goes by the newest result on main's line, main's own or the q
     landed.unshift(third);
     assert.deepEqual(await push("feature", commit(app(2, "9")), now), ["check-a"], "check-b passed on main");
   });
-  await t.test("not when main's newest result is another version's: the queue's is older, though this version's", async () => {
-    const { commit, push, queue, land } = await updated([app(2)]), next = commit(app(2, "2")), later: Options = { ...now, version: "1.2.5" };
-    await queue(next, { ...later, plan: () => JSON.stringify({ plan: plannedSteps([{ id: "deploy", target: "deploy", dependencies: [], after: [] }]) }) });
-    await land(next, { ...later, force: true, fails: "check-a" });
-    assert.deepEqual(await push("feature", commit(app(2, "9")), now), both);
-  });
-  await t.test("not when someone ran main's check by hand since: which is newer isn't certain", async () => {
+  await t.test("not what failed when someone ran main's checks by hand since", async () => {
     const { commit, push, byHand, commits } = await updated([app(2)]);
     await byHand("main", commits[0]!, { ...now, force: true, fails: "check-a" });
-    assert.deepEqual(await push("feature", commit(app(2, "9")), now), both);
+    assert.deepEqual(await push("feature", commit(app(2, "9")), now), ["check-a"]);
   });
   await t.test("not the queue's pass of another version", async () => {
     const { commit, push } = await updated([app(2)]);

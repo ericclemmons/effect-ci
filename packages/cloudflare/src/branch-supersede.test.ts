@@ -25,6 +25,9 @@ class EventedState extends BranchState {
     const attempt = patch.state && patch.state !== "running" ? await this.attempt(id) : undefined
     if (attempt) this.emit({ attempt })
   }
+  // A Durable Object lets no other call in between a read and the write that follows from it.
+  #logged = Promise.resolve()
+  override log(line: string) { return this.#logged = this.#logged.then(() => super.log(line)) }
   emit(event: BranchEvent) { for (const listener of [...this.listeners]) listener(event) }
   // The Containers' side of BranchCoordinator's watchers: `subscribe` below listens directly.
   async watch() {}
@@ -329,7 +332,7 @@ test("a check that read tens of thousands of files is reused, and each one still
     const trace = JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [...reads, looked].map(path => `${root}/${path}`), readDirs: [`${root}/packages`], writes: [] })
     await main.push(commit)
     const { exitCode, stderr } = await runSuperseded({ ...branch(main, "main"), changes: async (from, to) => Supersede.changesOf(from, to, from === to ? [] : changed) }, {
-      stepId: "big", command: "vp test", root, cwd: root, run: name, commit, interrupt: async () => {},
+      stepId: reads === read ? "big" : "bigger", command: "vp test", root, cwd: root, run: name, commit, interrupt: async () => {},
       execute: async () => (executed++, { exitCode: 0, stdout: "", stderr: "" }), readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace })
     assert.equal(exitCode, 0)
     assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, most in packages/app-3/src, more than a record holds: it runs again on every push\n")
@@ -343,7 +346,7 @@ test("a check that read tens of thousands of files is reused, and each one still
   // Too many: it runs each time, and the log says why.
   const many = Array.from({ length: 200_000 }, (_, i) => `packages/app-${i % 40}/src/features/module-${i}/component-${i}.tsx`)
   assert.equal(await run("run5", "c5", [["M", read[0]!]], many), 1)
-  assert.equal(await run("run6", "c0", [["M", "README.md"]], many), 1)
+  assert.equal(await run("run6", "c6", [["M", "README.md"]], many), 1)
   assert.match((await main.timeline()).join("\n"), /passed untraced: it read 200001 files, most in packages\/app-\d+\/src, more than a record holds/)
 })
 
@@ -496,8 +499,8 @@ test("before it starts a check's Container, main's run of a commit its queue lan
 })
 
 // c4 may have deployed under another name (a step that wraps this one), so nothing of it is on record here.
-test("a pass doesn't count again once more commits ran since than main remembers", async () => {
-  const check = { stepId: "deploy", command: "deploy", cwd: root, commit: "c2" }
+test("what comes after a deploy doesn't count again once more commits ran since than main remembers", async () => {
+  const check = { stepId: "announce", command: "EFFECT_CI_AFTER_SECRETS=1 announce", cwd: root, commit: "c2" }
   for (const [pushes, reused] of [[40, true], [60, false]] as const) {
     const main = newState()
     await main.push("c2")

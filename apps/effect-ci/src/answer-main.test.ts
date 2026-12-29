@@ -46,7 +46,7 @@ test("a check of main that must run, or a commit main can't be sure of, starts m
     await push(commit(two));
     await byHand(first);
     assert.equal(live.at(-1), "v1");
-    assert.deepEqual(await push(commit(two)), ["answered", ["test", "ship"]], "v2 ships again");
+    assert.deepEqual(await push(commit(two)), ["answered", ["ship"]], "v2 ships again");
     assert.equal(live.at(-1), "v2");
     assert.deepEqual(await push(commit(two)), none);
   });
@@ -112,7 +112,7 @@ test("main is answered by its last run started, once it is green and every other
     assert.deepEqual(await push(commit(two)), [["test"], ["ship", "smoke"]]);
     assert.deepEqual(await push(commit(two)), ["answered", []], "a run, though it reuses everything");
     assert.deepEqual(await execute(late), [], "its deploy is left to the newer one");
-    assert.deepEqual(await push(commit(two)), ["answered", ["test", "ship"]], "v1 ran after v2 did");
+    assert.deepEqual(await push(commit(two)), ["answered", ["ship"]], "v1 ran after v2 did");
     assert.deepEqual(await push(commit(two)), none);
   });
   await t.test("a green one that a newer one followed keeps nothing", async () => {
@@ -245,7 +245,7 @@ test("a push that needed no run on two branches gets none on either when Artifac
   assert.equal(created.length, runs);
 });
 
-test("the queue takes a branch's pass past an older push's run that came to that check later: stopped, or still at it. One that failed counts", async t => {
+test("the queue takes a branch's pass past an older push's run that came to that check later: stopped, still at it, or failed", async t => {
   const three = { "app.txt": "v3" };
   for (const what of ["stopped", "still at it", "failed"] as const) await t.test(what, async () => {
     const { commit, push, made, execute, queue, hold } = host({ shared: true }), older = commit({ "app.txt": "v2" }), newer = commit(three);
@@ -255,7 +255,7 @@ test("the queue takes a branch's pass past an older push's run that came to that
     if (what === "failed") held.release(true);
     const late = execute(slow!);
     if (what === "still at it") await held.reached; else await late;
-    assert.deepEqual(await queue(commit(three)), what === "failed" ? ["test"] : "answered");
+    assert.deepEqual(await queue(commit(three)), "answered");
     held.release();
     await late;
   });

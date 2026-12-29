@@ -175,10 +175,10 @@ export const whatRunsAgain = {
   "the deploy's secret, since the last deploy started": ["deploy"],
   "the account it deploys to": ["deploy"],
   "nothing, but the last deploy failed": ["deploy", "announce"],
-  "nothing, but the last two checks were at work at once": ["check"],
+  "what Bob changed since is back as it was": ["deploy", "announce"],
   "nothing, but somebody starts it by hand": ["check", "deploy", "announce"],
   "nothing, and somebody started the last commit again by hand": [],
-  "nothing, but somebody deployed an older commit by hand since": ["check", "deploy", "announce"],
+  "nothing, but somebody deployed an older commit by hand since": ["deploy", "announce"],
 } satisfies Record<string, ReadonlyArray<"check" | "deploy" | "announce">>;
 
 /** Only a commit that landed on main deploys, whatever started its run. */
