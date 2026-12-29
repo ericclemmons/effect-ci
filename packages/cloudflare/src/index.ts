@@ -38,6 +38,7 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
+import type { SharedTasks } from "./shared-tasks.ts"
 import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type KeepsFiles, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, beforeOutput, checkOutcome, type BeforeRan, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
 export type { CommandRan } from "./check-launch.ts"
@@ -67,6 +68,8 @@ const provisionedByImage = "image provides the setup"
 const provisionedByImageMs = 3_000
 /** How soon a Container that should have stopped is stopped again; twice as long after each try. */
 const stopRetryMs = 10_000
+/** How long a Container may stay after its run to store Vite+'s results. */
+const fillLimitMs = 3 * 60_000
 /** After this many tries (~10 minutes) its Object gives up and sleeps. Cloudflare then stops the
  * Container itself: one with no inactivity timeout goes shortly after its Object does. */
 const stopTries = 7
@@ -619,7 +622,14 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         } } satisfies SupersedeRun
         const bucket = this.keptBuilds?.()
         const files = bucket && keepsFiles(bucket, () => this.container(), cwd, () => this.materialize(stepId, revision, options), keeping => { this.keeping = keeping; this.ctx.waitUntil(keeping) })
-        const result = checkOutcome(supersede ? await runSuperseded(supersede, {
+        const url = this.taskCacheUrl?.()
+        const tasks = url ? { url, fill: (fill: string) => { this.fills.push(async () => {
+          if (!this.container().running) return
+          // As the check's own command ran, in what it left: `execute` might restore a snapshot.
+          const { exitCode, stderr } = await this.run(containerShell(fill, options ?? {}), cwd, options, false, { ...CIInternal.packageCacheEnvironment, ...environment, VP_REMOTE_CACHE: "read-write" }, bindings)
+          console.info("[shared-tasks]", exitCode ? `not stored: ${stderr.slice(-300)}` : "stored", stepId)
+        }) } } satisfies SharedTasks : undefined
+        const result = checkOutcome(supersede ? await runSuperseded(tasks ? { ...supersede, tasks } : supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           readFiles: paths => around.time("exec", "read back what it read", () => this.readFiles(paths, cwd, stepId, revision, options)),
@@ -653,6 +663,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** Where the host keeps what builds wrote, for a day. Without it, every build is made again. No Container gets to it. */
   protected keptBuilds?(): R2Bucket | undefined
+  /** Where the host serves Vite+'s results, for the check this Container runs (shared-tasks.ts). */
+  protected taskCacheUrl?(): string | undefined
+  /** Each stores a check's Vite+ results. They wait for the end of the run: until then another step may use this Container. */
+  private fills: Array<() => Promise<void>> = []
+
   /** What this Container's build wrote is on its way there. */
   private keeping: Promise<void> | undefined
 
@@ -1205,12 +1220,24 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
   private stopped: string | undefined
 
-  /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
-  async release(reason: string): Promise<void> {
+  /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it.
+   * True: it first stores Vite+ results, so it still counts for the host's cap, and frees the slot `frees` itself once it stopped. */
+  async release(reason: string, frees?: { readonly instance: string; readonly stepId: string }): Promise<boolean> {
     await this.ctx.storage.put("released", true)
-    await this.stopBy(Date.now(), reason)
+    const fills = this.fills.splice(0)
+    // The alarm stops it even if this Object restarts meanwhile.
+    await this.stopBy(Date.now() + (fills.length ? fillLimitMs : 0), reason, fills.length ? frees : undefined)
     // Its run is over, and doesn't wait for this either.
-    this.ctx.waitUntil(within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined).then(() => this.stopDue()))
+    this.ctx.waitUntil((async () => {
+      await within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined)
+      if (fills.length) {
+        const all = async () => { for (const fill of fills) await fill() }
+        await within(all(), fillLimitMs).catch(error => console.warn("[shared-tasks] not stored", String(error)))
+        await this.stopBy(Date.now(), reason, frees)
+      }
+      await this.stopDue()
+    })())
+    return fills.length > 0 && !!frees
   }
 
   /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that

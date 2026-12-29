@@ -4,6 +4,7 @@ import { buildFile, packBuild, returnedPath } from "@effect-ci/ci/kept-build"
 import { rawTrace } from "@effect-ci/ci/trace"
 import { checkoutBefore, keptReads, readsFile, summaryText } from "./check-reads.ts"
 import { ranTools } from "./ran-tools.ts"
+import { sharedTasksOf } from "./shared-tasks.ts"
 
 const [trace, root, , commit, , keep] = process.argv.slice(2) as [string, string, string, string, string, string | undefined]
 const read = async (path: string) => existsSync(path) ? readFileSync(path, "utf8") : undefined
@@ -13,5 +14,6 @@ const kept = keptReads(root, process.cwd(), raw, before)
 const files = keep !== "keep" || !kept.reads || !before ? {} : { files: before.earlier ? { no: "another check ran in its Container before it" } : packBuild({ root, commit, trace: raw,
   before: { paths: before.untracked, at: statSync(`${trace}.before`).mtimeMs }, returned: await read(`${root}/${returnedPath}`), to: buildFile(trace) }) }
 // Whole or not at all.
-writeFileSync(`${readsFile(trace)}.part`, summaryText({ ...kept, tools: ranTools(root), ...files }))
+const tasks = raw.incomplete ? undefined : sharedTasksOf(root, raw)
+writeFileSync(`${readsFile(trace)}.part`, summaryText({ ...kept, ...(tasks ? { tasks } : {}), tools: ranTools(root), ...files }))
 renameSync(`${readsFile(trace)}.part`, readsFile(trace))
