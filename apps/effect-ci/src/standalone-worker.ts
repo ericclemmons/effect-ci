@@ -732,7 +732,8 @@ const passOnBranch = async (environment: Environment, exports: unknown, repo: st
 const answerLink = async (exports: unknown, { run, reused = [] }: AnsweredBy): Promise<{ readonly link?: string }> => {
   const runs = new Set(reused.map(check => check.run)), [link] = reused.length ? runs : [run];
   if (!link || runs.size > 1) return {};
-  return await mayExist(effectCIWorkflow({ exports }) as unknown as Parameters<typeof mayExist>[0], link) ? { link } : {};
+  // A host that can't tell shows none: the answer itself stands.
+  return await (async () => mayExist(effectCIWorkflow({ exports }) as unknown as Parameters<typeof mayExist>[0], link))().catch(() => false) ? { link } : {};
 };
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
