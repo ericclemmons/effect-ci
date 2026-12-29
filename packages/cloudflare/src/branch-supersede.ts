@@ -1338,8 +1338,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   if (because) check.because?.(because)
-  const attempt: CheckAttempt = { id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }
-  wrote.push(coordinator.start(attempt))
+  wrote.push(coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
   if (inTurn) {
     await Promise.all(wrote)
     await turn(options, check, id, say)
@@ -1470,7 +1469,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // For every other branch too. Without what it read, it says nothing about their content. That a step failed on the default branch counts there also
   // when its pass wouldn't: then no older pass of the same content does.
   const everywhere = reads && !runsAlways(check) && !check.command.includes(CIInternal.planCheckMarker) && (passed ? await byContent(options, check) : !mayShip(check)) ? options.shared : undefined
-  const saved = Promise.all([coordinator.update(id, ended), everywhere?.keep({ ...attempt, ...ended })])
+  const saved = coordinator.update(id, ended).then(async () => {
+    const attempt = everywhere && await coordinator.attempt(id)
+    if (attempt) await everywhere!.keep(attempt)
+  })
   const note = async () => {
     if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
     if (!passed || current === check.commit) return say(`${passed ? "passed" : `failed (exit ${result.exitCode})`} on ${short(check.commit)}`)
