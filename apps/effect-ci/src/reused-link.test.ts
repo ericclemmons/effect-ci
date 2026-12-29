@@ -7,7 +7,7 @@ import { host } from "../models/reuse/world.ts";
 
 const world = () => {
   const at = host({ shared: true, sandbox: plan => plan });
-  const answer = (result: object | undefined) => (assert.ok(result && "answered" in result, "answered with no run"), (result as { readonly answered: AnsweredBy }).answered);
+  const answer = (result: unknown) => (assert.ok(typeof result === "object" && result !== null && "answered" in result, "answered with no run"), (result as { readonly answered: AnsweredBy }).answered);
   const made = async (start: Promise<object | undefined>) => { const before = at.created.length, result = await start; assert.ok(result); return "answered" in result ? result : at.execute(at.created.slice(before)[0]!).then(() => at.created.slice(before)[0]!.id); };
   const runsOf = (revision: string) => at.created.filter(({ params }) => params.revision === revision).map(({ id }) => id);
   return { ...at, answer, runsOf,
