@@ -19,6 +19,8 @@ import MergeQueue from "./MergeQueue.astro"
 import ExamplesTable from "./ExamplesTable.astro"
 import OnGitHub from "./OnGitHub.astro"
 import * as zero from "./zero-config"
+import AgentOnMain from "./AgentOnMain.astro"
+import OwnQueue from "./OwnQueue.astro"
 import SelfHealing from "./SelfHealing.astro"
 import KnowBefore from "./KnowBefore.astro"
 import ReplayButton from "./ReplayButton.astro"
@@ -74,6 +76,11 @@ const during = (lines: RegExp, span: string) => ({ line(node: { properties: Reco
   </ul>
 </Section>
 
+<Section id="failed-on-main" wide title="Failed Checks Go to Your Agent" docs={{ label: "Hand a failed check to an agent", href: "/packages/ci/workflow/#hand-a-failed-check-to-an-agent" }}>
+  <p slot="pitch">A check fails on <code>main</code>: your agent gets what it printed, and the deploy waits for the fix.</p>
+  <AgentOnMain />
+</Section>
+
 {/* "A Plan for Each Event" was a section; its links lead to this one. */}
 <div id="plan"></div><div id="planning"></div>
 <Chapter id="caching" docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>A step's outputs are reused until one of its inputs changes.</Chapter>
@@ -99,17 +106,26 @@ const during = (lines: RegExp, span: string) => ({ line(node: { properties: Reco
   <KnowBefore />
 </Section>
 
-<Chapter id="branch-protection">With nothing to set up.</Chapter>
+<Chapter id="branch-protection">A force-push to <code>main</code> or a delete is refused, with nothing to set up.</Chapter>
 
 <Section id="protected-main" wide title="Protected `main`"
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
+  <p slot="pitch">One line adds the merge queue, and failed checks can't reach <code>main</code> either.</p>
   <ProtectedMain />
+  <ul class="explain">
+    <li><b>✓</b> No force-pushes or deletes on another branch: <code>CI.provide(CI.protect(&#123; branches: ["staging"] &#125;))</code></li>
+  </ul>
 </Section>
 
-<Chapter id="merge-queue" docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>Each push is checked on top of the ones ahead.</Chapter>
+<Chapter id="merge-queue" docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>One line adds it. Each push is checked on top of the ones ahead.</Chapter>
 
 <Section id="queue" wide label="Built-In Merge Queue">
   <MergeQueue />
+</Section>
+
+<Section id="own-queue" wide title="Your Own Queue" docs={{ label: "The merge queue's settings", href: "/packages/ci/workflow/#merge-queue" }}>
+  <p slot="pitch">More branches, other checks for each, one at a time.</p>
+  <OwnQueue />
 </Section>
 
 <Chapter id="approvals" docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#10-ship-with-a-human-in-the-loop" }}>A deploy waits until someone says yes.</Chapter>

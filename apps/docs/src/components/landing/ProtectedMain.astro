@@ -2,12 +2,14 @@
 // A feature that `main` refuses goes to a branch, and lands from there: the Git graph and the terminal say it all, so no steps
 // on top (Eric, 2026-12-23). `main` never has a failed commit: the refused try is dotted and bounces off.
 import Demo from "./Demo.astro"
+import OneLine from "./OneLine.astro"
 import GitGraph from "./GitGraph.astro"
 import Term from "./Term.astro"
 import { fixAt as at, fixLines } from "./protected"
 ---
 <div class="scene">
-<Demo label="a feature that main refuses, and how it lands" end={at.end} height="27rem" tabs={{ left: "Terminal", right: "Git" }} source="Local recording, effect-ci after 0.1.328, 2026-12-24; lines left out (src/data/protected-main.json)">
+<Demo label="a feature that main refuses, and how it lands" end={at.end} height="27rem" tabs={{ left: "Terminal", right: "Git" }} source="Local recording, effect-ci 0.1.384, 2026-12-29; lines left out (src/data/protected-main.json)">
+  <OneLine slot="above" />
   <Term slot="left" lines={fixLines} class="full" />
   <div slot="right" class="drawing">
     <GitGraph wide={560} gap={[130, 86]} top={[122, 102]} left={[130, 122]} bottom={62}

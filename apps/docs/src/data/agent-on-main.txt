@@ -1,0 +1,226 @@
+# 1. No queue: a push to main lands, its checks run after it, then deploy
+
+$ git init -q && git add -A && git commit -qm "Greet people" && git remote add origin https://ci.example.com/git/greeter.git && git push -q origin main
+remote: effect-ci: greeter is new, and main is its protected branch: a push lands there at once and its checks run after it, unless ci.ts provides CI.mergeQueue()
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: landing 9bd588b on main (nothing yet): its checks run once it landed
+remote: effect-ci: ✓ main → 9bd588b (0.2 s)
+remote: effect-ci: 9bd588b on main: run https://ci.example.com/runs/artifacts-landed-greeter-9bd588b732285-afb2af4e45f84fff80f810067d45362251c0c13a
+remote: effect-ci: ✓ lint: ran, its first run
+remote: effect-ci: ✓ test: ran, its first run
+remote: effect-ci: ✓ deploy: ran, its first run
+remote: effect-ci: ✓ 9bd588b on main: checks passed
+remote: effect-ci: CI 2.9 s · ci profile artifacts-landed-greeter-9bd588b732285-afb2af4e45f84fff80f810067d45362251c0c13a
+(exit 0)
+
+# 2. A red commit lands. The agent is asked, deploy never runs
+
+$ git commit -qam "Drop the comma" && git push -q origin main
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: landing bfb8c81 on main (9bd588b): its checks run once it landed
+remote: effect-ci: ✓ main → bfb8c81 (0.2 s)
+remote: effect-ci: bfb8c81 on main: run https://ci.example.com/runs/artifacts-landed-greeter-bfb8c81464682-46af4bf6d4605510ddc9172858a285a5acfc509e
+remote: effect-ci: ✓ lint: ran, src/index.js changed
+remote: effect-ci: × test: failed (exit 1), src/index.js changed
+remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test
+remote: effect-ci:   ✖ greets a person (0.744ms)
+remote: effect-ci:   ℹ tests 1
+remote: effect-ci:   ℹ suites 0
+remote: effect-ci:   ℹ pass 0
+remote: effect-ci:   ℹ fail 1
+remote: effect-ci:   ℹ cancelled 0
+remote: effect-ci:   ℹ skipped 0
+remote: effect-ci:   ℹ todo 0
+remote: effect-ci:   …
+remote: effect-ci:   ✖ failing tests:
+remote: effect-ci:   …
+remote: effect-ci:   ✖ greets a person (0.744ms)
+remote: effect-ci:     AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+remote: effect-ci:   …
+remote: effect-ci:         at TestContext.<anonymous> (file:///workspace/test/index.test.js:6:10)
+remote: effect-ci:         at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+remote: effect-ci:         at Test.run (node:internal/test_runner/test:1446:25)
+remote: effect-ci:         at Test.start (node:internal/test_runner/test:1306:17)
+remote: effect-ci:         at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17) {
+remote: effect-ci:       generatedMessage: true,
+remote: effect-ci:       code: 'ERR_ASSERTION',
+remote: effect-ci:       actual: 'Hello Effect',
+remote: effect-ci:       expected: 'Hello, Effect!',
+remote: effect-ci:       operator: 'strictEqual',
+remote: effect-ci:       diff: 'simple'
+remote: effect-ci:     }
+remote: effect-ci:   Everything it prints: ci run --step 'test'
+remote: effect-ci:   look inside: ci ssh test
+remote: effect-ci: ✓ ask agent: ran, its first run
+remote: effect-ci: ✗ bfb8c81 on main: checks failed: test
+remote: effect-ci:   test: ✖ greets a person (0.744ms)
+remote: effect-ci: main stays at bfb8c81: this landed, and its checks failed
+remote: effect-ci: CI 2.2 s · ci profile artifacts-landed-greeter-bfb8c81464682-46af4bf6d4605510ddc9172858a285a5acfc509e
+(exit 0)
+# ran: lint, test, ask agent
+# main is at: bfb8c81 Drop the comma
+
+# what the agent got:
+These checks failed. Fix them with a new commit on main.
+
+test:
+Error [CI_COMMAND_FAILED]: Command failed (1): npm test
+✖ greets a person (0.744ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+…
+✖ failing tests:
+…
+✖ greets a person (0.744ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+…
+      at TestContext.<anonymous> (file:///workspace/test/index.test.js:6:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.start (node:internal/test_runner/test:1306:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Hello Effect',
+    expected: 'Hello, Effect!',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+The whole run: https://ci.example.com/runs/artifacts-landed-greeter-bfb8c81464682-46af4bf6d4605510ddc9172858a285a5acfc509e
+
+# 3. The fix (this script's edit) lands the same way, and deploys
+
+$ git commit -qam "Put the comma back" && git push -q origin main
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: landing d7e0699 on main (bfb8c81): its checks run once it landed
+remote: effect-ci: ✓ main → d7e0699 (0.2 s)
+remote: effect-ci: d7e0699 on main: run https://ci.example.com/runs/artifacts-landed-greeter-d7e069954000d-0ec5409655e90ad051cf9ae53371810006101b6d
+remote: effect-ci: ✓ lint: ran, src/index.js changed
+remote: effect-ci: ✓ test: ran, it didn't pass before
+remote: effect-ci: ✓ deploy: ran, src/index.js changed
+remote: effect-ci: ✓ d7e0699 on main: checks passed
+remote: effect-ci: CI 2.1 s · ci profile artifacts-landed-greeter-d7e069954000d-0ec5409655e90ad051cf9ae53371810006101b6d
+(exit 0)
+# ran: test, lint, deploy
+
+# 4. ci.ts provides a queue for main and staging, and lint alone for staging
+
+$ git commit -qam "A merge queue" && git push -q origin main && git push -q origin main:staging
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: landing 8401e18 on main (d7e0699): its checks run once it landed
+remote: effect-ci: ✓ main → 8401e18 (0.2 s)
+remote: effect-ci: 8401e18 on main: run https://ci.example.com/runs/artifacts-landed-greeter-8401e18073e4b-c0292802b480065e2721368209f0f39da0e989f9
+remote: effect-ci: ✓ lint: ran, command changed
+remote: effect-ci: ✓ test: ran, command changed
+remote: effect-ci: ✓ 8401e18 on main: checks passed
+remote: effect-ci: CI 1.4 s · ci profile artifacts-landed-greeter-8401e18073e4b-c0292802b480065e2721368209f0f39da0e989f9
+remote: effect-ci: queued for staging: first in line
+remote: effect-ci: checking 8401e18 on staging (nothing yet)
+remote: effect-ci: staging 8401e18: run https://ci.example.com/runs/artifacts-queue-greeter-8401e18073e4b-f6c4af60d687900c8a52ec0ee048f7ddebafe9de
+remote: effect-ci: ✓ lint: ran, EFFECT_CI_EVENT changed
+remote: effect-ci: ✓ staging 8401e18: checks passed
+remote: effect-ci: ✓ staging → 8401e18 (0.2 s)
+remote: effect-ci: ⚡ lint: reused from 8401e18: same commit
+remote: effect-ci: ⚡ test: reused from 8401e18: same commit
+remote: effect-ci: ✓ 8401e18 on staging: already passed in the queue (0.2 s)
+remote: effect-ci: CI 1.7 s · ci profile artifacts-queue-greeter-8401e18073e4b-f6c4af60d687900c8a52ec0ee048f7ddebafe9de
+(exit 0)
+
+# 5. The same red commit: main refuses it, and staging, which only lints, takes it
+
+$ git switch -qc try && git commit -qam "Drop the comma again" && git push -q origin try:main
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: checking 23f77a8 on main (8401e18)
+remote: effect-ci: main 23f77a8: run https://ci.example.com/runs/artifacts-queue-greeter-23f77a8fb1102-627bba4e68f949a20ab39e2e310f38de5283b1dc
+remote: effect-ci: ✓ lint: ran, src/index.js changed
+remote: effect-ci: × test: failed (exit 1), src/index.js changed
+remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test
+remote: effect-ci:   ✖ greets a person (0.683125ms)
+remote: effect-ci:   ℹ tests 1
+remote: effect-ci:   ℹ suites 0
+remote: effect-ci:   ℹ pass 0
+remote: effect-ci:   ℹ fail 1
+remote: effect-ci:   ℹ cancelled 0
+remote: effect-ci:   ℹ skipped 0
+remote: effect-ci:   ℹ todo 0
+remote: effect-ci:   …
+remote: effect-ci:   ✖ failing tests:
+remote: effect-ci:   …
+remote: effect-ci:   ✖ greets a person (0.683125ms)
+remote: effect-ci:     AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+remote: effect-ci:   …
+remote: effect-ci:         at TestContext.<anonymous> (file:///workspace/test/index.test.js:6:10)
+remote: effect-ci:         at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+remote: effect-ci:         at Test.run (node:internal/test_runner/test:1446:25)
+remote: effect-ci:         at Test.start (node:internal/test_runner/test:1306:17)
+remote: effect-ci:         at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17) {
+remote: effect-ci:       generatedMessage: true,
+remote: effect-ci:       code: 'ERR_ASSERTION',
+remote: effect-ci:       actual: 'Hello Effect',
+remote: effect-ci:       expected: 'Hello, Effect!',
+remote: effect-ci:       operator: 'strictEqual',
+remote: effect-ci:       diff: 'simple'
+remote: effect-ci:     }
+remote: effect-ci:   Everything it prints: ci run --step 'test'
+remote: effect-ci:   look inside: ci ssh test
+remote: effect-ci: ✗ main 23f77a8: checks failed: test
+remote: effect-ci:   test: ✖ greets a person (0.683125ms)
+remote: effect-ci: ✗ main was not updated: 23f77a8 did not pass
+remote: effect-ci: CI 1.3 s · ci profile artifacts-queue-greeter-23f77a8fb1102-627bba4e68f949a20ab39e2e310f38de5283b1dc
+To https://ci.example.com/git/greeter.git
+ ! [remote rejected] try -> main (checks failed (https://ci.example.com/runs/artifacts-queue-greeter-23f77a8fb1102-627bba4e68f949a20ab39e2e310f38de5283b1dc))
+error: failed to push some refs to 'https://ci.example.com/git/greeter.git'
+(exit 1)
+# main is at: 8401e18 A merge queue
+
+$ git push -q origin try:staging
+remote: effect-ci: queued for staging: first in line
+remote: effect-ci: checking 23f77a8 on staging (8401e18)
+remote: effect-ci: staging 23f77a8: run https://ci.example.com/runs/artifacts-queue-greeter-23f77a8fb1102-627bba4e68f949a20ab39e2e310f38de5283b1dc-my3f6ftb
+remote: effect-ci: ✓ lint: ran, src/index.js changed
+remote: effect-ci: ✓ staging 23f77a8: checks passed
+remote: effect-ci: ✓ staging → 23f77a8 (0.2 s)
+remote: effect-ci: 23f77a8 on staging: run https://ci.example.com/runs/artifacts-landed-greeter-23f77a8fb1102-d8bb03cda90bc51dc6861469b2124eca67ca8ce8
+remote: effect-ci: ✓ lint: ran, src/index.js changed
+remote: effect-ci: × test: failed (exit 1), src/index.js changed
+remote: effect-ci:   Error [CI_COMMAND_FAILED]: Command failed (1): npm test
+remote: effect-ci:   ✖ greets a person (0.722916ms)
+remote: effect-ci:   ℹ tests 1
+remote: effect-ci:   ℹ suites 0
+remote: effect-ci:   ℹ pass 0
+remote: effect-ci:   ℹ fail 1
+remote: effect-ci:   ℹ cancelled 0
+remote: effect-ci:   ℹ skipped 0
+remote: effect-ci:   ℹ todo 0
+remote: effect-ci:   …
+remote: effect-ci:   ✖ failing tests:
+remote: effect-ci:   …
+remote: effect-ci:   ✖ greets a person (0.722916ms)
+remote: effect-ci:     AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+remote: effect-ci:   …
+remote: effect-ci:         at TestContext.<anonymous> (file:///workspace/test/index.test.js:6:10)
+remote: effect-ci:         at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+remote: effect-ci:         at Test.run (node:internal/test_runner/test:1446:25)
+remote: effect-ci:         at Test.start (node:internal/test_runner/test:1306:17)
+remote: effect-ci:         at startSubtestAfterBootstrap (node:internal/test_runner/harness:363:17) {
+remote: effect-ci:       generatedMessage: true,
+remote: effect-ci:       code: 'ERR_ASSERTION',
+remote: effect-ci:       actual: 'Hello Effect',
+remote: effect-ci:       expected: 'Hello, Effect!',
+remote: effect-ci:       operator: 'strictEqual',
+remote: effect-ci:       diff: 'simple'
+remote: effect-ci:     }
+remote: effect-ci:   Everything it prints: ci run --step 'test'
+remote: effect-ci:   look inside: ci ssh test
+remote: effect-ci: ✗ 23f77a8 on staging: checks failed: test
+remote: effect-ci:   test: ✖ greets a person (0.722916ms)
+remote: effect-ci: staging stays at 23f77a8: this landed, and its checks failed
+remote: effect-ci: CI 2.4 s · ci profile artifacts-queue-greeter-23f77a8fb1102-627bba4e68f949a20ab39e2e310f38de5283b1dc-my3f6ftb
+(exit 0)
+# staging is at: 23f77a8 Drop the comma again

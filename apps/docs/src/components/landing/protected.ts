@@ -25,9 +25,9 @@ export const fixLines: Line[] = [
   ...fix(0, 'git commit -am "feat: Greet by name"'),
   ...fix(at.push, "git push origin main", [...failed, "main was not updated", "! [remote rejected]"], { wait: 1300, step: 220, mark: ["! [remote rejected]"] }),
   blank(at.branch - 100), ...fix(at.branch, "git switch -c greet-by-name"),
-  ...fix(at.branch + 800, "git push -u origin greet-by-name", [...failed, "is stored all the same"], { wait: 1400, step: 220, mark: ["is stored all the same"] }),
+  ...fix(at.branch + 800, "git push -u origin greet-by-name", ["⚡ lint", ...failed.slice(1), "is stored all the same"], { wait: 1400, step: 220, mark: ["is stored all the same"] }),
   blank(at.fix - 100), ...fix(at.fix, 'git commit -am "fix: Say hello again"'),
-  ...fix(at.fixed, "git push", ["✓ lint", "✓ test", "✓ build", "checks passed"], { wait: 1500, step: 300 }),
+  ...fix(at.fixed, "git push", ["⚡ test", "✓ lint", "✓ build", "checks passed"], { wait: 1500, step: 300 }),
   blank(at.squash - 100), ...fix(at.squash, "git switch -C main origin/main"), ...fix(at.squash + 500, "git merge --squash greet-by-name"), ...fix(at.squash + 1000, 'git commit -m "feat: Greet by name"'),
   ...fix(at.squashed, "git push origin main", ["⚡ lint", "⚡ test", "⚡ build", "✓ main →"], { wait: 1300, step: 330, mark: ["✓ main →"] }),
 ]

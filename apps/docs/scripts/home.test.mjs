@@ -168,7 +168,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.match(landing, /\d× faster<\/a> than[^]*?>([⅛⅙⅕¼⅓½]|\d+%) of the cost<\/a>/, "the numbers come from the data files")
   // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
   const chapters = ["profiling", "events", "caching", "zero-config", "typescript", "branch-protection", "merge-queue", "approvals", "secrets", "scalable", "github"]
-  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="different"', 'id="agents"', ...["profiling", "profile-story", "failed-check", "events", "any-event", "plan", "caching", "automatic-caching", "race", "zero-config", "scripts", "typescript", "types", "branch-protection", "protected-main", "merge-queue", "queue", "approvals", "ask", "secrets", "placeholders", "parallel-tests", "scalable", "step-size", "split-suite", "github", "on-github", "github-check"].map(id => `id="${id}"`), 'id="price"', 'id="projects"', 'id="try-it"']
+  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="different"', 'id="agents"', ...["profiling", "profile-story", "failed-check", "events", "any-event", "failed-on-main", "plan", "caching", "automatic-caching", "race", "zero-config", "scripts", "typescript", "types", "branch-protection", "protected-main", "merge-queue", "queue", "own-queue", "approvals", "ask", "secrets", "placeholders", "parallel-tests", "scalable", "step-size", "split-suite", "github", "on-github", "github-check"].map(id => `id="${id}"`), 'id="price"', 'id="projects"', 'id="try-it"']
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
@@ -210,6 +210,14 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   for (const [track] of landing.matchAll(/<ol class="track-steps"[^]*?<\/ol>/g)) assert.match(track, /class="done"/, "every row of steps ends with its check mark")
   // A refused push is one story: refused on main, saved on a branch, then on main.
   assert.match(planOf("protected-main"), /\[remote rejected\] main[^]*?is stored all the same[^]*?checks passed[^]*?✓ main →/, "one story of a refused fix")
+  // The merge queue is off until ci.ts adds it: every ci.ts here with a MergeQueue handler has the layer, or gives it as its own queue.
+  for (const [figure] of landing.matchAll(/<pre class="astro-code[^]*?<\/pre>/g)) {
+    // The names' types on hover stay in `code`.
+    const code = figure.replace(/<[^>]+>/g, "")
+    if (/MergeQueue\b[^]*CI\.on\(|CI\.on\([^]*MergeQueue\b/.test(code)) assert.match(code, /mergeQueue\(/, code)
+  }
+  // A failed check on main has landed: the agent is asked, and nothing deploys before the fix.
+  assert.match(planOf("failed-on-main"), /main → bfb8c81 .*?× test: failed .*?✓ ask agent.*?main stays at bfb8c81: this landed, and its checks failed(?:(?!✓ deploy).)*✓ main → d7e0699 .*?✓ deploy/)
   // Every name in the TypeScript sample shows its type.
   assert.ok(landing.match(/id="types"[^]*?<\/section>/)[0].match(/class="twoslash-hover"/g).length > 25, "types on hover")
   assert.doesNotMatch(landing.replace(/<[^>]+>/g, " "), /\bsigns? the pass|\bsigned\b/i, "a reused pass is the host's own record: no signature is checked")

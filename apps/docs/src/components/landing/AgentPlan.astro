@@ -2,14 +2,17 @@
 // The plan of the lead demo, over its chat and terminal: a box per check, then main, the question and the deploy. Unlike Graph.astro, a box can
 // run more than once: on the laptop, on the branch and on main. Same looks: grey while it waits, moving dashes while it runs, green ✓ when it passed, orange ⚡ when reused.
 import Bolt from "./Bolt.astro"
-import { boxes, places, type Run } from "./agent-story"
+import { boxes as story, places as whose, type Box, type Run } from "./agent-story"
+/** Another scene's boxes; `gates` is how many of them come before the first that waits for all. */
+interface Props { boxes?: Box[]; places?: typeof whose; gates?: number; label?: string; no?: string }
+const { boxes = story, places = whose, gates = 4, label = "The checks, main and the deploy", no = "refused" } = Astro.props
 const mark = (run: Run) => run.state === "ran" ? "✓" : "✗"
 const last = (until?: number) => until === undefined ? undefined : ""
-const said = { ran: "passed", reused: "reused", no: "refused", asks: "asks" }
+const said = { ran: "passed", reused: "reused", no, asks: "asks" }
 ---
-<div class="plan" role="group" aria-label="The checks, main and the deploy">
+<div class="plan" role="group" aria-label={label}>
   <p class="place">{places.map(({ at, name }, i) => <span data-at={at} data-until={places[i + 1]?.at} data-pending={last(places[i + 1]?.at)}>{name}</span>)}</p>
-  <ol>{boxes.map(({ name, runs, person }, i) => <li class:list={{ gate: i >= 4 }}>
+  <ol style={`--boxes:${boxes.length}`}>{boxes.map(({ name, runs, person }, i) => <li class:list={{ gate: i >= gates }}>
     <span class="box"><span class="label"><i>○</i>{name}</span></span>
     {runs.map(run => <>
       <span class:list={["box running", { person }]} data-at={run.from} data-until={run.at} data-pending data-on={run.on === "no" ? "no" : undefined} hidden={run.on === "no"}>{!person && <svg aria-hidden="true"><rect x="1" y="1" rx="7" /></svg>}<span class="label"><i>{person ? "⏸" : "▸"}</i>{name}</span></span>
@@ -22,7 +25,7 @@ const said = { ran: "passed", reused: "reused", no: "refused", asks: "asks" }
   .plan { display: flex; align-items: center; gap: 1rem; padding: .8rem 1.2rem; border-bottom: 1px solid var(--nb-border); }
   .place { display: grid; flex: none; width: 5.6rem; margin: 0; font-size: .8rem; font-weight: 650; color: var(--nb-foreground); }
   .place span { grid-area: 1 / 1; transition: opacity .25s ease-out; }
-  ol { flex: 1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .5rem; margin: 0; padding: 0; list-style: none; }
+  ol { flex: 1; display: grid; grid-template-columns: repeat(var(--boxes), minmax(0, 1fr)); gap: .5rem; margin: 0; padding: 0; list-style: none; }
   li { position: relative; display: grid; min-width: 0; height: 2.3rem; margin: 0; }
   .gate::before { content: ""; position: absolute; z-index: 1; left: -.5rem; top: 50%; width: .5rem; border-top: 1.5px solid var(--nb-border-strong, var(--nb-border)); }
   .box { grid-area: 1 / 1; position: relative; display: flex; align-items: center; justify-content: space-between; gap: .3rem; min-width: 0; padding: 0 .55rem; box-sizing: border-box; border: 1.5px solid var(--nb-border-strong, var(--nb-border)); border-radius: 8px; background: color-mix(in oklab, var(--nb-foreground) 6%, var(--nb-background)); color: var(--nb-muted-foreground); font: 600 .74rem/1 var(--nb-font-mono, ui-monospace, monospace); white-space: nowrap; transition: opacity .25s ease-out; }

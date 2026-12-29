@@ -12,7 +12,7 @@ const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", 
 ---
 <section class="projects" id="projects" aria-labelledby="projects-title">
   <h2 id="projects-title">Real Projects, Real Runs</h2>
-  <p class="sum">Pushed straight to Effect CI, a PR is <b>{whole.ratio}× faster</b>, at <b>{whole.cost} of the cost</b>: the middle one of {whole.apps} apps, from the first push to merged. They go from {whole.worst}× to {whole.best}×.</p>
+  <p class="sum">Pushed straight to Effect CI, a PR is <b>{whole.ratio}× faster</b>, at <b>{whole.cost} of the cost</b>: the middle one of {whole.apps} apps, from the first push to merged, with the merge queue. They go from {whole.worst}× to {whole.best}×.</p>
 
   {useCases.map(({ title, line, rows }) => <div class="group">
     <h3 class="group-title">{names[title] ?? title}</h3><p class="rule">{line.replace(" Open a row for the whole pull request.", "")}</p>

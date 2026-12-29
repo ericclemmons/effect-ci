@@ -1,0 +1,19 @@
+---
+// A queue of your own: two branches, other checks for each, one at a time. The same commit goes to both (agent-on-main.ts).
+import Demo from "./Demo.astro"
+import Term from "./Term.astro"
+import TypedCode from "./TypedCode.astro"
+import { files, queue, queues, source, two } from "./agent-on-main"
+const lit = { line(node: { properties: Record<string, unknown> }, n: number) { const line = queue.split("\n")[n - 1]!
+  if (/^ {2}(branches|concurrency|afterFailure)/.test(line)) node.properties["data-during"] = `0-${two.main}`
+  if (line.includes("base ===")) node.properties["data-during"] = `${two.main}-${two.refused} ${two.staging}-${two.landed}` } }
+---
+<div class="own-queue"><Demo label="one commit, pushed to two queues" end={two.end} tabs={{ left: "ci.ts", right: "Terminal" }} source={`${source}; concurrency and afterFailure were not set, and change nothing for one push at a time`}>
+  <div slot="left" class="source"><TypedCode code={queue} files={{ "ci.steps.ts": files }} transformers={[lit]} /></div>
+  <Term slot="right" lines={queues} class="full" />
+</Demo></div>
+<style>
+  .own-queue { position: relative; min-width: 0; } .own-queue :global(.top.bare) { position: absolute; z-index: 3; top: 0; right: 0; min-height: 0; padding: 0; border: 0; } .own-queue :global(.top.bare > .again) { top: .15rem; right: .5rem; }
+  .source { min-width: 0; } .source :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; } .source :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; font-size: .74rem; line-height: 1.65; }
+  .source :global(.line[data-now]) { display: inline-block; width: 100%; border-radius: 3px; background: color-mix(in oklab, var(--orange) 24%, transparent); }
+</style>
