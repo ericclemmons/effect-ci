@@ -81,7 +81,7 @@ test("action exports masked credentials, saves cleanup state, and its post step 
   assert.match(post.stdout, /revoked/);
 });
 
-test("root checkout discovers its host and enrolls before ordinary deployment credentials are exported", () => {
+test("root checkout discovers its service before ordinary deployment credentials are exported", () => {
   const root = temporaryDirectory(join(tmpdir(), "effect-ci-auth-journey-"));
   mkdirSync(join(root, ".cloudflare/ci"), { recursive: true });
   writeFileSync(join(root, ".cloudflare/ci/oidc.json"), JSON.stringify({ issuer: input.broker }));
@@ -93,20 +93,15 @@ test("root checkout discovers its host and enrolls before ordinary deployment cr
     globalThis.fetch = async (url, init) => {
       calls.push(String(url));
       if (String(url).includes('/token?')) return Response.json({ value: 'signed-identity' });
-      if (String(url).endsWith('/api/oidc/repositories')) {
-        assert.deepEqual(JSON.parse(init.body), { repository: 'owner/walkthrough' });
-        assert.equal(init.headers.authorization, 'Bearer signed-identity');
-        return Response.json({ enabled: true, issuer: ${JSON.stringify(input.broker)}, repository: 'owner/walkthrough' });
-      }
       assert.equal(String(url), ${JSON.stringify(input.broker + "/token")});
       return Response.json(${JSON.stringify(credentials)});
     };
     await import(${JSON.stringify(new URL("./index.mjs", import.meta.url).href)});
     assert.equal(process.exitCode ?? 0, 0);
-    assert.deepEqual(calls.map(url => new URL(url).pathname), ['/token', '/api/oidc/repositories', '/token']);
+    assert.deepEqual(calls.map(url => new URL(url).pathname), ['/token', '/token']);
   `;
   const env = { ...process.env, "INPUT_BROKER-URL": "", EFFECT_CI_REMOTE_URL: "",
-    INPUT_ENROLL: "true", INPUT_WORKER: "walkthrough", GITHUB_REPOSITORY: "owner/walkthrough",
+    INPUT_WORKER: "walkthrough",
     GITHUB_WORKSPACE: root, GITHUB_ENV: envFile, GITHUB_STATE: stateFile,
     ACTIONS_ID_TOKEN_REQUEST_URL: input.requestUrl, ACTIONS_ID_TOKEN_REQUEST_TOKEN: input.requestToken };
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env });

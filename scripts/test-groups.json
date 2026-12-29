@@ -46,8 +46,6 @@
     "packages/cloudflare/src/release-policy.test.ts",
     "packages/cloudflare/src/source-checkout.test.ts",
     "packages/cloudflare/src/telemetry-cohort.test.ts",
-    "packages/flue-cloudflare-config/src/config.test.ts",
-    "packages/flue-cloudflare-config/src/runtime.test.ts",
     "packages/github-cloudflare/src/failed-command-output.test.ts",
     "packages/github-cloudflare/src/health-card.test.ts",
     "packages/github-cloudflare/src/health-metrics.test.ts",
