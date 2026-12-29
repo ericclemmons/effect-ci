@@ -808,10 +808,14 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const lineOf = (mark: string, command: string) => new RegExp(`^ ?${mark}(.*)$`, "m").exec(command)?.[1]
+const afterSecretsKey = "after a step with a secret"
+const afterSecrets = (check: Pick<SupersededCommand, "command">) => check.command.includes(CIInternal.afterSecretsMarker)
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
   // "reads-14": every name as the program wrote it, left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag, and one behind an approval in its mark: it answers for the same check.
-  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, "").replace(`${CIInternal.afterSecretsMarker} `, "").replace(new RegExp(`^ ?(${CIInternal.keptWorkMark}|${CIInternal.broughtMark}).*\n`, "gm"), ""), check.cwd])
+  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, "").replace(`${CIInternal.afterSecretsMarker} `, "").replace(new RegExp(`^ ?(${CIInternal.keptWorkMark}|${CIInternal.broughtMark}).*\n`, "gm"), ""), check.cwd,
+    // What passed where no step with a secret came before it says nothing of what that one may have shipped, nor the other way round.
+    ...(afterSecrets(check) ? [afterSecretsKey] : [])])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -873,7 +877,7 @@ const mayShip = (check: AskedCheck): boolean => Object.keys(check.variables ?? {
  * one: what is live is no content of its commit, so for those every commit that ran since counts (`changedSince`), and going back runs
  * them again. On the default branch that may be any step its merge queue didn't check first, also one that is given no secret. */
 const byContent = async (options: Pick<SupersedeOptions, "landedFrom">, check: AskedCheck): Promise<boolean> =>
-  !mayShip(check) && !check.command.includes(CIInternal.afterSecretsMarker) && (!options.landedFrom || await options.landedFrom.ran(checkStep(check)))
+  !mayShip(check) && !afterSecrets(check) && (!options.landedFrom || await options.landedFrom.ran(checkStep(check)))
 
 /** What changed between two commits, for `check`. Another commit gives a check that asked for the commit's name the same
  * result, but for that name, while no file it read changed. One that is given a secret, or that a person approves (it, or
@@ -1011,10 +1015,11 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
     const files = Object.keys({ ...now.made, ...was.made }).filter(path => was.made[path] !== now.made[path]).slice(0, 3)
     return files.length ? { reason: "inputs-changed", files } : updated ?? { reason: "setting-changed", name: "dependency inputs" }
   }
-  const [, environment, , command] = JSON.parse(before.key) as ReadonlyArray<string>
+  const [, environment, , command, , after] = JSON.parse(before.key) as ReadonlyArray<string>
   if (environment !== options.environment) return updated
   if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3])
     return answersIn(check.variables).length && !answersIn(before.variables).length ? { reason: "not-reusable", name: "no answer to compare" } : { reason: "setting-changed", name: "command" }
+  if ((after !== undefined) !== afterSecrets(check)) return { reason: "not-reusable", name: after === undefined ? "nothing with a secret ran before it" : "a step with a secret ran before it" }
   if (before.state === "running") return undefined
   if (before.state !== "passed") return notPassed(before)
   const changes = await changesFor(options, check, before.commit, check.commit), input = changedRead(before.reads, changes)
@@ -1241,10 +1246,11 @@ const keptBuild = async (options: SupersedeOptions, check: SupersededCommand): P
   const line = lineOf(CIInternal.broughtMark, check.command)
   if (!line || !check.files) return undefined
   const { id, stepId, command } = JSON.parse(line) as { readonly id: string; readonly stepId: string; readonly command: string }
-  const key = checkKey(options, { ...check, stepId, command }), plain = await options.variables?.plain?.()
+  // A build is the same one wherever it ran.
+  const keys = [command, `${CIInternal.afterSecretsMarker} ${command}`].map(command => checkKey(options, { ...check, stepId, command })), plain = await options.variables?.plain?.()
   let no: string | undefined
   // The newest first: why that one can't be used is what people hear.
-  for (const from of [options.landedFrom, options.coordinator]) for (const attempt of await from?.answers(key, check.run) ?? []) {
+  for (const from of [options.landedFrom, options.coordinator]) for (const key of keys) for (const attempt of await from?.answers(key, check.run) ?? []) {
     const { files, commit } = attempt, ran = attempt.from ?? commit
     if (attempt.state !== "passed" || !files || !plain) continue
     if ("no" in files) { no ??= files.no; continue }

@@ -28,6 +28,7 @@ const words: Record<string, readonly [check: Options, other?: Files, host?: obje
   "it asks a person": [{ asks: "test" }],
   "nobody knows what it read": [{ trace: { incomplete: "it can't be watched" } }],
   "it comes after a step that is given a secret": [{ login: true }],
+  "it comes after a deploy, which only main runs": [{ login: "on main" }],
   "it is marked CI.always": [{ always: true }],
   "it didn't pass": [{}],
 };

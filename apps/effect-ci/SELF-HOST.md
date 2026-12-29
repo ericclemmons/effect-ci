@@ -554,7 +554,8 @@ setting: set them in the script, or list them in the task's `cache.untrackedEnv`
 A check that a new branch never ran takes a pass from main or from any other branch, landed or not, when the
 image, and every file and variable it read, are the same. Checks that ask for an approval or are granted a secret run
 on the branch, and their passes never count for another one. Nor does the pass of a check that waits for one of
-those: such a check goes by what ran last on its own branch or on main. Two branches that run the same check at the same time each run it.
+those: such a check goes by what ran last on its own branch or on main. So a smoke test that comes after the deploy
+on main runs there, though it passed in the queue, where nothing was deployed. Two branches that run the same check at the same time each run it.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.

@@ -13,6 +13,7 @@ type Then =
   | "reused"                          // its pass counts, and not even a run starts
   | "reused, in a run"                // a run starts, and finds that pass
   | "runs"
+  | "runs on main"                    // the queue took the pass, main's own run doesn't
   | "runs twice";                     // for the queue, and again once it is on main
 
 /** Where the other commit is, for each table below. */
@@ -53,6 +54,7 @@ export const whatItIs = {
   "it asks a person":                                ["runs",   "runs",   "runs twice", "runs twice", "runs",   "runs"],
   "nobody knows what it read":                       ["runs",   "runs",   "runs",       "runs",       "runs",   "runs"],
   "it comes after a step that is given a secret":    ["reused", "runs",   "reused, in a run", "reused, in a run", "reused, in a run", "reused"],   // by the order: what ran last
+  "it comes after a deploy, which only main runs":   ["reused", "reused", "runs on main", "runs on main", "reused", "reused"],   // a smoke test: what passed without the deploy says nothing of what is live
   "it is marked CI.always":                          ["runs",   "runs",   "runs twice", "runs twice", "runs",   "runs twice"],
   "it didn't pass":                                  ["runs",   "runs",   "runs",       "runs",       "runs",   "runs"],
 } satisfies Record<string, Special>;
