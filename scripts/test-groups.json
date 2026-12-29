@@ -195,7 +195,6 @@
     "apps/effect-ci/src/image-cleanup.test.ts",
     "apps/effect-ci/src/image-preparation-runtime.test.ts",
     "apps/effect-ci/src/snapshot-site-runtime.test.ts",
-    "apps/effect-ci/src/workflow-dev.test.ts",
     "packages/ci/src/input-evidence.test.ts"
   ],
   "apps": [

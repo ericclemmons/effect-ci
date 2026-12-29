@@ -90,7 +90,6 @@
   "apps/effect-ci/src/subdirectory-install.test.ts": [20.3,8.6,10.4,13.9,9.3,18.1],
   "apps/effect-ci/src/task-cache.test.ts": [0.4],
   "apps/effect-ci/src/timed-calls.test.ts": [0.2],
-  "apps/effect-ci/src/workflow-dev.test.ts": [2.3],
   "apps/effect-ci/src/workflows-together.test.ts": [6.1],
   "apps/effect-ci/src/workspace-snapshot-recovery.test.ts": [12.4],
   "apps/effect-ci/src/zero-config-receipts.test.ts": [18.5,8.4],
