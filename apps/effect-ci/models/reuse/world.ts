@@ -118,7 +118,7 @@ export const host = ({ always = false, names = [], asks = false, trace = {}, ear
     made: (revision: string) => started(startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision, atPush)),
     /** Artifacts tells the host of a push, some time after it. */
     told: (revision: string, before: string, name = "feature") => dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, before, after: revision } }, environment, workflow, index, atPush),
-    byHand: async (revision: string, more: object = { force: true }) => execute({ id: `by-hand-${count++}`, params: { trigger: "remote", repository: url, ref: main, revision, ...more } as never }),
+    byHand: async (revision: string, more: object = { force: true }) => execute({ id: `by-hand-${name}-${count++}`, params: { trigger: "remote", repository: url, ref: main, revision, ...more } as never }),
     hold: (revision: string, step = "ship") => { let reached = () => {}, release = (_fails = false) => {}; const at = new Promise<void>(resolve => { reached = resolve; }); holds.set(`${step} ${revision}`, { reached, until: new Promise(resolve => { release = (fails = false) => resolve(fails); }) }); return { reached: at, release }; },
     landRaw: async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision)); } };
 };

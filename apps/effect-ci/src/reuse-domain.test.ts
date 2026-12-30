@@ -29,7 +29,7 @@ for (const { saidBy, takenBy } of whoseWord) test(`That a step passed, in the wo
 for (const [scenes, queue] of [[stories, true], [storiesWithoutAQueue, false]] as const) for (const scene of scenes) test(scene.name, async () => {
   assert.deepEqual(await playScene(scene, model.passes({ queue }), inShort), [], "the model");
   const images = scene.steps.some((step) => step._tag === "When" && "image" in step.command);
-  for (const { early, name } of both) assert.deepEqual(await playScene(scene, host.passes({ early, queue, images }), early ? undefined : inShort), [], name);
+  await Promise.all(both.map(async ({ early, name }) => assert.deepEqual(await playScene(scene, host.passes({ early, queue, images }), early ? undefined : inShort), [], name)));
 });
 for (const scene of atWork) test(`At work: ${scene.name}`, { timeout: 20_000 }, async () => {
   const { firstTime } = scene;

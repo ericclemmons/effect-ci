@@ -55,6 +55,6 @@ export const asTheModelDoes = async (start: (how: { readonly queue: boolean }) =
     }
     return { same: true, lines };
   };
-  const result = await Effect.runPromise(Arbitrary.checkEffect(orders, (order) => Effect.promise(async () => (await play(order)).same), { runs, seed, size: 10, maxShrinks: 300 }));
+  const result = await Effect.runPromise(Arbitrary.checkEffect(orders, (order) => Effect.promise(async () => (await play(order)).same), { runs, seed, size: 10, concurrency: 8, maxShrinks: 300 }));
   return result._tag === "Falsified" ? (await play(result.shrunkInput)).lines : result._tag === "Passed" ? undefined : [String(result._tag)];
 };
