@@ -5,12 +5,14 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Aggregate } from "@alchemy.run/domain";
 import type * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { main } from "../../../../packages/cli/src/index.ts";
 import { BranchState, runSuperseded } from "../../../../packages/cloudflare/src/branch-supersede.ts";
 import { planProgram } from "../../src/plan-runtime.ts";
 import { run, type Platform } from "../../src/standalone-run.test-support.ts";
+import { Asked, type Push as Main, TakenDown, WentOnline } from "../../domain/approvals/approvals.ts";
 
 export type Files = Readonly<Record<string, string>>;
 /** Its ci.ts, made anew for each process. What it ships goes into `log`. */
@@ -44,13 +46,14 @@ const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.expo
 /** No two commits have one name, also on two hosts: this process remembers what differs between them. */
 let commits = 0, runs = 0;
 
+export type Event = Aggregate.EventOf<typeof Main>;
 export interface Push {
-  /** What is said each time it waits: `undefined` when nobody says anything in time. */
-  readonly answer: () => string | undefined;
+  /** What is said each time it waits, for that many milliseconds at most: `undefined` when nobody says anything in time. */
+  readonly answer: (atMost: number) => string | undefined;
   /** Whether the machine that asked is gone, once somebody looks. */
   readonly lost?: () => boolean;
   /** What an outsider sees, as it happens. */
-  readonly tell?: (what: string) => void;
+  readonly tell?: (what: Event) => void;
   readonly branch?: string; readonly lands?: boolean; readonly scheduled?: boolean; readonly force?: boolean;
   /** Another run of the last commit. */
   readonly same?: boolean; readonly queued?: boolean;
@@ -84,7 +87,7 @@ export const host = () => {
         const { default: workflow, ...steps } = project(join(folder, "log"));
         return await main({ workflow: workflow as CI.Workflow<unknown>, steps }, args, join(folder, "app/.agents/ci.ts")) as number;
       }));
-      for (const [what] of shipped(id).slice(before)) if (what.startsWith("undo ")) { online.splice(online.lastIndexOf(what.slice(5)), 1); tell?.(`${what.slice(5)} is taken down`); } else { online.push(what); tell?.(`${what} goes online`); }
+      for (const [what] of shipped(id).slice(before)) if (what.startsWith("undo ")) { online.splice(online.lastIndexOf(what.slice(5)), 1); tell?.(new TakenDown({ what: what.slice(5) as TakenDown["what"] })); } else { online.push(what); tell?.(new WentOnline({ what: what as WentOnline["what"] })); }
       question = /::effect-ci-approval-request::(.*)/.exec(said.stderr)?.[1] ?? question;
       return { exitCode, ...said };
     };
@@ -93,11 +96,11 @@ export const host = () => {
         EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: secret, hosts: ["api.example.com"] }) },
       store: { landed: async (_repo: string, on: string, id: string) => on === "main" && landed.includes(id), landings: async () => landed, forRepository: async () => [] },
       object: (kind, id) => kind === "Branch" ? branchOf(id) : undefined,
-      onApproval: wait => {
+      onApproval: (wait, atMost) => {
         // Cloudflare gives a wait it has an answer for that same answer again.
         if (answers.has(wait)) return answers.get(wait)!;
-        if (!wait.includes("(wait ")) { asked.push((JSON.parse(question) as { title: string }).title); tell?.(`it asks: ${asked.at(-1)}`); }
-        const said = answer();
+        if (!wait.includes("(wait ")) { asked.push((JSON.parse(question) as { title: string }).title); tell?.(new Asked({ question: asked.at(-1)! })); }
+        const said = answer(atMost);
         if (said === undefined) throw new Error("Timed out waiting for the event");
         answers.set(wait, said);
         return said;

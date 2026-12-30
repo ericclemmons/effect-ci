@@ -59,7 +59,7 @@ export interface Platform {
   /** What Container `name` has at a path of the checkout. Without it, only a plan and evidence. */
   readonly files?: (name: string, path: string) => Promise<string | undefined>;
   /** Answers an approval the run asks for. */
-  readonly onApproval?: (name: string) => string;
+  readonly onApproval?: (name: string, timeout: number) => string;
   /** Whether a Container that asked for an approval is gone by the time the run comes back to it. */
   readonly lost?: () => boolean;
   /** Resolves when the run gets the event that a Container slot is its own. Without it, at once. */
@@ -118,7 +118,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       if (/(?:^|:)ssh:(refused|open|closed)$/.test(name)) said.push(value);
       return value;
     },
-    waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
+    waitForEvent: async (name: string, { type, timeout = Infinity }: { type: string; timeout?: number }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name, timeout) }, timestamp: new Date() }
       : name.includes("waits:") ? { payload: await onWait?.(type) }
       : name.startsWith("slot:") ? { payload: await onSlot?.(type) }
       : results.has(type) ? { payload: results.get(type) } : ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
