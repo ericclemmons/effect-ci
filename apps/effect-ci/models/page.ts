@@ -25,10 +25,10 @@ const say = (value: unknown): string => Array.isArray(value) ? value.length ? va
   : isObject(value) ? Object.entries(value).map(([key, each]) => each === true ? spaced(key) : `${spaced(key)}: ${say(each)}`).join(" · ") || "nothing" : String(value);
 /** A typed scene (landing): each `when` is a line, and what its `then` says follows on it. */
 interface Step { readonly _tag: "When" | "Then"; readonly command?: object; readonly events?: ReadonlyArray<object> }
-const typed = (what: object) => { const { _tag, ...fields } = what as { readonly _tag: string }; return `${_tag} ${Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : key === "change" || key === "result" || key === "why" ? [String(value)] : [`${spaced(key)}: ${String(value)}`]).join(", ")}`.trim(); };
+const typed = (what: object) => { const { _tag, ...fields } = what as { readonly _tag: string }; return `${_tag} ${Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : key === "change" || key === "result" || key === "why" ? [String(value)] : [`${spaced(key)}: ${say(value)}`]).join(", ")}`.trim(); };
 const linesOf = (steps: ReadonlyArray<Step>) => steps.reduce<Array<[string, ...string[]]>>((lines, { command, events = [] }) => command ? [...lines, [typed(command), ...events.map(typed)]] : (lines.at(-1)!.push(...events.map(typed)), lines), []);
 const entryOf = (value: unknown, key?: string): Entry => {
-  if (isObject(value) && Array.isArray(value["steps"])) return { name: String(value["name"]), happens: linesOf(value["steps"]) };
+  if (isObject(value) && Array.isArray(value["steps"])) { const { name, steps, ...rest } = value; return { name: String(name), happens: linesOf(steps as ReadonlyArray<Step>), ...(Object.keys(rest).length ? { more: say(rest) } : {}) }; }
   if (!isObject(value)) return { name: key ?? (Array.isArray(value) ? value.map(say).join(" → ") : say(value)), ...(key === undefined ? {} : { cells: [say(value)] }) };
   const { name = key, happens, ...rest } = value as { readonly name?: string; readonly happens?: ReadonlyArray<Line> }, more = Object.keys(rest).length ? say(rest) : undefined;
   return happens ? { name: name!, happens, ...(more ? { more } : {}) } : { name: name ?? more ?? "", ...(name === undefined || !more ? {} : { cells: [more] }) };
@@ -42,12 +42,13 @@ const sectionsOf = async (from: string): Promise<Readonly<Record<string, Readonl
     const sections: Section[] = found[area] = [], at = (file: string) => join(from, area, file);
     for (const file of ["scenes.ts", "protected.ts"]) {
       if (!existsSync(at(file))) continue;
-      const { columns = {}, ...all } = await import(pathToFileURL(at(file)).href) as { readonly columns?: Readonly<Record<string, ReadonlyArray<string>>> } & Readonly<Record<string, unknown>>;
+      // `places` (reuse): what the fields of a table's rows are called at the top of it.
+      const { columns = {}, places = {}, ...all } = await import(pathToFileURL(at(file)).href) as { readonly columns?: Readonly<Record<string, ReadonlyArray<string>>>; readonly places?: Readonly<Record<string, string>> } & Readonly<Record<string, unknown>>;
       // As in the file: a module lists its exports by name.
       const order = [...readFileSync(at(file), "utf8").matchAll(/^export const (\w+)/gm)].map(([, name]) => name!).filter(name => name in all && !Object.values(columns).includes(all[name] as never));
       for (const name of order) {
-        const value = all[name], heads = columns[name];
-        sections.push({ title: words(name), ...(heads ? { columns: Array.isArray(value) ? heads.map(words) : heads } : {}), entries: Array.isArray(value) && heads ? value.map(row => rowOf(row, heads)) : Array.isArray(value) ? value.map(each => entryOf(each))
+        const value = all[name], inPlaces = Array.isArray(value) ? Object.keys(places).filter(place => isObject(value[0]) && place in value[0]) : [], heads = columns[name] ?? (inPlaces.length ? inPlaces : undefined);
+        sections.push({ title: words(name), ...(heads ? { columns: Array.isArray(value) ? heads.map(head => places[head] ?? words(head)) : heads } : {}), entries: Array.isArray(value) && heads ? value.map(row => rowOf(row, heads)) : Array.isArray(value) ? value.map(each => entryOf(each))
           : Object.entries(value as object).map(([key, each]) => heads ? { name: key, cells: (each as ReadonlyArray<unknown>).map(say) } : entryOf(each, key)) });
       }
     }
@@ -96,18 +97,16 @@ const says: Readonly<Partial<Record<string, ReadonlyArray<readonly [RegExp, Mark
     [/^FinishChecks (login|search|prices|the fix), failed/, "stops"], [/^(?:FinishChecks|AskAPerson|SayYes) (login|search|prices|the fix)/, "waits"]],
   shipping: [[/^DeployStarts commit: (Ada|Bob|Cid)$/, "goes"], [/^DeployWaits commit: (Ada|Bob|Cid)$/, "waits"], [/^EndDeploy commit: (Ada|Bob|Cid), how: passes$/, "lands"], [/^DeployIsntNeeded commit: (Ada|Bob|Cid)$/, "ends"],
     [/^(?:DeployIsStopped|DeployNeverStarts|EndDeploy) commit: (Ada|Bob|Cid)/, "stops"], [/^Land commit: (Ada|Bob|Cid)/, "waits"]],
-  reuse: [[/^(v\d(?: with a new README)?) (?:runs|lands on main)$/, "goes"], [/^(v\d(?: with a new README)?) waits/, "waits"], [/^(v\d(?: with a new README)?) (?:passes|takes its pass)$/, "ends"], [/^(v\d(?: with a new README)?) (?:fails|is stopped)$/, "stops"],
-    [/ pushes (v\d(?: with a new README)?)$/, "goes"], [/^somebody stops (v\d(?: with a new README)?)$/, "stops"]],
+  reuse: [[/^Started app: (v\d(?:, readme: new)?)$/, "goes"], [/^Waits app: (v\d(?:, readme: new)?), for/, "waits"], [/^(?:TookItsPass|TookAnEarlierPass) app: (v\d(?:, readme: new)?)$/, "ends"], [/^Stopped app: (v\d(?:, readme: new)?)$/, "stops"],
+    [/^FinishCheck app: (v\d(?:, readme: new)?), passed$/, "ends"], [/^FinishCheck app: (v\d(?:, readme: new)?), failed$/, "stops"], [/^StopCheck app: (v\d(?:, readme: new)?)$/, "stops"], [/^PushMeanwhile .*app: (v\d(?:, readme: new)?)(?:, host hears: later)?$/, "goes"]],
 };
 /** `least`: a row with one line. */
 const step = 26, least = 30, y = least / 2;
 const lanes = (area: Area, happens: ReadonlyArray<Line>): ReadonlyArray<string> => {
   const known = says[area], mark = (text: string) => { for (const [pattern, what] of known ?? []) { const lane = pattern.exec(text)?.[1]; if (lane) return [lane, what] as const; } return undefined; };
-  // What the check of a push does is said without its name.
-  const texts = happens.map(([what, ...then]) => [what, ...then.map(each => area === "reuse" && /^(runs|waits for|takes its pass)/.test(each) ? `${/v\d(?: with a new README)?/.exec(what)?.[0]} ${each}` : each)]);
-  const names = [...new Set(texts.flat().flatMap(text => mark(text)?.[0] ?? []))];
+  const texts = happens, names = [...new Set(texts.flat().flatMap(text => mark(text)?.[0] ?? []))];
   // Where nothing goes on beside anything else there is nothing to draw.
-  if (!names.length || area === "reuse" && !happens.some(([what]) => / passes$/.test(what))) return [];
+  if (!names.length || area === "reuse" && !happens.some(([what]) => /^(?:Push|Land)Meanwhile /.test(what))) return [];
   const trunk = area !== "reuse", x = (name: string) => 10 + step * (names.indexOf(name) + (trunk ? 1 : 0)), state = new Map<string, Mark>(), wide = step * (names.length + (trunk ? 1 : 0)) - 6;
   return texts.map(line => {
     const high = Math.max(least, 21 * (line.length - 1) + 8), before = new Map(state), marks = new Map<string, Mark[]>();
@@ -123,7 +122,7 @@ const lanes = (area: Area, happens: ReadonlyArray<Line>): ReadonlyArray<string> 
   });
 };
 
-const chip = (text: string) => `<span class="${/^(runs|asks|it asks)/.test(text) ? "does" : ""}">${escape(text)}</span>`;
+const chip = (text: string) => `<span class="${/^(runs|asks|it asks|Ran$|Started )/.test(text) ? "does" : ""}">${escape(text)}</span>`;
 const drawScene = (area: Area, { happens = [], more }: Entry, old?: Entry) => {
   const graph = lanes(area, happens), rows = happens.map(([what, ...then], at) => {
     const was = old?.happens?.[at]?.slice(1), changed = was && !same(was, then);
