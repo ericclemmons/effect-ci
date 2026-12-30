@@ -1,43 +1,43 @@
 // Plays who may sign in: the real `ci setup` and the host's real deploy of its Access application (cloudflare.ts plays Cloudflare).
-import { ruleOnCloudflare, type People, type signIn } from "../../domain/access/scenes.ts";
+import type { People, ruleOnCloudflare, SignIn } from "../../domain/access/scenes.ts";
 import { account, cloudflare, membersLogin, pin } from "./cloudflare.ts";
 
 type After = Parameters<typeof cloudflare>[0];
 const email = (person: string) => `${person.toLowerCase()}@example.invalid`;
-const flags = (names: string) => names.replaceAll(/--email (\w+)/g, (_, person) => `--email ${email(person)}`).split(" ").slice(2);
+const named = (people: ReadonlyArray<string>) => people.flatMap(person => ["--email", email(person)]);
 const asRule = (person: string, of = account) => person === "the members" ? { cloudflare_account_member: { account_id: of } } : { email: { email: email(person) } };
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 /** Setup says so when it stops. */
 const stopped = (error: Error) => { if (!/Nothing (else )?was changed\./.test(error.message)) throw error; return "it stops, and nothing changes" as const; };
 
 /** Also when nothing but the list was changed on Cloudflare: then a deploy may think that it has nothing to do. */
-export const letsIn = async (t: After, scene: (typeof signIn)[number]) => {
+export const letsIn = async (t: After, scene: SignIn) => {
   const ends = [await plays(t, scene, true), ...(scene.onCloudflare ? [await plays(t, scene, false)] : [])];
   return same(ends[0], ends[ends.length - 1]) ? ends[0] : ends;
 };
-const plays = async (t: After, { before, onCloudflare, whileItRuns, runs, loginForMembers }: (typeof signIn)[number], renamed: boolean) => {
+const plays = async (t: After, { before, onCloudflare, whileItRuns, runs, flag, emails = [], loginForMembers }: SignIn, renamed: boolean) => {
   const { fake, ci, deploy, dashboard } = cloudflare(t, before !== "a new host");
   const people = () => (fake.app?.policies[0].include ?? []).map((rule: object) => ["the members", "Ada", "Bob", "Cid"].find(person => same(rule, asRule(person))) ?? JSON.stringify(rule)).sort() as People;
-  const changes = (what: string) => dashboard((policy, app) => {
-    const [, adds, person] = /^(adds|removes) (.*)$/.exec(what)!, rule = asRule(person!);
-    policy.include = [...policy.include.filter((other: object) => !same(other, rule)), ...(adds === "adds" ? [rule] : [])];
+  const changes = (what: NonNullable<SignIn["onCloudflare"]>) => dashboard((policy, app) => {
+    const rule = asRule("adds" in what ? what.adds : what.removes);
+    policy.include = [...policy.include.filter((other: object) => !same(other, rule)), ...("adds" in what ? [rule] : [])];
     // Then a deploy has something to write, whatever it thinks of the list.
     if (renamed) app.name = "My CI";
   });
   fake.logins = [membersLogin, pin];
-  if (before !== "a new host") await ci([before.includes("the members") ? "--members" : "--no-members", ...before.filter(person => person !== "the members").flatMap(person => ["--email", email(person)])]);
+  if (before !== "a new host") await ci([before.includes("the members") ? "--members" : "--no-members", ...named(before.filter(person => person !== "the members"))]);
   if (loginForMembers) fake.logins = [pin];
   const known = { ...process.env };
   if (onCloudflare) changes(onCloudflare);
   const kept = JSON.stringify([fake.app, fake.logins]);
-  const options = { ...(whileItRuns ? { during: () => changes(whileItRuns) } : {}), ...(loginForMembers?.startsWith("Ada") ? { answer: loginForMembers === "Ada says yes" } : {}) };
+  const options = { ...(whileItRuns ? { during: () => changes(whileItRuns) } : {}), ...(loginForMembers && loginForMembers !== "nobody is there to ask" ? { answer: loginForMembers === "Ada says yes" } : {}) };
   if (whileItRuns) dashboard((_, app) => { app.name = "My CI"; });
   if (runs === "the host deploys itself") process.env.EFFECT_CI_OPERATORS_CHOSEN = "", process.env.EFFECT_CI_OPERATOR_EMAILS = known.EFFECT_CI_OPERATOR_EMAILS;
-  const end = await (runs === "the host deploys itself" ? deploy(options) : ci(flags(runs), options)).then(() => undefined, stopped);
+  const end = await (runs === "the host deploys itself" ? deploy(options) : ci([...(flag ? [flag] : []), ...named(emails)], options)).then(() => undefined, stopped);
   return end && kept === JSON.stringify([fake.app, fake.logins]) ? end : people();
 };
 
-type Rule = (typeof ruleOnCloudflare)[keyof typeof ruleOnCloudflare][number];
+type Row = (typeof ruleOnCloudflare)[number]; type Rule = Row["rule"];
 const key = { allowed_authenticators: ["security_key"], mfa_disabled: false };
 /** How Cloudflare writes each rule, and what setup says about the first list. */
 const rules: Readonly<Record<Rule, readonly [set: (policy: any, app: any) => void, says?: string]>> = {
@@ -55,8 +55,8 @@ const rules: Readonly<Record<Rule, readonly [set: (policy: any, app: any) => voi
   "a security key, for the whole host": [(_, app) => { app.mfa_config = key; }],
 };
 /** What becomes of a rule when Ada runs a setup that has something to write, and when it is set while that setup runs. */
-export const becomesOf = async (t: After, rule: Rule): Promise<keyof typeof ruleOnCloudflare> => {
-  const { ci, dashboard, fake } = cloudflare(t), [set, says] = rules[rule], everyone = ["--email", email("Ada"), "--email", email("Bob")];
+export const becomesOf = async (t: After, rule: Rule): Promise<Omit<Row, "rule">> => {
+  const { ci, dashboard, fake } = cloudflare(t), [set, says] = rules[rule], everyone = named(["Ada", "Bob"]);
   const all = () => JSON.stringify([fake.app.policies, fake.app.mfa_config]);
   const lasting = () => JSON.stringify([fake.app.policies.map((policy: any) => policy.session_duration), fake.app.mfa_config]);
   const stops = async (flags: ReadonlyArray<string>, during?: () => void) => {
@@ -75,8 +75,8 @@ export const becomesOf = async (t: After, rule: Rule): Promise<keyof typeof rule
   }
   if (!says) dashboard(set);
   const ruled = lasting();
-  if (await stops([])) return await stops(everyone) ? "it stops, also with --email" : plain === all() ? "it stops" : Promise.reject(Error(all()));
+  if (await stops([])) return await stops(everyone) ? { ciSetup: "it stops", namingEveryone: "it stops" } : plain === all() ? { ciSetup: "it stops", namingEveryone: "it goes" } : Promise.reject(Error(all()));
   // Also when the people change.
-  await ci(["--email", email("Cid")]);
-  return !says && ruled !== started && ruled === lasting() ? "it stays" : Promise.reject(Error(all()));
+  await ci(named(["Cid"]));
+  return !says && ruled !== started && ruled === lasting() ? { ciSetup: "it stays", namingEveryone: "it stays" } : Promise.reject(Error(all()));
 };
