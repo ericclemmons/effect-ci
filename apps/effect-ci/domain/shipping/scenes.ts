@@ -1,199 +1,293 @@
-// What is live, and may this commit replace it? The scenes. People own this folder.
-// They start where ../landing ends: a commit is on main, and main's run of it checks it, deploys it, and then announces it.
-//
-//   to deploy   a step that is given a secret, since only such a step can ship anything. The host can't see what it ships, or to where.
-//   live        what the last deploy left there. One that is stopped leaves half a version
-//
-// Not in here: whether a build is made again (../reuse), who says yes to a deploy (../approvals), and that a stopped deploy cleans up behind it.
+// What is live, and may this commit replace it? The scenes. People own this folder; the words and the rules are in shipping.ts.
+// `when` something happens, `then` this follows. What isn't said doesn't happen: no other deploy starts, waits or ends, nothing else is live.
+// Each one is played by the model and by the host's real code.
+import type { Aggregate } from "@alchemy.run/domain";
+import { Story, type StepOf, type WhenStep } from "@alchemy.run/domain/Story";
+import { DeployIsntNeeded, DeployIsStopped, DeployNeverStarts, DeployStarts, DeployWaits, EndDeploy, FindOutItWasStopped, GetToTheDeploy, HalfIsLive, IsLive, Land, Live, LoseTrack,
+  ShowsAsFailed, ShowsAsReplaced, StartByHand, StopRun } from "./shipping.ts";
+
+const { when, then } = Story, live = Live.ref("live");
+const [ada, bob, cid] = ["Ada", "Bob", "Cid"], [v1, v2, v3] = ["v1", "v2", "v3"];
+export type Command = Aggregate.CommandOf<typeof Live>;
+export interface Scene { readonly name: string; readonly steps: ReadonlyArray<WhenStep<Command> | StepOf<"Then">> }
+const scene = (name: string, ...steps: Scene["steps"]): Scene => ({ name, steps });
 
 // ── One after the other. A deploy ends only where it says so ────────────────
 
-type Who = "Ada" | "Bob" | "Cid";
-/** Ada's commit says v1, Bob's v2 and Cid's v3. */
-type Happens =
-  | `${Who}'s commit lands` | "Cid goes back to v1, and that lands"
-  | `${Who}'s commit lands, and its run is slow` | `${Who}'s run gets to its deploy`
-  | `${Who}'s deploy passes` | `${Who}'s deploy fails half way` | `the answer of ${Who}'s deploy gets lost`
-  | `somebody stops ${Who}'s run` | "somebody stops Ada's run, but her deploy may still be at work"
-  | "nobody can tell whether Ada's run goes on" | "it turns out that Ada's run was stopped"
-  | "somebody starts Ada's commit again by hand"
-  | "Bob's commit lands, on another version of Effect CI" | "Bob's commit lands, and calls its deploy step something else";
-type Then = `${Who}'s deploy ${"starts" | "waits" | "is stopped" | "never starts" | "isn't needed"}` | `${"" | "half of "}v${1 | 2 | 3} is live`
-  | `${Who}'s commit shows as ${"failed" | `replaced by ${Who}'s`}`;
-export type Scene = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]> };
-
-export const scenes: ReadonlyArray<Scene> = [
+export const scenes = [
   // Two deploys are never at work at once.
-  { name: "A deploy waits until the one before it has ended", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Bob's commit lands", "Bob's deploy waits"],
-    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-  ] },
-  { name: "… and so does a third one", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Bob's commit lands", "Bob's deploy waits"],
-    ["Cid's commit lands", "Cid's deploy waits"],
-    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v3 is live"],
-  ] },
-  { name: "… also while nobody can tell whether the first run goes on", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["nobody can tell whether Ada's run goes on"],
-    ["Bob's commit lands", "Bob's deploy waits"],
-    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-  ] },
-  { name: "… and when it turns out to be stopped, its deploy is stopped too, and the next one starts", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["nobody can tell whether Ada's run goes on"],
-    ["Bob's commit lands", "Bob's deploy waits"],
-    ["it turns out that Ada's run was stopped", "Ada's deploy is stopped", "half of v1 is live", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-  ] },
-  { name: "Somebody stops a run: the next one stops what it left at work, and then starts", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["somebody stops Ada's run"],
-    ["Bob's commit lands", "Ada's deploy is stopped", "half of v1 is live", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-  ] },
-  { name: "… but while that may still be at work, it waits", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["somebody stops Ada's run, but her deploy may still be at work"],
-    ["Bob's commit lands", "Bob's deploy waits"],
-    ["Ada's deploy passes", "v1 is live", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-  ] },
-  { name: "The answer of a deploy gets lost: it is stopped, and the next one starts", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["the answer of Ada's deploy gets lost", "Ada's deploy is stopped", "half of v1 is live", "Ada's commit shows as failed"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-  ] },
-  { name: "Somebody stops a run while it waits: it never deploys", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Bob's commit lands", "Bob's deploy waits"],
-    ["somebody stops Bob's run"],
-    ["Ada's deploy passes", "v1 is live", "Bob's deploy never starts"],
-  ] },
+  scene("A deploy waits until the one before it has ended",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployWaits({ commit: bob })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 }), new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+  ),
+  scene("… and so does a third one",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployWaits({ commit: bob })),
+    when(new Land({ commit: cid, version: v3 })),
+    then(live, new DeployWaits({ commit: cid })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 }), new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 }), new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v3 })),
+  ),
+  scene("… also while nobody can tell whether the first run goes on",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new LoseTrack({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployWaits({ commit: bob })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 }), new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+  ),
+  scene("… and when it turns out to be stopped, its deploy is stopped too, and the next one starts",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new LoseTrack({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployWaits({ commit: bob })),
+    when(new FindOutItWasStopped({ commit: ada })),
+    then(live, new DeployIsStopped({ commit: ada }), new HalfIsLive({ version: v1 }), new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+  ),
+  scene("Somebody stops a run: the next one stops what it left at work, and then starts",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new StopRun({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployIsStopped({ commit: ada }), new HalfIsLive({ version: v1 }), new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+  ),
+  scene("… but while that may still be at work, it waits",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new StopRun({ commit: ada, itsDeploy: "may still be at work" })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployWaits({ commit: bob })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 }), new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+  ),
+  scene("The answer of a deploy gets lost: it is stopped, and the next one starts",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "its answer gets lost" })),
+    then(live, new DeployIsStopped({ commit: ada }), new HalfIsLive({ version: v1 }), new ShowsAsFailed({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+  ),
+  scene("Somebody stops a run while it waits: it never deploys",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployWaits({ commit: bob })),
+    when(new StopRun({ commit: bob })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 }), new DeployNeverStarts({ commit: bob })),
+  ),
 
   // An older commit never replaces a newer one.
-  { name: "The run of an older commit comes late: it doesn't deploy, and nothing after its deploy runs", happens: [
-    ["Ada's commit lands, and its run is slow"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-    ["Ada's run gets to its deploy", "Ada's deploy never starts", "Ada's commit shows as replaced by Bob's"],
-  ] },
-  { name: "… also when the newer deploy is still at work", happens: [
-    ["Ada's commit lands, and its run is slow"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Ada's run gets to its deploy", "Ada's deploy waits"],
-    ["Bob's deploy passes", "v2 is live", "Ada's deploy never starts", "Ada's commit shows as replaced by Bob's"],
-  ] },
-  { name: "… but when the newer deploy fails, the older one still goes out", happens: [
-    ["Ada's commit lands, and its run is slow"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Ada's run gets to its deploy", "Ada's deploy waits"],
-    ["Bob's deploy fails half way", "half of v2 is live", "Ada's deploy starts", "Bob's commit shows as failed"],
-    ["Ada's deploy passes", "v1 is live"],
-  ] },
-  { name: "… and so it does when somebody starts it by hand", happens: [
-    ["Ada's commit lands, and its run is slow"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-    ["somebody starts Ada's commit again by hand", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-  ] },
+  scene("The run of an older commit comes late: it doesn't deploy, and nothing after its deploy runs",
+    when(new Land({ commit: ada, version: v1, itsRun: "is slow" })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+    when(new GetToTheDeploy({ commit: ada })),
+    then(live, new DeployNeverStarts({ commit: ada }), new ShowsAsReplaced({ commit: ada, by: bob })),
+  ),
+  scene("… also when the newer deploy is still at work",
+    when(new Land({ commit: ada, version: v1, itsRun: "is slow" })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new GetToTheDeploy({ commit: ada })),
+    then(live, new DeployWaits({ commit: ada })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 }), new DeployNeverStarts({ commit: ada }), new ShowsAsReplaced({ commit: ada, by: bob })),
+  ),
+  scene("… but when the newer deploy fails, the older one still goes out",
+    when(new Land({ commit: ada, version: v1, itsRun: "is slow" })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new GetToTheDeploy({ commit: ada })),
+    then(live, new DeployWaits({ commit: ada })),
+    when(new EndDeploy({ commit: bob, how: "fails half way" })),
+    then(live, new HalfIsLive({ version: v2 }), new DeployStarts({ commit: ada }), new ShowsAsFailed({ commit: bob })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+  scene("… and so it does when somebody starts it by hand",
+    when(new Land({ commit: ada, version: v1, itsRun: "is slow" })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+    when(new StartByHand({ commit: ada })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
 
   // Going back to v1 always ends with v1 live, though nothing in it is new.
-  { name: "Going back deploys the old version again", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v1 is live"],
-  ] },
-  { name: "… also when the new version failed half way", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Bob's deploy fails half way", "half of v2 is live", "Bob's commit shows as failed"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v1 is live"],
-  ] },
-  { name: "… or its answer got lost", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["the answer of Bob's deploy gets lost", "Bob's deploy is stopped", "half of v2 is live", "Bob's commit shows as failed"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v1 is live"],
-  ] },
-  { name: "… or it is still at work", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands", "Bob's deploy starts"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy waits"],
-    ["Bob's deploy passes", "v2 is live", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v1 is live"],
-  ] },
-  { name: "… or its run comes late: then v1 is still live, and stays so", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands, and its run is slow"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy isn't needed"],
-    ["Bob's run gets to its deploy", "Bob's deploy never starts", "Bob's commit shows as replaced by Cid's"],
-  ] },
-  { name: "… or it went out on another version of Effect CI", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands, on another version of Effect CI", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v1 is live"],
-  ] },
-  { name: "… or from a step with another name", happens: [
-    ["Ada's commit lands", "Ada's deploy starts"],
-    ["Ada's deploy passes", "v1 is live"],
-    ["Bob's commit lands, and calls its deploy step something else", "Bob's deploy starts"],
-    ["Bob's deploy passes", "v2 is live"],
-    ["Cid goes back to v1, and that lands", "Cid's deploy starts"],
-    ["Cid's deploy passes", "v1 is live"],
-  ] },
-];
+  scene("Going back deploys the old version again",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+  scene("… also when the new version failed half way",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "fails half way" })),
+    then(live, new HalfIsLive({ version: v2 }), new ShowsAsFailed({ commit: bob })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+  scene("… or its answer got lost",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "its answer gets lost" })),
+    then(live, new DeployIsStopped({ commit: bob }), new HalfIsLive({ version: v2 }), new ShowsAsFailed({ commit: bob })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+  scene("… or it is still at work",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2 })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployWaits({ commit: cid })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 }), new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+  scene("… or its run comes late: then v1 is still live, and stays so",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2, itsRun: "is slow" })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployIsntNeeded({ commit: cid })),
+    when(new GetToTheDeploy({ commit: bob })),
+    then(live, new DeployNeverStarts({ commit: bob }), new ShowsAsReplaced({ commit: bob, by: cid })),
+  ),
+  scene("… or it went out on another version of Effect CI",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2, onAnother: "version of Effect CI" })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+  scene("… or from a step with another name",
+    when(new Land({ commit: ada, version: v1 })),
+    then(live, new DeployStarts({ commit: ada })),
+    when(new EndDeploy({ commit: ada, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+    when(new Land({ commit: bob, version: v2, onAnother: "name for its deploy step" })),
+    then(live, new DeployStarts({ commit: bob })),
+    when(new EndDeploy({ commit: bob, how: "passes" })),
+    then(live, new IsLive({ version: v2 })),
+    when(new Land({ commit: cid, version: v1 })),
+    then(live, new DeployStarts({ commit: cid })),
+    when(new EndDeploy({ commit: cid, how: "passes" })),
+    then(live, new IsLive({ version: v1 })),
+  ),
+] satisfies ReadonlyArray<Scene>;
 
 // ── Tables: each line for itself ────────────────────────────────────────────
 
-/** Everything is live, and this is new when the next commit lands. Which steps run for it? */
-export const whatRunsAgain = {
-  "nothing": [],
-  "a file that no step reads": [],
-  "a file that every step reads": ["check", "deploy", "announce"],
-  "the deploy's secret": ["deploy"],
-  "the deploy's secret, since the last deploy started": ["deploy"],
-  "the account it deploys to": ["deploy"],
-  "nothing, but the last deploy failed": ["deploy", "announce"],
-  "what Bob changed since is back as it was": ["deploy", "announce"],
-  "nothing, but somebody starts it by hand": ["check", "deploy", "announce"],
-  "nothing, and somebody started the last commit again by hand": [],
-  "nothing, but somebody deployed an older commit by hand since": ["deploy", "announce"],
-} satisfies Record<string, ReadonlyArray<"check" | "deploy" | "announce">>;
+/** Everything is live, and then the next commit lands, or somebody starts the last one by hand. Which steps run? */
+export interface Next {
+  readonly isNew: "nothing" | "a file that no step reads" | "a file that every step reads" | "the deploy's secret" | "the account it deploys to";
+  /** What happened since everything went live. */
+  readonly before?: "the secret changed while the deploy ran" | "the deploy failed" | "Bob changed a file, and this changes it back"
+    | "somebody started the last commit again by hand" | "somebody deployed an older commit by hand";
+  readonly startedByHand?: true;
+  readonly runs: ReadonlyArray<"check" | "deploy" | "announce">;
+}
+export const whatRunsAgain: ReadonlyArray<Next> = [
+  { isNew: "nothing", runs: [] },
+  { isNew: "a file that no step reads", runs: [] },
+  { isNew: "a file that every step reads", runs: ["check", "deploy", "announce"] },
+  { isNew: "the deploy's secret", runs: ["deploy"] },
+  { isNew: "the deploy's secret", before: "the secret changed while the deploy ran", runs: ["deploy"] },
+  { isNew: "the account it deploys to", runs: ["deploy"] },
+  { isNew: "nothing", before: "the deploy failed", runs: ["deploy", "announce"] },
+  { isNew: "nothing", before: "Bob changed a file, and this changes it back", runs: ["deploy", "announce"] },
+  { isNew: "nothing", startedByHand: true, runs: ["check", "deploy", "announce"] },
+  { isNew: "nothing", before: "somebody started the last commit again by hand", runs: [] },
+  { isNew: "nothing", before: "somebody deployed an older commit by hand", runs: ["deploy", "announce"] },
+];
 
 /** Only a commit that landed on main deploys, whatever started its run. */
-export const whoDeploys = {
-  "a commit that landed on main": "deploys",
-  "a commit that landed on main, in a project that calls it trunk": "deploys",
-  "a commit that landed on main without a queue, and fails its check": "runs, and deploys nothing",
-  "a commit that waits to land": "runs, and deploys nothing",
-  "a commit on another branch": "runs, and deploys nothing",
-  "a commit on another branch, that landed on main too": "runs, and deploys nothing",
-  "somebody starts main by hand, at a commit that landed": "deploys",
-  "somebody starts main by hand, at one that didn't": "doesn't run",
-  "somebody starts another branch by hand": "runs, and deploys nothing",
-  "the schedule, and main is at a commit that landed": "deploys",
-  "the schedule, and main is at one that didn't": "doesn't run",
-  "an alert from outside, and main is at a commit that landed": "deploys",
-  "an alert from outside, and main is at one that didn't": "doesn't run",
-} satisfies Record<string, "deploys" | "runs, and deploys nothing" | "doesn't run">;
+export interface Run {
+  readonly startedBy: "a push" | "somebody, by hand" | "the schedule" | "an alert from outside";
+  /** "trunk": the project calls its main branch that. */
+  readonly on: "main" | "trunk" | "another branch";
+  /** On main, wherever this run is. */
+  readonly landed: "yes" | "no" | "it waits to" | "yes, without a queue, and it fails its check";
+  readonly then: "deploys" | "runs, and deploys nothing" | "doesn't run";
+}
+export const whoDeploys: ReadonlyArray<Run> = [
+  { startedBy: "a push", on: "main", landed: "yes", then: "deploys" },
+  { startedBy: "a push", on: "trunk", landed: "yes", then: "deploys" },
+  { startedBy: "a push", on: "main", landed: "yes, without a queue, and it fails its check", then: "runs, and deploys nothing" },
+  { startedBy: "a push", on: "main", landed: "it waits to", then: "runs, and deploys nothing" },
+  { startedBy: "a push", on: "another branch", landed: "no", then: "runs, and deploys nothing" },
+  { startedBy: "a push", on: "another branch", landed: "yes", then: "runs, and deploys nothing" },
+  { startedBy: "somebody, by hand", on: "main", landed: "yes", then: "deploys" },
+  { startedBy: "somebody, by hand", on: "main", landed: "no", then: "doesn't run" },
+  { startedBy: "somebody, by hand", on: "another branch", landed: "no", then: "runs, and deploys nothing" },
+  { startedBy: "the schedule", on: "main", landed: "yes", then: "deploys" },
+  { startedBy: "the schedule", on: "main", landed: "no", then: "doesn't run" },
+  { startedBy: "an alert from outside", on: "main", landed: "yes", then: "deploys" },
+  { startedBy: "an alert from outside", on: "main", landed: "no", then: "doesn't run" },
+];
