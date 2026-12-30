@@ -54,6 +54,10 @@ export default defineConfig({
     // Eric, 2026-12-21: tests keep only their type check until the packages and the host are clean.
     files: ["**/*.{test,oracle,spec,e2e,fixture}.*", "**/*.test-support.ts", "**/{test,tests,fixtures,models,verification}/**"],
     rules: Object.fromEntries(Object.keys(rules).map(rule => [rule, "off"])),
+  }, {
+    // Alchemy's domains say `new Landed({ … })`, in its docs and in what its verifier prints.
+    files: ["apps/effect-ci/domain/**"],
+    rules: { "effecttsgo/new-schema-class": "off" },
   }],
   ignorePatterns: [
     // Astro generates these files' types, so a fresh checkout doesn't have them.

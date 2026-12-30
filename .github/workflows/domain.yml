@@ -19,6 +19,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # Typed scenes import what is installed.
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
       - run: node apps/effect-ci/models/page.ts HEAD^1 "$GITHUB_STEP_SUMMARY" > what-the-host-decides.html
       - id: page
         uses: actions/upload-artifact@v7

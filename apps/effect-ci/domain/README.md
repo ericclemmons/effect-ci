@@ -15,7 +15,8 @@ Each folder here is one thing the host decides, in words anybody can read. Peopl
 
 - **`scenes.ts`**: a scene is a list in the order it happens: what somebody does, then what the host does. Where no order matters it is a table. Start here. A new case is a few lines.
 - **`rules.ts`**: what holds in every case, also in those nobody wrote down.
-- **`words.ts`**: what the rules' words mean. Only where the order of things matters.
+
+In [landing](landing) all of it is typed code, and the other five will follow: `landing.ts` has what somebody can do (commands), what everybody can see (events), what follows from what, and the rules. `scenes.ts` is made of those: `when(new PushToMain({ change: login }))`, `then(main, new Landed({ change: login }))`. A change to either is a few green and red lines in the diff, and what no longer fits doesn't compile.
 
 ## Change what the host does
 

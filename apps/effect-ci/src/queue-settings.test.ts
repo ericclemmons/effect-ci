@@ -36,19 +36,17 @@ const branch = (s: Host, name: string, from: string, text = name) => {
 };
 
 // ../domain/landing/protected.ts says what comes of each push.
-const given: Readonly<Record<string, ReadonlyArray<MergeQueueSettings | { readonly protect: ReadonlyArray<string> }>>> = {
-  "main": [], "main, with a queue": [{}], "staging, in CI.protect": [{ protect: ["staging"] }], "staging, with a queue": [{ branches: ["staging"] }], "any other branch": [{ protect: ["staging"] }] };
-for (const [which, may] of Object.entries(whatAPushMayDo)) test(`a push to ${which} that deletes it, force-pushes it, or fails its checks`, async () => {
-  const s = await host(), to = /^(main|staging)/.exec(which)?.[0] ?? "feature";
+for (const { to, keptBy, ...may } of whatAPushMayDo) test(`a push to ${to}${keptBy ? `, in ${keptBy},` : ""} that deletes it, force-pushes it, or fails its checks`, async () => {
+  const s = await host(), given = keptBy === "CI.mergeQueue" ? [to === "main" ? {} : { branches: [to] }] : to === "main" ? [] : [{ protect: ["staging"] }];
   try {
-    const base = s.commit(says(given[which]!));
+    const base = s.commit(says(given));
     await s.push("main"); if (to !== "main") await s.push(`main:${to}`);
     const came = async (spec: string) => { const before = s.storageHead(to), { output } = await s.push(spec); return s.storageHead(to) === before ? "refused" : output.includes(`✓ ${to} → `) ? "lands" : "taken"; };
     branch(s, "red", base, "broken");
     const fails = await came(`red:${to}`);
     git(s.work, "switch", "-q", "--orphan", "off"); writeFileSync(join(s.work, "file.txt"), says([])); git(s.work, "add", "."); git(s.work, "commit", "--quiet", "-m", "off");
     const forced = await came(`+off:${to}`);
-    assert.deepEqual([await came(`:${to}`), forced, fails], may);
+    assert.deepEqual({ deletesIt: await came(`:${to}`), forcePushesIt: forced, failsItsChecks: fails }, may);
   } finally { await s.close(); }
 });
 

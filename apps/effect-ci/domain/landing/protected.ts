@@ -41,12 +41,12 @@ export const withCi: ReadonlyArray<{ readonly pushes: string; readonly origin?: 
 // ── What a push may do, by the branch it is for ─────────────────────────────
 // The ci.ts that main is at decides it for every branch, never the one that is pushed.
 
-export const columns = { whatAPushMayDo: ["deletes it", "force-pushes it", "fails its checks"] } as const;
 type May = "refused" | "taken" | "lands";
-export const whatAPushMayDo: Readonly<Record<string, readonly [May, May, May]>> = {
-  "main":                   ["refused", "refused", "lands"],
-  "main, with a queue":     ["refused", "refused", "refused"],
-  "staging, in CI.protect": ["refused", "refused", "lands"],
-  "staging, with a queue":  ["refused", "refused", "refused"],
-  "any other branch":       ["taken",   "taken",   "taken"],
-};
+interface Row { readonly to: "main" | "staging" | "feature"; readonly keptBy?: "CI.mergeQueue" | "CI.protect"; readonly deletesIt: May; readonly forcePushesIt: May; readonly failsItsChecks: May }
+export const whatAPushMayDo: ReadonlyArray<Row> = [
+  { to: "main", deletesIt: "refused", forcePushesIt: "refused", failsItsChecks: "lands" },
+  { to: "main", keptBy: "CI.mergeQueue", deletesIt: "refused", forcePushesIt: "refused", failsItsChecks: "refused" },
+  { to: "staging", keptBy: "CI.protect", deletesIt: "refused", forcePushesIt: "refused", failsItsChecks: "lands" },
+  { to: "staging", keptBy: "CI.mergeQueue", deletesIt: "refused", forcePushesIt: "refused", failsItsChecks: "refused" },
+  { to: "feature", deletesIt: "taken", forcePushesIt: "taken", failsItsChecks: "taken" }, // any other branch
+];
