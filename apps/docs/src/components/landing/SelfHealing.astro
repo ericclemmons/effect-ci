@@ -13,7 +13,7 @@ const stepsFile = file(false, true)
 // The line that answers the event is lit while it does; its other lines too, when it has more than one.
 const lit = ({ code, added, lit: [from, to] }: (typeof versions)[number]) => ({ line(node: { properties: Record<string, unknown> }, n: number) {
   const all = code.split("\n"), first = all.findIndex(line => line.startsWith(`  ${added}: `)), i = n - 1
-  if (i === first || i > first && /^ {4}/.test(all[i]!) || added === "Schedule" && all[i]!.startsWith("export const schedule")) node.properties["data-during"] = `${from}-${to}`
+  if (i === first || i > first && /^ {4}/.test(all[i]!) || added === "MergeQueue" && all[i]!.includes("CI.mergeQueue()") || added === "Schedule" && all[i]!.startsWith("export const schedule")) node.properties["data-during"] = `${from}-${to}`
 } })
 // The page shows ci.steps.ts from `checks` on; the agent's step comes with the alert.
 const shown = stepsFile.slice(stepsFile.indexOf("export const checks")).split("\n"), agentFrom = shown.findIndex(line => line.startsWith("export const agent"))

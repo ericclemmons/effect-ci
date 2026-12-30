@@ -553,6 +553,8 @@ export interface SupersedeOptions {
   /** The default branch's own run of a commit its merge queue landed: the queue candidate's
    * coordinator. Its pass of exactly this commit is what landed it, so it counts here. */
   readonly landedFrom?: BranchCoordinatorApi
+  /** That run, of a commit that landed before any check of it: the default branch has no merge queue. */
+  readonly landedFirst?: boolean
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
@@ -635,6 +637,10 @@ export const branchSupersede = (options: {
   readonly pushed?: (commit?: string) => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> } | undefined>
   readonly alive?: SupersedeOptions["alive"]
   readonly defaultBranch: string
+  /** The run's commit landed on this branch, not the default one, through the branch's own merge queue. */
+  readonly fromQueue?: boolean
+  /** The run's commit landed on the default branch before any check of it: that one has no merge queue. */
+  readonly landedFirst?: boolean
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
   readonly installed?: InstalledFrom
@@ -672,9 +678,10 @@ export const branchSupersede = (options: {
     ...(options.alive ? { alive: options.alive } : {}),
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
-    ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
+    ...((isDefault || options.fromQueue) && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: () => candidates(queue.base, landings, revision) } : {}),
     ...(!isDefault && !queue && options.landed ? { mainLandings: () => candidates(options.defaultBranch, options.landed!) } : {}),
+    ...(isDefault && options.landedFirst ? { landedFirst: true } : {}),
     ...(queue && pushed ? { pushed: async commit => {
       const found = await pushed(commit)
       return found && { coordinator: branchCoordinator(options.namespace, options.repository, found.branch), runs: found.runs }
@@ -880,9 +887,11 @@ const mayShip = (check: AskedCheck): boolean => Object.keys(check.variables ?? {
 
 /** Its answer belongs to the content it read, whenever and on whichever commit it ran. Not so for a check that may ship, or that comes after
  * one: what is live is no content of its commit, so for those every commit that ran since counts (`changedSince`), and going back runs
- * them again. On the default branch that may be any step its merge queue didn't check first, also one that is given no secret. */
-const byContent = async (options: Pick<SupersedeOptions, "landedFrom">, check: AskedCheck): Promise<boolean> =>
-  !mayShip(check) && !afterSecrets(check) && (!options.landedFrom || await options.landedFrom.ran(checkStep(check)))
+ * them again. On the default branch that may be any step its merge queue didn't check first, also one that is given no secret. Where it has no
+ * queue, a branch did check it first when this very command passed on one, on any content. */
+const byContent = async (options: Pick<SupersedeOptions, "landedFrom" | "landedFirst" | "shared" | "environment" | "forced">, check: AskedCheck): Promise<boolean> =>
+  !mayShip(check) && !afterSecrets(check) && (!options.landedFrom || await options.landedFrom.ran(checkStep(check))
+    || !!options.landedFirst && !!(await options.shared?.answers(checkKey(options, check), check.run))?.some(({ state }) => state === "passed"))
 
 /** What changed between two commits, for `check`. Another commit gives a check that asked for the commit's name the same
  * result, but for that name, while no file it read changed. One that is given a secret, or that a person approves (it, or

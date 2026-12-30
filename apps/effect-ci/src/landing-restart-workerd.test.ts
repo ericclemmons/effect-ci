@@ -181,7 +181,7 @@ for (const [kind, answers] of kinds) for (const point of ["main moved", "landed 
   // Whatever may still come: a late event, an alarm, a retry.
   await wait(later);
   const state = await h.quiet(), run = await h.read<string>(`/run/${landedRunId("app", "main", first)}`);
-  const seen = { report: pushed.report, said: pushed.said, main: state.refs["refs/heads/main"], told: state.told, queue: state.queue, "main's run": run, "recorded as landed": await h.read(`/landed/${first}`), "queue's run": await h.read(`/run/${queueRunId("app", first)}`) };
+  const seen = { report: pushed.report, said: pushed.said, main: state.refs["refs/heads/main"], told: state.told, queue: state.queue, "main's run": run, "recorded as landed": await h.read(`/landed/${first}`), "queue's run": await h.read(`/run/${queueRunId("app", "main", first)}`) };
   t.diagnostic(JSON.stringify(seen, null, 1));
   assert.equal(state.refs["refs/heads/main"], first, "main has the commit");
   assert.match(pushed.report, /ok refs\/heads\/main/, "the pusher hears that it landed");

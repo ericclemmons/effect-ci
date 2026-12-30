@@ -105,7 +105,7 @@ export const runEnvironment = async (
   run: { readonly instanceId: string; readonly ref?: string; readonly schedule?: { readonly cron: string; readonly scheduledTime: number };
     readonly queue?: { readonly base: string }; readonly revision?: string;
     readonly event?: { readonly type: string; readonly payload: unknown };
-    /** The host landed this commit on this ref, its default branch, after its MergeQueue run passed
+    /** The host landed this commit on this ref, its default branch: after its MergeQueue run passed, or at once without a queue
      * (artifacts-push.ts landedRun). Nothing else deploys: not a raw push, not `POST /runs`. */
     readonly landed?: boolean },
   minting: Minting,

@@ -1,5 +1,5 @@
 // Which branch is protected: the first push to a repository decides it, for good. People own this folder.
-// On the protected branch nothing lands unchecked, and nobody deletes it. Any other branch moves at once, red or not.
+// Nobody deletes it or rewrites what is on it. More branches are kept like it when main's ci.ts says so: `whatAPushMayDo`.
 // "a guess": the push says so, and that it can't be changed later.
 
 /** `git push` knows only what it brings. */
@@ -37,3 +37,16 @@ export const withCi: ReadonlyArray<{ readonly pushes: string; readonly origin?: 
   { pushes: "feature", origin: "has nothing on develop yet", cloneSays: "develop", protects: "develop", guess: true },
   { pushes: "main", origin: "has nothing on develop yet", cloneSays: "develop", protects: "main", guess: true },
 ];
+
+// ── What a push may do, by the branch it is for ─────────────────────────────
+// The ci.ts that main is at decides it for every branch, never the one that is pushed.
+
+export const columns = { whatAPushMayDo: ["deletes it", "force-pushes it", "fails its checks"] } as const;
+type May = "refused" | "taken" | "lands";
+export const whatAPushMayDo: Readonly<Record<string, readonly [May, May, May]>> = {
+  "main":                   ["refused", "refused", "lands"],
+  "main, with a queue":     ["refused", "refused", "refused"],
+  "staging, in CI.protect": ["refused", "refused", "lands"],
+  "staging, with a queue":  ["refused", "refused", "refused"],
+  "any other branch":       ["taken",   "taken",   "taken"],
+};

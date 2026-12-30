@@ -3,12 +3,13 @@
 //
 //   a change      what somebody pushes to main, with everything in it
 //   a candidate   what main would be with that change: the change, on top of one exact commit
-//   it ships      main's own run of it starts, the one that deploys; or an earlier run deployed the very same files already
+//   it ships      main's own run of it gets to its deploy; or an earlier run deployed the very same files already
+//   a queue       main's ci.ts may ask for one (CI.mergeQueue): then a change is checked before it lands, and otherwise right after
 //
 // Not in here: how fast it goes, the texts people read, spending limits, whether a deploy succeeds.
 // Somebody may push to main around the host, straight to where Git keeps it. The host takes that back and checks it first.
 // Known limit: in the moment before it does, main is at something nobody checked, and somebody else may hear too early that main has
-// their change. What always holds, also then: nothing lands unchecked, nothing else ships, and main ends at a commit that passed.
+// their change. What always holds, also then: with a queue nothing lands unchecked, nothing else ships, and main ends at a commit that passed.
 import { heardAbout, landed, refused, sameCommit, waitsForChecks, whatBecameOf, when, type Candidate, type Change, type Everything, type RulesAbout, type Together } from "./words.ts";
 
 // ── At every moment ─────────────────────────────────────────────────────────
@@ -21,22 +22,28 @@ export const change = {
 } satisfies RulesAbout<Change>;
 
 export const candidate = {
-  "What lands has passed, on top of exactly what main was": (candidate) => when(candidate.landed, candidate.found === "it passed" && candidate.onto === candidate.mainWas),
+  "What lands is on top of exactly what main was": (candidate) => when(candidate.landed, candidate.onto === candidate.mainWas),
+  "Only what passed ships": (candidate) => when(candidate.timesShipped > 0, candidate.found === "it passed"),
   "Only what landed ships, and only once": (candidate) => when(candidate.timesShipped > 0, candidate.landed && candidate.timesShipped === 1),
 } satisfies RulesAbout<Candidate>;
 
 export const together = {
-  "Main is only ever at a commit that passed": ({ main, candidate }) => when(sameCommit(main.at, candidate), candidate.landed && candidate.found === "it passed"),
   "People hear what really became of it": ({ change, candidate }) => when(heardAbout(change, candidate), change.heard === whatBecameOf(candidate)),
   "Whoever is refused hears about their own change": ({ change, candidate }) => when(refused(change) && heardAbout(change, candidate), candidate.change === change.id),
   "Nobody is refused because of a change that did not land": ({ change, below }) => when(refused(change) && sameCommit(change.onTopOf, below), below.landed),
   "Changes land in the order they came": ({ first, later }) => when(landed(first) && landed(later) && first.pushedAs < later.pushedAs, first.landedAs < later.landedAs),
 } satisfies RulesAbout<Together>;
 
+/** Only where main has a queue. */
+export const withAQueue = {
+  "What lands has passed, on top of exactly what main was": ({ candidate }) => when(candidate.landed, candidate.found === "it passed" && candidate.onto === candidate.mainWas),
+  "Main is only ever at a commit that passed": ({ main, candidate }) => when(sameCommit(main.at, candidate), candidate.landed && candidate.found === "it passed"),
+} satisfies RulesAbout<Together>;
+
 // ── Once nothing moves any more ─────────────────────────────────────────────
 
 export const inTheEnd = {
-  "What landed has shipped": ({ candidates }) => candidates.every((candidate) => when(candidate.landed, candidate.timesShipped === 1)),
+  "What landed and passed has shipped": ({ candidates }) => candidates.every((candidate) => when(candidate.landed && candidate.found === "it passed", candidate.timesShipped === 1)),
   "Whoever pushed has heard, unless they wait for checks that still run": ({ changes, candidates }) =>
     changes.every((change) => when(change.pushedAs > 0, change.answers === 1 || waitsForChecks(change, { changes, candidates }))),
 } satisfies RulesAbout<Everything>;
@@ -45,6 +52,7 @@ export const inTheEnd = {
 
 export const canHappen = {
   "A change lands": ({ changes }) => changes.some(landed),
-  "A change is refused because it did not pass": ({ changes }) => changes.some((change) => change.heard === "it did not pass"),
+  "With a queue, a change is refused because it did not pass": ({ changes }) => changes.some((change) => change.heard === "it did not pass"),
   "A change is refused because it conflicts with main": ({ changes }) => changes.some((change) => change.heard === "it conflicts with main"),
+  "Without a queue, a change lands and does not pass": ({ candidates }) => candidates.some((candidate) => candidate.landed && candidate.found === "it did not pass"),
 } satisfies RulesAbout<Everything>;

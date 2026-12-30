@@ -1,8 +1,10 @@
 // How a change gets onto main: the scenes. People own this folder.
 // A scene is a list, in the order it happens: what somebody does or a check says, and then what the host does.
 //
-//   lands        main has it, it has shipped, and whoever pushed it has heard so
+//   lands        main has it, and whoever pushed it has heard so. It has shipped, too: without a queue only once it passed
 //   is refused   it stays off main, and whoever pushed it has heard why
+//
+// Whether main has a queue is up to the ci.ts that main is at (CI.mergeQueue). `scenes` are with one, `withoutAQueue` without.
 //
 // Each one is played three ways: by the model, by the host's real code, and by that code again and again
 // while one call to the outside fails, loses its answer, or the host restarts right after it. It must always end like this.
@@ -22,6 +24,7 @@ type Happens =
 type Then = `${Change} lands` | `${Change} is refused` | `${Change} is refused: it conflicts with main` | `main is without ${Change} again`;
 export type Scene = { readonly name: string; readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]> };
 
+/** Main has a merge queue: what doesn't pass stays off it. */
 export const scenes: ReadonlyArray<Scene> = [
   {
     name: "A change that passes lands",
@@ -174,6 +177,27 @@ export const scenes: ReadonlyArray<Scene> = [
       ["Bob pushes search"],
       ["login fails"],
       ["search passes", "search lands"],
+    ],
+  },
+];
+
+/** Main has no queue: a change lands at once, and main's own run checks it then. What fails there is on main, and never ships (./rules.ts). */
+export const withoutAQueue: ReadonlyArray<Scene> = [
+  {
+    name: "Without a queue a change lands at once, and stays on main when its checks fail",
+    happens: [
+      ["Ada pushes login", "login lands"],
+      ["Bob pushes search", "search lands"],
+      ["search passes"],
+      ["login fails"],
+    ],
+  },
+  {
+    name: "Without a queue two people change the same line: the first one wins, also when it is broken",
+    happens: [
+      ["Ada pushes login", "login lands"],
+      ["Bob pushes search, to the same line as login", "search is refused: it conflicts with main"],
+      ["login fails"],
     ],
   },
 ];

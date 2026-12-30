@@ -38,6 +38,8 @@ export const world = (main = "main") => {
     says: new Map<string, string>(),
     /** The steps that are at work until somebody ends them: `Ada deploy`. */
     held: new Set<string>(),
+    /** The steps that fail. */
+    fails: new Set<string>(),
     /** The steps that can't be stopped for certain. */
     unstoppable: new Set<string>() };
   // A commit goes by its author's name.
@@ -83,7 +85,7 @@ export const world = (main = "main") => {
     });
   })()).get(id)!;
   const host = new Host({ storage: storage() }, {});
-  const index = Object.fromEntries(["landed", "setLanded", "landings", "runFor", "setRunFor", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing",
+  const index = Object.fromEntries(["landed", "setLanded", "landedFirst", "landings", "runFor", "setRunFor", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing",
     "answeredBy", "setAnswered"].map(name => [name, host[name].bind(host)])) as unknown as Required<RunIndex>;
   const secret = (value: string) => ({ EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value, hosts: ["api.example.com"] }) });
   const environment = () => ({ EFFECT_CI_ARTIFACTS_NAMESPACE: namespace, ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: outside.version,
@@ -121,7 +123,7 @@ export const world = (main = "main") => {
           over(how === "passes" ? 0 : supersededExitCode);
         };
         started.set(container, { step, end, stop });
-        if (!outside.held.has(step)) end("passes");
+        if (outside.fails.has(step)) over(CIInternal.checkExit.own); else if (!outside.held.has(step)) end("passes");
       });
       // The host keeps no records of a run without a branch, or of another host's repository.
       if (!supersede || !options) return execute();
@@ -147,6 +149,8 @@ export const world = (main = "main") => {
     commit: (by: string, app: string, readme = "") => { commits.set(idOf(by), { by, files: { app, readme } }); return idOf(by); },
     /** The queue checks it first, once. */
     lands: async (by: string) => { const revision = idOf(by); await start(`queue-${revision}`, { ref: queueRef(main, revision), revision, queue: { base: main } }); outside.head = revision; await index.setLanded(repo, main, revision); },
+    /** No queue: nothing checked it before. */
+    landsFirst: async (by: string) => { outside.head = idOf(by); await index.setLanded(repo, main, idOf(by), true); },
     /** Main's own run of a commit that landed, unless the host says that nothing has to run. */
     mainRuns: async (by: string) => {
       const made = await startLandedRun(environment(), workflow as never, index, repo, main, idOf(by), answering(platform()));

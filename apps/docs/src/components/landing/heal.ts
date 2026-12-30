@@ -7,12 +7,12 @@ export const flag = { on: at.on + 1200, off: 25000, again: at.again + 1200, gone
 export const alert = at.on + 4200, changed = flag.off + 3000, weekly = at.weekly + 1500
 const prompts = { alert: "Investigate the alert and stop the errors", flag: "Fix the bug behind the flag that was turned off", weekly: "Remove flags that have been on and unchanged for 7 days" }
 const both = 'Push: ({ branch }) => branch === "main" ? deploy : checks,'
-const version = (names: string, events: string[], schedule = "") => `import * as CI from "effect-ci"
+const version = (names: string, events: string[], schedule = "", queue = events.includes("MergeQueue: checks,")) => `import * as CI from "effect-ci"
 ${names.includes("Effect") ? 'import * as Effect from "effect/Effect"\n' : ""}import { ${names.replace("Effect, ", "")} } from "./ci.steps.ts"
 ${schedule && `\nexport const schedule = "${schedule}"\n`}
 export default CI.on({
 ${events.map(event => `  ${event}`).join("\n")}
-})`
+})${queue ? ".pipe(CI.provide(CI.mergeQueue()))" : ""}`
 const alerted = `WorkersAlert: agent("${prompts.alert}"),`
 const changedFlag = ["FlagChanged: ({ enabled }) => enabled", "  ? Effect.void", `  : agent("${prompts.flag}"),`]
 /** ci.ts, from when it looks like this, and the event that is new in it. */

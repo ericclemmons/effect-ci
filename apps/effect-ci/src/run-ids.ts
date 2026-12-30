@@ -12,9 +12,9 @@ export const hostRunId = (kind: string, repo: string, ...values: ReadonlyArray<s
  * reuse one Workflow instance. */
 export const artifactsRunId = (repo: string, revision: string): string => hostRunId("artifacts", repo, revision);
 
-/** A commit's MergeQueue run: its own, never one of its push runs. Steps can depend on the
+/** A commit's MergeQueue run for the branch it is to land on: another branch's checks may differ. Its own, never one of its push runs. Steps can depend on the
  * event, so a feature branch's Push run never stands in for it: only checks that didn't use the event do (`pushedRuns`). */
-export const queueRunId = (repo: string, revision: string): string => hostRunId("artifacts-queue", repo, revision);
+export const queueRunId = (repo: string, branch: string, revision: string): string => hostRunId("artifacts-queue", repo, revision, branch);
 
 /** The id of `branch`'s own run of a commit the queue landed: not the queue run's. */
 export const landedRunId = (repo: string, branch: string, revision: string) => hostRunId("artifacts-landed", repo, revision, branch);

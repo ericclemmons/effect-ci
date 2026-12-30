@@ -121,4 +121,5 @@ export default CI.on({
   PullRequest: validate,
   MergeQueue: validate,
   Dispatch: afterRelease,
-});
+  // The host deploys itself from main, so only what passed gets there.
+}).pipe(CI.provide(CI.mergeQueue()));

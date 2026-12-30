@@ -88,6 +88,9 @@ export interface StorageOptions {
   readonly eventsAfter?: number;
   /** Whether an earlier run answers a commit, so that it needs none. */
   readonly answered?: Answered;
+  /** The queue main's `ci.ts` provides for a branch, and the branches it protects. Default: a queue for main. */
+  readonly settings?: NonNullable<Parameters<typeof memoryQueues>[0]["settings"]>;
+  readonly protects?: NonNullable<Parameters<typeof gitEndpoint>[1]["protects"]>;
   /** The password a Git request needs. Default: none is asked. */
   readonly signIn?: string;
   /** Runs a run's checks for real: whether they passed. Default: red when a text file says "broken". */
@@ -218,7 +221,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
   /** What the queue does after its answer. */
   const left: Array<Promise<unknown>> = [];
-  const queue = memoryQueues({ environment, workflow, ...(options.answered ? { answered: options.answered } : {}), later: work => { left.push(work); } });
+  const queue = memoryQueues({ environment, workflow, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}), ...(options.settings ? { settings: options.settings } : {}), later: work => { left.push(work); } });
   // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
@@ -290,7 +293,7 @@ export const setup = async (options: StorageOptions = {}) => {
     } } : {};
     const answer = await gitEndpoint(new Request(`http://${request.headers.host}${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      ...calls, environment, workflow, queue, pollMs: options.pollMs ?? 20, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}),
+      ...calls, environment, workflow, queue, ...(options.protects ? { protects: options.protects } : {}), pollMs: options.pollMs ?? 20, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();

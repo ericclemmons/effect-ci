@@ -59,7 +59,7 @@ export const runAgain = async (id: string, host: RunAgain): Promise<Response> =>
   const moved = await older();
   if (moved) return moved;
   const inQueue = queue && await host.queue(repo, queue.base).rerun(id);
-  if (queue && !inQueue && !await index.pendingMerge?.(repo, revision)) return no(409, `This commit isn't in ${queue.base}'s queue any more: push it again`);
+  if (queue && !inQueue && (await index.pendingMerge?.(repo, revision))?.branch !== queue.base) return no(409, `This commit isn't in ${queue.base}'s queue any more: push it again`);
   const refused = await host.refused();
   if (refused) return no(402, refused);
 
@@ -74,7 +74,8 @@ export const runAgain = async (id: string, host: RunAgain): Promise<Response> =>
   };
   const start = async () => {
     // Where the commit's run is looked up.
-    const key = queue ? own(queueRunId(repo, revision)) && queueRunKey(revision) : own(landedRunId(repo, main, revision)) ? landedRunKey(main, revision) : own(artifactsRunId(repo, revision)) && revision;
+    const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : main;
+    const key = queue ? own(queueRunId(repo, queue.base, revision)) && queueRunKey(queue.base, revision) : own(landedRunId(repo, branch, revision)) ? landedRunKey(branch, revision) : own(artifactsRunId(repo, revision)) && revision;
     if (key) await index.setRunFor(repo, key, again);
     await workflow.create({ id: again, params: parameters }).catch(async (error: unknown) => { if (!await runState(workflow, again)) throw error; });
     console.info("[run again]", { id, again, ref });

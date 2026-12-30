@@ -2,6 +2,7 @@
 // Three branches that were there already are pushed to `main`, one shortly after the other. Between them and `main` is the merge
 // queue: a place, not a branch (Eric, 2026-12-23). A caption there says what is checked together. No steps on top.
 import Demo from "./Demo.astro"
+import OneLine from "./OneLine.astro"
 import GitGraph, { type Commit, type Line } from "./GitGraph.astro"
 import Term from "./Term.astro"
 import { agents, at } from "./merge-queue"
@@ -31,6 +32,7 @@ const commits: Commit[] = [
 ---
 <div class="scene">
 <Demo label="three agents push to main, one right after the other" end={at.end} source="Local recording, effect-ci after 0.1.328, 2026-12-23; lines left out, the pauses shortened (src/data/merge-queue.json)">
+  <OneLine slot="above" />
   <GitGraph wide={960} gap={[66, 58]} top={[58, 76]} left={[128, 110]} label="feature-a, feature-b and feature-c are pushed to main one right after the other, and wait in the merge queue. Each is checked together with the ones ahead. feature-a lands. feature-b has a type error and drops out. feature-c is checked again without it, and lands"
     lanes={[{ name: "main" }, { name: "merge queue", ghost: [22, 100] }, { name: "feature-a" }, { name: "feature-b" }, { name: "feature-c" }]} lines={lines} commits={commits} />
   <div slot="below" class="trio">

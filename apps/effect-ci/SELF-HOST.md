@@ -494,15 +494,19 @@ export const lint = CI.step("lint", function* () {
 });
 ```
 
-When the merge queue lands a commit, the default branch's run of it takes the queue's passes:
+Without a [merge queue](../../packages/ci/WORKFLOW.md#merge-queue), a commit lands first and main's run checks it. There, a check that also
+ran on a branch is reused when what it read is the same. One that only ever ran on main runs again when you change something back,
+because it may have shipped something.
+
+When a merge queue lands a commit, the default branch's run of it takes the queue's passes:
 
 ```
 remote: effect-ci: ⚡ lint: reused from 1de112c: same commit
 ```
 
 The queue runs a check again unless it already passed with the same inputs, on any branch or on main.
-So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
-branch. When main moved, the queue rebases the commit, and a check runs only if main changed something it read.
+With or without a queue, while main hasn't moved, a squash, a rebase or a merge runs no check again that passed on the
+branch, except those listed below. When main moved, the commit is rebased, and such a check runs only if main changed something it read.
 A deploy on main ships the files the build wrote on the branch or in the queue
 ([what makes a build run again](../../packages/ci/ALWAYS.md#what-makes-a-build-run-again)).
 The price: the project's code runs beside the tracer, so someone who can push could fake a pass on a
@@ -510,7 +514,7 @@ branch, and every branch and main would take it, and ship the files of such a bu
 the commit that faked it is gone from the final diff. Later commits can keep reusing it until
 something makes the check run: `--force`, another command, image or dependencies, or a new
 effect-ci version.
-A branch's pass doesn't count in the queue for a check that uses the event, reads the commit's message
+A branch's pass doesn't count in the queue or on main for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
 
 When a check does run, Vite+ replays every task whose inputs match one that already ran, on any branch of the
@@ -529,9 +533,9 @@ that only starts Vite+ tasks (`vp run -r test`) gets this, with no setting:
 - Results stay a day. `--force` runs every task.
 - Whoever can push can fake a result, as they can fake a pass.
 
-A rollback deploys. Land A, land B, then revert to A's files: A's checks and builds are reused, but the
+A rollback deploys. Land A, land B, then revert to A's files: A's checks and builds are reused if the queue ran them first, or without a queue, a branch. But the
 deploy runs, and so does what comes after it, so B doesn't stay live. On main that goes for every step that
-may have shipped something: one with a secret, and one the queue didn't check first.
+may have shipped something: one with a secret, one the queue didn't check first, and without a queue, one that only ever ran on main.
 
 A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
 Vite+ works inside a check the host traces, but there it stores no result of its own unless the task
@@ -541,7 +545,8 @@ that same commit reads it.
 A pass belongs to the content the check read, not to a commit or a branch. The host keeps each check's
 latest results, with the files it read, and every branch of the repository shares them. When a commit has the
 same content as one of them, that pass is reused and no container starts, whoever pushed it and whatever was
-pushed in between: two agents with the same files share one run, and changing something back runs nothing.
+pushed in between: two agents with the same files share one run, and changing something back
+reuses its earlier pass. On main, a check that never ran on a branch or in the queue does run again then.
 Only runs on the host count, never a laptop's. When a check ran more than once on the same content, its last result counts. A check that asks Git only for its commit's name is
 reused too, and its output keeps the earlier name. It runs on every commit if it reads the
 commit's message or history, is granted a secret, asks for an approval or waits for one.
@@ -570,7 +575,7 @@ A check that a new branch never ran takes a pass from main or from any other bra
 image, and every file and variable it read, are the same. Checks that ask for an approval or are granted a secret run
 on the branch, and their passes never count for another one. Nor does the pass of a check that waits for one of
 those: such a check goes by what ran last on its own branch or on main. So a smoke test that comes after the deploy
-on main runs there, though it passed in the queue, where nothing was deployed. Two branches that run the same check at the same time each run it.
+on main runs there, though it passed on a branch or in the queue, where nothing was deployed. Two branches that run the same check at the same time each run it.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
