@@ -26,7 +26,7 @@ const say = (value: unknown): string => Array.isArray(value) ? value.length ? va
 /** A typed scene (landing): each `when` is a line, and what its `then` says follows on it. */
 interface Step { readonly _tag: "When" | "Then"; readonly command?: object; readonly events?: ReadonlyArray<object> }
 const typed = (what: object) => { const { _tag, ...fields } = what as { readonly _tag: string }; return `${_tag} ${Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : key === "change" || key === "result" || key === "why" ? [String(value)] : [`${spaced(key)}: ${String(value)}`]).join(", ")}`.trim(); };
-const linesOf = (steps: ReadonlyArray<Step>) => steps.reduce<Array<[string, ...string[]]>>((lines, { command, events = [] }) => command ? [...lines, [typed(command)]] : (lines.at(-1)!.push(...events.map(typed)), lines), []);
+const linesOf = (steps: ReadonlyArray<Step>) => steps.reduce<Array<[string, ...string[]]>>((lines, { command, events = [] }) => command ? [...lines, [typed(command), ...events.map(typed)]] : (lines.at(-1)!.push(...events.map(typed)), lines), []);
 const entryOf = (value: unknown, key?: string): Entry => {
   if (isObject(value) && Array.isArray(value["steps"])) return { name: String(value["name"]), happens: linesOf(value["steps"]) };
   if (!isObject(value)) return { name: key ?? (Array.isArray(value) ? value.map(say).join(" → ") : say(value)), ...(key === undefined ? {} : { cells: [say(value)] }) };
