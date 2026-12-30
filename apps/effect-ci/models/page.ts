@@ -33,6 +33,8 @@ const entryOf = (value: unknown, key?: string): Entry => {
   const { name = key, happens, ...rest } = value as { readonly name?: string; readonly happens?: ReadonlyArray<Line> }, more = Object.keys(rest).length ? say(rest) : undefined;
   return happens ? { name: name!, happens, ...(more ? { more } : {}) } : { name: name ?? more ?? "", ...(name === undefined || !more ? {} : { cells: [more] }) };
 };
+/** A typed row (access): the fields that `columns` names are its cells, and the others say which row it is. */
+const rowOf = (row: Readonly<Record<string, unknown>>, heads: ReadonlyArray<string>): Entry => ({ name: say(Object.fromEntries(Object.entries(row).filter(([key]) => !heads.includes(key)))), cells: heads.map(head => say(row[head])) });
 
 const sectionsOf = async (from: string): Promise<Readonly<Record<string, ReadonlyArray<Section>>>> => {
   const found: Record<string, Section[]> = {};
@@ -45,7 +47,7 @@ const sectionsOf = async (from: string): Promise<Readonly<Record<string, Readonl
       const order = [...readFileSync(at(file), "utf8").matchAll(/^export const (\w+)/gm)].map(([, name]) => name!).filter(name => name in all && !Object.values(columns).includes(all[name] as never));
       for (const name of order) {
         const value = all[name], heads = columns[name];
-        sections.push({ title: words(name), ...(heads ? { columns: heads } : {}), entries: Array.isArray(value) ? value.map(each => entryOf(each))
+        sections.push({ title: words(name), ...(heads ? { columns: Array.isArray(value) ? heads.map(words) : heads } : {}), entries: Array.isArray(value) && heads ? value.map(row => rowOf(row, heads)) : Array.isArray(value) ? value.map(each => entryOf(each))
           : Object.entries(value as object).map(([key, each]) => heads ? { name: key, cells: (each as ReadonlyArray<unknown>).map(say) } : entryOf(each, key)) });
       }
     }

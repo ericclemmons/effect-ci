@@ -6,27 +6,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
-import { checks, secrets, type opens, type Gets } from "../../domain/access/scenes.ts";
+import { secrets, type Asks, type Finds, type Gets, type inOneCheck, type Kept, type Machine, type opens, type Secret, type Sends } from "../../domain/access/scenes.ts";
 import { planProgram } from "../../src/plan-runtime.ts";
 import { run, WorkspaceContainer } from "../../src/standalone-run.test-support.ts";
 
 /** The host's log, and the CLI's. */
 console.info = console.warn = console.error = console.log = () => {};
 
-type On = (typeof checks)[number];
+type On = keyof Finds;
 type Env = Readonly<Record<string, string>>;
 const account = "a".repeat(32), commit = "c".repeat(40);
 /** Invented, and with what an address has to escape. */
-const real: Env = Object.fromEntries([...Object.keys(secrets), "HOST_DEPLOY_TOKEN", "CLOUDFLARE_API_TOKEN", "DOCKER_TOKEN"].map(name => [name, `made-up/${name.toLowerCase()}+value=`]));
+const kept: ReadonlyArray<readonly [string, Kept]> = Object.entries(secrets);
+const stored = kept.flatMap(([name, how]) => typeof how === "object" ? [{ name, hosts: how.mayGoTo }] : []);
+const real: Env = Object.fromEntries(kept.filter(([, how]) => how !== "nobody set it").map(([name]) => name).map(name => [name, `made-up/${name.toLowerCase()}+value=`]));
 const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: real.CLOUDFLARE_API_TOKEN, EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN: real.HOST_DEPLOY_TOKEN, EFFECT_CI_SECRET_DOCKER_TOKEN: real.DOCKER_TOKEN,
-  ...Object.fromEntries(Object.entries(secrets).map(([name, hosts]) => [`EFFECT_CI_SECRET_${name}`, JSON.stringify({ value: real[name], hosts })])),
+  ...Object.fromEntries(stored.map(({ name, hosts }) => [`EFFECT_CI_SECRET_${name}`, JSON.stringify({ value: real[name], hosts })])),
   ARTIFACTS: { get: async () => ({ [Symbol.dispose]() {}, info: async () => ({ remote: "https://example.invalid/shop.git", defaultBranch: "main" }), createToken: async () => ({ plaintext: "made-up-read-token" }) }) } };
 const pushed: Readonly<Record<On, object>> = {
   // A commit that main has too: only its being on main counts.
-  "a branch": { ref: "refs/heads/feature" },
-  "a change in line for main": { ref: `refs/effect-ci/queue/main/${commit}`, queue: { base: "main" } },
-  "main, pushed around the host": { ref: "refs/heads/main" }, "main, once it landed": { ref: "refs/heads/main" },
+  aBranch: { ref: "refs/heads/feature" },
+  aChangeInLineForMain: { ref: `refs/effect-ci/queue/main/${commit}`, queue: { base: "main" } },
+  mainPushedAroundTheHost: { ref: "refs/heads/main" }, mainOnceItLanded: { ref: "refs/heads/main" },
 };
+
+/** What a check can be a check of. */
+export const everyCheck = Object.keys(pushed) as ReadonlyArray<On>;
 
 /** Reads and changes this process's variables, so one after another. */
 let turn: Promise<unknown> = Promise.resolve();
@@ -42,10 +47,10 @@ const quiet: Parameters<typeof step>[2] = () => Effect.void;
 
 /** What each check of a run is handed, as its processes would have it, and the Object of its Container. */
 const handed = async (steps: ReadonlyArray<ReturnType<typeof step>>, on: On, ssh?: object) => {
-  const ref = (pushed[on] as { ref: string }).ref, plan = JSON.stringify(await planProgram({ default: CI.workflow("ci", function* () { yield* CI.all(steps); }) }, [], tmpdir(), { name: on.includes("in line") ? "merge_group" : "push", ref }));
+  const ref = (pushed[on] as { ref: string }).ref, plan = JSON.stringify(await planProgram({ default: CI.workflow("ci", function* () { yield* CI.all(steps); }) }, [], tmpdir(), { name: on === "aChangeInLineForMain" ? "merge_group" : "push", ref }));
   const given: Record<string, Env> = {}, elsewhere: unknown[] = [];
   const { said, failure } = await run({ repository: `https://${account}.artifacts.cloudflare.net/git/effect-ci/shop.git`, revision: commit, ...pushed[on], ...(ssh ? { ssh } : {}) }, {
-    environment, plan: () => plan, store: { landed: async () => on !== "main, pushed around the host" && !on.includes("in line"), landings: async () => [], forRepository: async () => [],
+    environment, plan: () => plan, store: { landed: async () => on !== "mainPushedAroundTheHost" && on !== "aChangeInLineForMain", landings: async () => [], forRepository: async () => [],
       seal: async (values: object) => Object.fromEntries(Object.keys(values).map(name => [name, "sealed"])) },
     onContainer: (_, method, args: ReadonlyArray<any>) => {
       if (method === "launchCheck" && args[0].stepId !== "project workflow" && args[0].command.startsWith("# effect-ci run ")) { given[args[0].stepId] = args[4]; elsewhere.push([args.slice(0, 4), args.slice(5)]); }
@@ -56,7 +61,7 @@ const handed = async (steps: ReadonlyArray<ReturnType<typeof step>>, on: On, ssh
   // The install, the plan and the rest of what the host tells a Container.
   if (Object.entries(real).some(([name, value]) => JSON.stringify(elsewhere).includes(value) || JSON.stringify(elsewhere).includes(`"${name}":"`))) throw Error("More than the check got a secret");
   // Not even on its way there: only its Object holds the value of a stored one.
-  if (Object.values(given).some(env => [...Object.keys(secrets), "DOCKER_TOKEN"].some(name => env[name]?.includes(real[name]!)))) throw Error("A check was handed the value itself");
+  if (Object.values(given).some(env => [...stored.map(({ name }) => name), "DOCKER_TOKEN"].some(name => env[name]?.includes(real[name]!)))) throw Error("A check was handed the value itself");
   return { given, said: said as ReadonlyArray<{ readonly is: string }> };
 };
 
@@ -94,27 +99,27 @@ const runs = (work: (see: Parameters<typeof step>[2]) => () => Generator<any, an
 });
 
 /** What a check finds when it asks: a row of `given`. */
-export const finds = async (what: string, on: On): Promise<Gets> => {
-  const [, beside] = /^nothing, beside a check that asks for (\w+)$/.exec(what) ?? [], name = beside ?? /^\w+/.exec(what)![0], optional = what.endsWith("only if it's set");
+export const finds = async (asks: Asks, on: On): Promise<Gets> => {
+  const beside = asks.asksFor === "nothing", name: Secret = asks.asksFor === "nothing" ? asks.besideOneThatAsksFor : asks.asksFor, optional = asks.asksFor !== "nothing" && asks.onlyIfSet === true;
   const { given } = await handed([step("asks", name, quiet, optional), ...(beside ? [step("beside", undefined, quiet)] : [])], on), check = beside ? "beside" : "asks";
   // The step may leave it alone, but its whole check could read it.
-  for (const other of Object.keys(real)) if (given[check]![other] && (beside || other !== name)) throw Error(`${what}: the check was handed ${other}`);
+  for (const other of Object.keys(real)) if (given[check]![other] && (beside || other !== name)) throw Error(`the check was handed ${other}`);
   // The host makes a deploy token for each check that may have it, and tells the check which account it is for.
   if (name !== "CLOUDFLARE_API_TOKEN" && given[check]!.CLOUDFLARE_ACCOUNT_ID) throw Error("A deploy token was made that nobody asked for");
   const { sees } = await container(given[check]!);
   const { seen, failed } = await runs(see => function* () { yield* step(check, beside ? undefined : name, see, optional); }, sees);
   const after = seen[`${check}, after`];
   // It says why: this run may not have it, or nobody set it.
-  const why = ["GITHUB_TOKEN", "DOCKER_TOKEN"].includes(name) ? "isn't set on this host" : name === "SLACK_BOT_TOKEN" ? "is the host's own" : "is withheld from this run";
+  const how: Kept = secrets[name], why = how === "nobody set it" || how === "stored without a host it may go to" ? "isn't set on this host" : typeof how === "object" && how.onlyForTheHost ? "is the host's own" : "is withheld from this run";
   if (!after) { if (!failed?.message.includes(`${name} ${why}`) || Object.values(sees).some(value => value.includes(real[name] ?? "\0"))) throw failed ?? Error("it neither ran nor failed"); return "its step fails"; }
   if (failed) throw failed;
-  for (const [other, value] of Object.entries(after)) if (value && other !== name) throw Error(`${what}: it has ${other} too`);
+  for (const [other, value] of Object.entries(after)) if (value && other !== name) throw Error(`it has ${other} too`);
   return kind(name, after[name]);
 };
 
 /** `inOneCheck`: a workflow that no host can split into several checks gets all it asks for in one process. */
-export const inOneCheckFinds = async (): Promise<Record<string, Gets>> => {
-  const { given } = await handed([step("asks", "NPM_TOKEN", quiet)], "a branch"), { sees } = await container(given.asks!);
+export const inOneCheckFinds = async (): Promise<typeof inOneCheck> => {
+  const { given } = await handed([step("asks", "NPM_TOKEN", quiet)], "aBranch"), { sees } = await container(given.asks!);
   const { seen, failed } = await runs(see => function* () {
     yield* step("first", undefined, see);
     yield* Effect.all([step("asks", "NPM_TOKEN", see), step("beside", undefined, see)], { concurrency: "unbounded" });
@@ -126,12 +131,11 @@ export const inOneCheckFinds = async (): Promise<Record<string, Gets>> => {
 };
 
 /** What the internet gets of a secret that `who` sends `how`: a row of `arrives`. */
-export const arrivesAs = async (who: string, how: string) => {
-  const name = /[A-Z_]{4,}/.exec(who)![0], [, part, first, next] = /^(.*), to (\S+?)(?:, which sends it on to (\S+))?$/.exec(how)!;
-  const asks = !who.includes("asked for nothing"), { given } = await handed([step("asks", asks ? name : undefined, quiet)], "main, once it landed");
+export const arrivesAs = async ({ secret: name, from, in: part, to: first, whichSendsItOnTo: next }: Omit<Sends, "arrives">): Promise<Sends["arrives"]> => {
+  const asks = from !== "a check that asked for nothing, and guessed its placeholder", { given } = await handed([step("asks", asks ? name : undefined, quiet)], "mainOnceItLanded");
   const { sees, out, open } = await container(given.asks!), has = sees[name] ?? (asks ? undefined : `effect-ci-secret-${name}-end`);
-  if (!has || has.includes(real[name]!)) throw Error(`${who} has ${has}`);
-  if (who.includes("ci ssh")) await open();
+  if (!has || has.includes(real[name]!)) throw Error(`${from} has ${has}`);
+  if (from === "a machine that ci ssh opened, once it had it") await open();
   const got: Request[] = [];
   return inTurn(async () => {
     const before = globalThis.fetch;
@@ -139,11 +143,11 @@ export const arrivesAs = async (who: string, how: string) => {
     const small = (address: string) => address.replace(/%[0-9A-F]{2}/g, code => code.toLowerCase());
     globalThis.fetch = (async (input: Request) => { got.push(input.clone() as Request); return next && got.length === 1 ? Response.redirect(`${next}${small(new URL(input.url).search)}&from=${encodeURIComponent(input.url)}`, 302) : new Response("ok"); }) as typeof fetch;
     try {
-      const send = (url: string) => { const request = new Request(url, { redirect: "manual", ...(part === "in the body" ? { method: "POST", body: JSON.stringify({ token: has }) } : {}),
-        headers: { "content-type": "application/json", ...(part === "in a header" ? { authorization: `Bearer ${has}` } : part === "as Git's password" ? { authorization: `Basic ${btoa(`x:${has}`)}` } : {}) } });
+      const send = (url: string) => { const request = new Request(url, { redirect: "manual", ...(part === "the body" ? { method: "POST", body: JSON.stringify({ token: has }) } : {}),
+        headers: { "content-type": "application/json", ...(part === "a header" ? { authorization: `Bearer ${has}` } : part === "Git's password" ? { authorization: `Basic ${btoa(`x:${has}`)}` } : {}) } });
         // Only the hosts of a secret lead past the Object. It must refuse by itself all the same.
         return (out.get(new URL(url).hostname) ?? out.get("registry.npmjs.org")!)(request); };
-      const answer = await send(`${first}/client/v4/accounts/${account}/x${part === "in the address" ? `/${has}?token=${has}` : ""}`), on = answer.headers.get("location");
+      const answer = await send(`${first}/client/v4/accounts/${account}/x${part === "the address" ? `/${has}?token=${has}` : ""}`), on = answer.headers.get("location");
       if (on) await send(on);
       if (got.length !== (next ? 2 : 1)) throw Error(`${got.length} requests arrived`);
       if (got.some(({ redirect }) => redirect !== "manual")) throw Error("The host goes where an answer sends it, with the value");
@@ -156,14 +160,14 @@ export const arrivesAs = async (who: string, how: string) => {
 };
 
 /** Whether `ci ssh` opens the machine of this check once it failed: a row of `opens`. */
-export const sshOpens = async (what: string): Promise<(typeof opens)[string]> => {
-  const [name] = /[A-Z_]{4,}/.exec(what) ?? [];
+export const sshOpens = async (machine: Machine): Promise<(typeof opens)[number]["ciSshOpensIt"]> => {
+  const name = "asksFor" in machine && machine.asksFor !== "nothing" ? machine.asksFor : undefined;
   const build = CI.step("build", function* () {
-    if (what.endsWith("waits for an approval")) yield* CI.approval({ title: "Ship it?" } as never) as Effect.Effect<any, any, any>;
+    if ("waitsFor" in machine) yield* CI.approval({ title: "Ship it?" } as never) as Effect.Effect<any, any, any>;
     if (name) yield* CI.env(name) as Effect.Effect<any, any, any>;
   });
   const opened = async (yes: object) => {
-    const { given, said } = await handed([build], "main, once it landed", { check: "build", ...yes }), open = said[0]!.is === "open";
+    const { given, said } = await handed([build], "mainOnceItLanded", { check: "build", ...yes }), open = said[0]!.is === "open";
     if (!open && Object.keys(given).length) throw Error("It ran, and then it was refused");
     return open;
   };
