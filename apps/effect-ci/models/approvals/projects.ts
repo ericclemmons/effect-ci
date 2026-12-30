@@ -1,21 +1,20 @@
-// The ci.ts of the projects in ../../domain/approvals/scenes.ts.
+// The ci.ts of the projects in ../../domain/approvals.
 import * as CI from "@effect-ci/ci";
-import type { Scene } from "../../domain/approvals/scenes.ts";
+import type { LandCommit } from "../../domain/approvals/approvals.ts";
 
 /** A command that puts `what` online, made of `files`, and says so in `log`. */
 const shipping = (log: string) => (what: string, ...files: ReadonlyArray<string>) => `${files.map(file => `: < ${file}; `).join("")}echo '${what}:${files.join(" ")}' >> '${log}'`;
 const exec = function* (command: string, options = {}): any { yield* (yield* CI.workspace).exec(command, options); };
 
-export type Asks = Pick<Scene, "asks" | "preview">;
 /** Each step asks its questions after the step before it. */
-export const asking = ({ asks, preview }: Asks) => (log: string): Record<string, unknown> => {
-  const ships = shipping(log), steps: Record<string, any> = {}, names = [...new Set(asks.map(([step]) => step))];
+export const asking = ({ asks, preview }: Pick<LandCommit, "asks" | "preview">) => (log: string): Record<string, unknown> => {
+  const ships = shipping(log), steps: Record<string, any> = {}, names = [...new Set(asks.map(({ step }) => step))];
   if (preview) steps.preview = CI.step("preview", () => exec(ships("the preview"))).pipe(CI.rollback(CI.step("undo the preview", () => exec(ships("undo the preview")))));
   for (const name of names) {
     const [earlier] = Object.values(steps).slice(-1);
     steps[name] = CI.step(name, function* (): any {
       if (earlier) yield* earlier;
-      for (const [step, title] of asks) if (step === name) yield* CI.approval({ title });
+      for (const { step, question } of asks) if (step === name) yield* CI.approval({ title: question });
       if (name === names.at(-1)) yield* exec(ships("the app"));
     });
   }

@@ -25,7 +25,7 @@ const say = (value: unknown): string => Array.isArray(value) ? value.length ? va
   : isObject(value) ? Object.entries(value).map(([key, each]) => each === true ? spaced(key) : `${spaced(key)}: ${say(each)}`).join(" · ") || "nothing" : String(value);
 /** A typed scene (landing): each `when` is a line, and what its `then` says follows on it. */
 interface Step { readonly _tag: "When" | "Then"; readonly command?: object; readonly events?: ReadonlyArray<object> }
-const typed = (what: object) => { const { _tag, ...fields } = what as { readonly _tag: string }; return `${_tag} ${Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : key === "change" || key === "result" || key === "why" ? [String(value)] : [`${spaced(key)}: ${say(value)}`]).join(", ")}`.trim(); };
+const typed = (what: object) => { const { _tag, ...fields } = what as { readonly _tag: string }; return `${_tag} ${Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : ["change", "result", "why", "question", "says", "what", "time"].includes(key) ? [String(value)] : [value === true ? spaced(key) : `${spaced(key)}: ${say(value)}`]).join(", ")}`.trim(); };
 const linesOf = (steps: ReadonlyArray<Step>) => steps.reduce<Array<[string, ...string[]]>>((lines, { command, events = [] }) => command ? [...lines, [typed(command), ...events.map(typed)]] : (lines.at(-1)!.push(...events.map(typed)), lines), []);
 const entryOf = (value: unknown, key?: string): Entry => {
   if (isObject(value) && Array.isArray(value["steps"])) { const { name, steps, ...rest } = value; return { name: String(name), happens: linesOf(steps as ReadonlyArray<Step>), ...(Object.keys(rest).length ? { more: say(rest) } : {}) }; }
@@ -53,7 +53,7 @@ const sectionsOf = async (from: string): Promise<Readonly<Record<string, Readonl
       }
     }
     // Their names say it all.
-    const rules = ["rules.ts", "landing.ts", "shipping.ts"].flatMap(file => existsSync(at(file)) ? [...readFileSync(at(file), "utf8").matchAll(/^ {2,4}"(.+?)": \(/gm)].map(([, name]) => ({ name: name! })) : []);
+    const rules = ["rules.ts", `${area}.ts`].flatMap(file => existsSync(at(file)) ? [...readFileSync(at(file), "utf8").matchAll(/^ {2,4}"(.+?)": \(/gm)].map(([, name]) => ({ name: name! })) : []);
     if (rules.length) sections.push({ title: "Rules, that hold in every case", entries: rules });
   }
   return found;
@@ -122,7 +122,7 @@ const lanes = (area: Area, happens: ReadonlyArray<Line>): ReadonlyArray<string> 
   });
 };
 
-const chip = (text: string) => `<span class="${/^(runs|asks|it asks|Ran$|Started )/.test(text) ? "does" : ""}">${escape(text)}</span>`;
+const chip = (text: string) => `<span class="${/^(runs|asks|it asks|Asked|Ran$|Started )/.test(text) ? "does" : ""}">${escape(text)}</span>`;
 const drawScene = (area: Area, { happens = [], more }: Entry, old?: Entry) => {
   const graph = lanes(area, happens), rows = happens.map(([what, ...then], at) => {
     const was = old?.happens?.[at]?.slice(1), changed = was && !same(was, then);

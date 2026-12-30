@@ -1,122 +1,160 @@
-// Who must say yes, and to exactly what: the scenes. People own this folder.
-//
-// Not in here: who may answer (src/run-answer-runtime.test.ts), how a question reaches people and what it looks like, two deploys
-// that ask at the same time, a host that is updated while it waits, and questions that npm's own 2FA answers.
+// Who must say yes, and to exactly what: the scenes. People own this folder; the words and the rules are in approvals.ts.
+// `when` somebody does something, `then` this follows. What isn't said doesn't happen: nothing else is asked, goes online or is taken down.
+import type { Aggregate } from "@alchemy.run/domain";
+import { Story, type StepOf, type WhenStep } from "@alchemy.run/domain/Story";
+import { Answer, Asked, LandANewerCommit, LandCommit, LetTimePass, LoseTheMachine, Push, TakenDown, TurnedGreen, TurnedRed, WentOnline } from "./approvals.ts";
 
-// ── One push that asks ──────────────────────────────────────────────────────
+const { when, then } = Story, push = Push.ref("push");
+const [shipIt, tellThem, nextRegion, changeIt, migrate] = ["Ship it?", "Tell the customers?", "Ship to the next region?", "Change the database?", "Migrate?"];
+export type Command = Aggregate.CommandOf<typeof Push>;
+export interface Scene { readonly name: string; readonly steps: ReadonlyArray<WhenStep<Command> | StepOf<"Then">> }
+const scene = (name: string, ...steps: Scene["steps"]): Scene => ({ name, steps });
 
-type Happens =
-  | "the commit lands"
-  | "yes" | "no"                 // somebody answers the question that is open
-  | "something unclear"          // somebody answers "maybe"
-  | "an hour goes by" | "7 days go by"
-  | "its machine is lost"        // the one that asked, with everything it had done
-  | "a newer commit lands";
-type Then = `it asks: ${string}` | "the preview goes online" | "the app goes online" | "the preview is taken down" | "it is green" | "it is red";
-export type Scene = {
-  readonly name: string;
-  /** Which step asks what, in this order. The last one then ships the app. */
-  readonly asks: ReadonlyArray<readonly [step: string, question: string]>;
-  /** Before it asks anything, it puts a preview online, and says how to take that down again. */
-  readonly preview?: true;
-  readonly happens: ReadonlyArray<readonly [Happens, ...ReadonlyArray<Then>]>;
-};
+/** One push that asks. The last step that asks ships the app. */
+export const scenes = [
+  scene("A yes ships it",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
+  scene("A no ships nothing",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "no" })),
+    then(push, new TurnedRed()),
+  ),
+  scene("Nobody answers: nothing ships",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LetTimePass({ time: "7 days" })),
+    then(push, new TurnedRed()),
+  ),
+  scene("A late yes counts like a quick one",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LetTimePass({ time: "an hour" })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
+  scene("An unclear answer is no yes",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "something unclear" })),
+    when(new LetTimePass({ time: "7 days" })),
+    then(push, new TurnedRed()),
+  ),
+  scene("… and no no: the question still waits for a clear one",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "something unclear" })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
 
-export const scenes: ReadonlyArray<Scene> = [
-  { name: "A yes ships it", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "A no ships nothing", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["no", "it is red"],
-  ] },
-  { name: "Nobody answers: nothing ships", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["7 days go by", "it is red"],
-  ] },
-  { name: "A late yes counts like a quick one", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["an hour goes by"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "An unclear answer is no yes", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["something unclear"],
-    ["7 days go by", "it is red"],
-  ] },
-  { name: "… and no no: the question still waits for a clear one", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["something unclear"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "Two questions: each is asked once", asks: [["deploy", "Ship it?"], ["deploy", "Tell the customers?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["yes", "it asks: Tell the customers?"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "A yes to the first question is none to the second", asks: [["deploy", "Ship it?"], ["deploy", "Tell the customers?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["yes", "it asks: Tell the customers?"],
-    ["no", "it is red"],
-  ] },
-  { name: "The same question twice is two questions", asks: [["deploy", "Ship to the next region?"], ["deploy", "Ship to the next region?"]], happens: [
-    ["the commit lands", "it asks: Ship to the next region?"],
-    ["yes", "it asks: Ship to the next region?"],
-    ["no", "it is red"],
-  ] },
-  { name: "Two steps ask: each question gets its own answer", asks: [["migrate", "Change the database?"], ["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Change the database?"],
-    ["yes", "it asks: Ship it?"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "… also when a question has the name of a step that got its yes", asks: [["migrate", "Change the database?"], ["deploy", "Migrate?"]], happens: [
-    ["the commit lands", "it asks: Change the database?"],
-    ["yes", "it asks: Migrate?"],
-    ["no", "it is red"],
-  ] },
-  { name: "The machine that asked is lost: a yes to it ships nothing, and somebody is asked again", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["its machine is lost"],
-    ["yes", "it asks: Ship it?"],
-    ["7 days go by", "it is red"],
-  ] },
-  { name: "… and the new yes counts", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["its machine is lost"],
-    ["yes", "it asks: Ship it?"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "Three machines lost in a row: it gives up, and nothing ships", asks: [["deploy", "Ship it?"]], happens: [
-    ["the commit lands", "it asks: Ship it?"],
-    ["its machine is lost"],
-    ["yes", "it asks: Ship it?"],
-    ["its machine is lost"],
-    ["yes", "it asks: Ship it?"],
-    ["its machine is lost"],
-    ["yes", "it is red"],
-  ] },
-  { name: "What went online before the question doesn't go out again after the yes", asks: [["deploy", "Ship it?"]], preview: true, happens: [
-    ["the commit lands", "the preview goes online", "it asks: Ship it?"],
-    ["yes", "the app goes online", "it is green"],
-  ] },
-  { name: "A no takes it down", asks: [["deploy", "Ship it?"]], preview: true, happens: [
-    ["the commit lands", "the preview goes online", "it asks: Ship it?"],
-    ["no", "the preview is taken down", "it is red"],
-  ] },
-  { name: "… but never after a newer commit landed: what is online may be that one's", asks: [["deploy", "Ship it?"]], preview: true, happens: [
-    ["the commit lands", "the preview goes online", "it asks: Ship it?"],
-    ["a newer commit lands"],
-    ["no", "it is red"],
-  ] },
-];
+  // ── More than one question ───────────────────────────────────────────────────
+  scene("Two questions: each is asked once",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }, { step: "deploy", question: tellThem }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: tellThem })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
+  scene("A yes to the first question is none to the second",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }, { step: "deploy", question: tellThem }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: tellThem })),
+    when(new Answer({ says: "no" })),
+    then(push, new TurnedRed()),
+  ),
+  scene("The same question twice is two questions",
+    when(new LandCommit({ asks: [{ step: "deploy", question: nextRegion }, { step: "deploy", question: nextRegion }] })),
+    then(push, new Asked({ question: nextRegion })),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: nextRegion })),
+    when(new Answer({ says: "no" })),
+    then(push, new TurnedRed()),
+  ),
+  scene("Two steps ask: each question gets its own answer",
+    when(new LandCommit({ asks: [{ step: "migrate", question: changeIt }, { step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: changeIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
+  scene("… also when a question has the name of a step that got its yes",
+    when(new LandCommit({ asks: [{ step: "migrate", question: changeIt }, { step: "deploy", question: migrate }] })),
+    then(push, new Asked({ question: changeIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: migrate })),
+    when(new Answer({ says: "no" })),
+    then(push, new TurnedRed()),
+  ),
+
+  // ── Its machine is lost ──────────────────────────────────────────────────────
+  scene("The machine that asked is lost: a yes to it ships nothing, and somebody is asked again",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LoseTheMachine()),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LetTimePass({ time: "7 days" })),
+    then(push, new TurnedRed()),
+  ),
+  scene("… and the new yes counts",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LoseTheMachine()),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: shipIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
+  scene("Three machines lost in a row: it gives up, and nothing ships",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }] })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LoseTheMachine()),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LoseTheMachine()),
+    when(new Answer({ says: "yes" })),
+    then(push, new Asked({ question: shipIt })),
+    when(new LoseTheMachine()),
+    when(new Answer({ says: "yes" })),
+    then(push, new TurnedRed()),
+  ),
+
+  // ── Something is online before the question ──────────────────────────────────
+  scene("What went online before the question doesn't go out again after the yes",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }], preview: true })),
+    then(push, new WentOnline({ what: "the preview" }), new Asked({ question: shipIt })),
+    when(new Answer({ says: "yes" })),
+    then(push, new WentOnline({ what: "the app" }), new TurnedGreen()),
+  ),
+  scene("A no takes it down",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }], preview: true })),
+    then(push, new WentOnline({ what: "the preview" }), new Asked({ question: shipIt })),
+    when(new Answer({ says: "no" })),
+    then(push, new TakenDown({ what: "the preview" }), new TurnedRed()),
+  ),
+  scene("… but never after a newer commit landed: what is online may be that one's",
+    when(new LandCommit({ asks: [{ step: "deploy", question: shipIt }], preview: true })),
+    then(push, new WentOnline({ what: "the preview" }), new Asked({ question: shipIt })),
+    when(new LandANewerCommit()),
+    when(new Answer({ says: "no" })),
+    then(push, new TurnedRed()),
+  ),
+] satisfies ReadonlyArray<Scene>;
 
 // ── After a yes: is somebody asked again? ───────────────────────────────────
 // A yes counts again only while nothing new would ship. The project asks "Ship it?", ships app.txt, and then runs a smoke test that
 // reads smoke.txt. Nothing reads README.md. Each case is played on a host and with `ci run` on a laptop, and twice on each: the
 // question stands before the deploy, or in it.
 
-type Again = {
+export type Again = {
   /** What is different since the yes. Nothing: an empty commit. */
   readonly changed: ReadonlyArray<"app.txt" | "smoke.txt" | "README.md" | "a file Git ignores" | "a file the deploy's code reads"
     | "what is built before the question" | "what ci.ts says" | "the question" | "the deploy's secret" | "the account it deploys to" | "effect-ci's version">;
@@ -131,16 +169,16 @@ type Again = {
   readonly only?: Partial<{ readonly on: "a host" | "a laptop"; readonly asks: "before the deploy" | "in the deploy" }>;
 };
 
-export const goesOnUnasked: Readonly<Record<string, Again>> = {
+export const goesOnUnasked = {
   "An empty commit": { changed: [] },
   "The same commit": { changed: [], run: "is another one of the same commit" },
   "A file that nothing after the question reads": { changed: ["README.md"] },
   "An empty commit, and the deploy can't be traced": { changed: [], deploy: "can't be traced", only: { asks: "before the deploy" } },
   "An empty commit, and the deploy always runs": { changed: [], deploy: "always runs", only: { on: "a host", asks: "before the deploy" } },
   "The deploy failed: the same files are tried again": { changed: [], theYes: "let a deploy go that failed", only: { asks: "before the deploy" } },
-};
+} satisfies Readonly<Record<string, Again>>;
 
-export const asksAgain: Readonly<Record<string, Again>> = {
+export const asksAgain = {
   "What the deploy ships": { changed: ["app.txt"] },
   "What only a later step reads": { changed: ["smoke.txt"] },
   "What the deploy's own code reads": { changed: ["a file the deploy's code reads"] },
@@ -164,4 +202,4 @@ export const asksAgain: Readonly<Record<string, Again>> = {
   "The deploy's secret": { changed: ["the deploy's secret"], only: { on: "a host" } },
   "The account it deploys to": { changed: ["the account it deploys to"] },
   "Another version of effect-ci": { changed: ["effect-ci's version"], only: { on: "a host" } },
-};
+} satisfies Readonly<Record<string, Again>>;
