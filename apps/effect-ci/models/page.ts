@@ -4,7 +4,6 @@
 // The graph beside a scene knows its words (`says` below). A line with new ones is still there, only not drawn.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -19,12 +18,17 @@ interface Section { readonly title: string; readonly columns?: ReadonlyArray<str
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 /** `whatRunsAgain` is what the files call it: "what runs again". What somebody types or a name in quotes stays as it is. */
-const spaced = (name: string) => /^[a-z]+([A-Z][a-z]+)+$/.test(name) ? name.replace(/[A-Z]/g, letter => ` ${letter.toLowerCase()}`).replace("cloudflare", "Cloudflare").replace(/ git$/, " Git").replace(/ ci$/, " CI") : name;
+const spaced = (name: string) => /^[a-z]+([A-Z][a-z]*)+$/.test(name) ? name.replace(/[A-Z]/g, letter => ` ${letter.toLowerCase()}`).replace("cloudflare", "Cloudflare").replace(/ git$/, " Git").replace(/ ci$/, " CI") : name;
 const words = (name: string) => spaced(name).replace(/^./, letter => letter.toUpperCase());
 /** Any value, as somebody would say it. */
 const say = (value: unknown): string => Array.isArray(value) ? value.length ? value.map(say).join(value.some(each => String(each).includes(",")) ? "\n" : ", ") : "nothing"
   : isObject(value) ? Object.entries(value).map(([key, each]) => each === true ? spaced(key) : `${spaced(key)}: ${say(each)}`).join(" · ") || "nothing" : String(value);
+/** A typed scene (landing): each `when` is a line, and what its `then` says follows on it. */
+interface Step { readonly _tag: "When" | "Then"; readonly command?: object; readonly events?: ReadonlyArray<object> }
+const typed = (what: object) => { const { _tag, ...fields } = what as { readonly _tag: string }; return `${_tag} ${Object.entries(fields).flatMap(([key, value]) => value === undefined ? [] : key === "change" || key === "result" || key === "why" ? [String(value)] : [`${spaced(key)}: ${String(value)}`]).join(", ")}`.trim(); };
+const linesOf = (steps: ReadonlyArray<Step>) => steps.reduce<Array<[string, ...string[]]>>((lines, { command, events = [] }) => command ? [...lines, [typed(command)]] : (lines.at(-1)!.push(...events.map(typed)), lines), []);
 const entryOf = (value: unknown, key?: string): Entry => {
+  if (isObject(value) && Array.isArray(value["steps"])) return { name: String(value["name"]), happens: linesOf(value["steps"]) };
   if (!isObject(value)) return { name: key ?? (Array.isArray(value) ? value.map(say).join(" → ") : say(value)), ...(key === undefined ? {} : { cells: [say(value)] }) };
   const { name = key, happens, ...rest } = value as { readonly name?: string; readonly happens?: ReadonlyArray<Line> }, more = Object.keys(rest).length ? say(rest) : undefined;
   return happens ? { name: name!, happens, ...(more ? { more } : {}) } : { name: name ?? more ?? "", ...(name === undefined || !more ? {} : { cells: [more] }) };
@@ -45,8 +49,9 @@ const sectionsOf = async (from: string): Promise<Readonly<Record<string, Readonl
           : Object.entries(value as object).map(([key, each]) => heads ? { name: key, cells: (each as ReadonlyArray<unknown>).map(say) } : entryOf(each, key)) });
       }
     }
-    // Their names say it all, and the rest needs what isn't installed here.
-    if (existsSync(at("rules.ts"))) sections.push({ title: "Rules, that hold in every case", entries: [...readFileSync(at("rules.ts"), "utf8").matchAll(/^ {2}"(.+?)": \(/gm)].map(([, name]) => ({ name: name! })) });
+    // Their names say it all.
+    const rules = ["rules.ts", "landing.ts"].flatMap(file => existsSync(at(file)) ? [...readFileSync(at(file), "utf8").matchAll(/^ {2,4}"(.+?)": \(/gm)].map(([, name]) => ({ name: name! })) : []);
+    if (rules.length) sections.push({ title: "Rules, that hold in every case", entries: rules });
   }
   return found;
 };
@@ -54,7 +59,8 @@ const sectionsOf = async (from: string): Promise<Readonly<Record<string, Readonl
 const sectionsAt = async (commit: string) => {
   const files = execFileSync("git", ["ls-tree", "-r", "--name-only", commit, "--", folder], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file.endsWith(".ts"));
   if (!files.length) return undefined;
-  const copy = mkdtempSync(join(tmpdir(), "effect-ci-domain-"));
+  // Beside ours: a typed scene imports what is installed there.
+  const copy = mkdtempSync(join(root, "apps/effect-ci/.domain-"));
   try {
     writeFileSync(join(copy, "package.json"), '{"type":"module"}');
     for (const file of files) { const to = join(copy, file.slice(folder.length + 1)); mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, execFileSync("git", ["show", `${commit}:${file}`], { cwd: root })); }
@@ -84,8 +90,8 @@ const escape = (text: string) => text.replace(/[&<>"]/g, sign => `&#${sign.charC
 type Mark = "goes" | "waits" | "lands" | "ends" | "stops" | undefined;
 /** What a line says of a lane. The first that fits. Words that aren't here are only not drawn. */
 const says: Readonly<Partial<Record<string, ReadonlyArray<readonly [RegExp, Mark]>>>> = {
-  landing: [[/ pushes (login|search|prices|the fix)/, "goes"], [/^(login|search|prices|the fix) lands$/, "lands"], [/^(login|search|prices|the fix) (?:is refused|fails)/, "stops"], [/(login|search|prices|the fix)$/, "goes"],
-    [/^(login|search|prices|the fix) (?:passes|asks a person)$/, "waits"]],
+  landing: [[/^(?:PushToMain|PushAroundTheHost|LeftMain) (login|search|prices|the fix)/, "goes"], [/^Landed (login|search|prices|the fix)/, "lands"], [/^(?:Refused|StopChecks) (login|search|prices|the fix)/, "stops"],
+    [/^FinishChecks (login|search|prices|the fix), failed/, "stops"], [/^(?:FinishChecks|AskAPerson|SayYes) (login|search|prices|the fix)/, "waits"]],
   shipping: [[/^(Ada|Bob|Cid)'s deploy starts$/, "goes"], [/^(Ada|Bob|Cid)'s deploy waits$/, "waits"], [/^(Ada|Bob|Cid)'s deploy passes$/, "lands"], [/^(Ada|Bob|Cid)'s deploy isn't needed$/, "ends"], [/^(Ada|Bob|Cid)'s deploy (?:is stopped|never starts|fails.*)$/, "stops"],
     [/^(Ada|Bob|Cid)(?:'s commit| goes back).*lands/, "waits"]],
   reuse: [[/^(v\d(?: with a new README)?) (?:runs|lands on main)$/, "goes"], [/^(v\d(?: with a new README)?) waits/, "waits"], [/^(v\d(?: with a new README)?) (?:passes|takes its pass)$/, "ends"], [/^(v\d(?: with a new README)?) (?:fails|is stopped)$/, "stops"],
@@ -146,7 +152,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 h1{font-size:22px;line-height:1.25;margin:0 0 16px}h1.all{margin-top:56px}h2{font-size:17px;margin:0;display:inline}h3{font-size:14px;margin:0 0 10px}h3 small{display:block;color:var(--quiet);font-weight:400;font-size:12px}h3.part{margin:22px 0 8px;color:var(--quiet);font-weight:500}
 p{color:var(--quiet);margin:0 0 12px}article{border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0 0 12px}article.gone h3{color:var(--quiet);text-decoration:line-through}article.gone small{text-decoration:none;display:block}
 section>details{border-top:1px solid var(--line)}section>details>summary{padding:14px 0;cursor:pointer}section>details>summary span{color:var(--quiet);margin-left:10px}details details{padding:1px 0}details details>summary{cursor:pointer;padding:5px 0}details details .scene{margin:4px 0 16px 14px}
-.scene{list-style:none;margin:0;padding:0;overflow-x:auto}.scene li{display:flex;align-items:stretch;min-height:30px}.scene svg{flex:none;margin-right:12px;align-self:flex-start}.scene span{padding:4px 0}.what{flex:1 1 50%;min-width:180px}.then{flex:1 1 50%;min-width:160px;color:var(--quiet)}.then span{padding:0}.scene svg~span{white-space:nowrap}
+.scene{list-style:none;margin:0;padding:0;overflow-x:auto}.scene li{display:flex;align-items:stretch;min-height:30px}.scene svg{flex:none;margin-right:12px;align-self:flex-start}.scene span{padding:4px 0}.what{flex:1 1 50%;min-width:210px}.then{flex:1 1 50%;min-width:160px;color:var(--quiet)}.then span{padding:0}.scene svg~span{white-space:nowrap}
 .does{color:var(--hot-text);font-weight:600}svg path{fill:none;stroke:var(--quiet);stroke-width:2}svg circle{stroke:var(--quiet);stroke-width:2;fill:var(--back)}svg .full{fill:var(--quiet)}svg .hot{stroke:var(--hot)}svg .hot.full{fill:var(--hot)}
 del{display:block;color:var(--quiet)}h3 del{display:inline;font-weight:400}ins{display:block;text-decoration:none;color:var(--hot-text);font-weight:600}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}
 .wide{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{text-align:left;vertical-align:top;padding:7px 14px 7px 0;border-top:1px solid var(--line);font-weight:400}th{color:var(--quiet);font-size:12px;vertical-align:bottom;border:0}td+td{color:var(--quiet);white-space:pre-line}

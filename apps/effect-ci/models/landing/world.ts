@@ -1,11 +1,11 @@
 // The host's REAL landing code (merge-queue.ts, artifacts-push.ts, rebase.ts) in an outside world that is all in
 // memory: Git storage with real hashes and packs, runs, the host's records, push events that come late, twice or in
 // another order, calls that fail, and an Object that dies right after any of them. What an outsider would see is
-// written down as facts, in the words of ../../domain/landing/words.ts. It never asks the host what it believes.
+// written down as the events of ../../domain/landing/landing.ts. It never asks the host what it believes.
 import { createHash } from "node:crypto";
-import { inflateSync } from "node:zlib";
-import { nothing } from "../../domain/landing/words.ts";
-import type { Fact } from "./judge.ts";
+import { deflateSync, inflateSync } from "node:zlib";
+import { AskedForAQueue, CameToMain, ChecksFailed, ChecksPassed, ChecksStarted, Conflicted, Deployed, HeardItLanded, Landed, LeftMain, MainMoved, Pushed, PushedAround, Refused, theStart } from "../../domain/landing/landing.ts";
+import type { Event as Happened } from "./contract.ts";
 
 // Today's code, or another version's: LANDING_SRC is the `src` folder of its checkout.
 const src = process.env.LANDING_SRC ?? "../../src";
@@ -13,6 +13,12 @@ const src = process.env.LANDING_SRC ?? "../../src";
 const real: any = await import(`${src}/artifacts-push.ts`), { BranchQueue }: any = await import(`${src}/merge-queue.ts`);
 /** The host waits a while before it asks again. Nothing here needs that time. */
 globalThis.setTimeout = ((work: (...args: unknown[]) => void, _ms?: number, ...args: unknown[]) => setImmediate(work, ...args)) as never;
+// The same story always goes the same way: the clock stands still, and hashing and compression don't run on another thread.
+Date.now = () => 1_800_000_000_000;
+crypto.subtle.digest = async (_, bytes) => new Uint8Array(createHash("sha1").update(new Uint8Array(bytes as ArrayBuffer)).digest()).buffer;
+globalThis.CompressionStream = class extends TransformStream<BufferSource, Uint8Array<ArrayBuffer>> {
+  constructor() { super({ transform: (bytes, out) => out.enqueue(new Uint8Array(deflateSync(bytes as Uint8Array))) }); }
+};
 /** The host's log. A story that ends wrong is told by the story, not by it. */
 console.info = console.warn = console.error = () => {};
 
@@ -73,35 +79,30 @@ export class Sim {
   /** `empty`: nothing was ever pushed, so there is no main yet. */
   constructor(empty = false, hasQueue = true) {
     this.#hasQueue = hasQueue;
+    if (hasQueue) this.facts.push(new AskedForAQueue());
     if (!empty) {
       // It landed and shipped long ago.
-      const first = this.commit(zero, { "readme": "hello" }, "A"), id = this.idOf(first);
+      const first = this.commit(zero, { "readme": "hello" }, "A");
       this.refs.set(main, first);
       this.kv.set(`landed:main:${first}`, true);
-      this.#checked(first, "it passed");
-      this.fact("Candidate", id, { _tag: "Landed", mainWas: nothing }); this.fact("Main", "main", { _tag: "MainMoved", to: id });
-      this.#ship(first);
+      this.#passed.add(read(this.files(first))); this.#landedSaid.add(first); this.#started.add(first); this.#shipped.add(first); this.#live = read(this.files(first));
       if (real.landedRunId) this.runs.set(real.landedRunId("demo", "main", first), { params: { ref: main, revision: first }, status: "complete" });
     }
     this.#queue = this.#open();
   }
 
-  // ── What an outsider can see happen, in the words of ../../domain/landing/words.ts ──
-  readonly facts: Fact[] = [];
-  fact(aggregate: string, id: string, event: Fact["event"]) { this.facts.push({ aggregate, id, event }); }
-  /** A candidate's name says what it is: `C on B on A`. */
-  idOf(commit: string | undefined): string { return !commit || commit === zero ? nothing : `${this.changeOf(commit)} on ${this.idOf(this.#commitOf(commit)!.parents[0])}`; }
+  // ── What an outsider can see happen ──
+  readonly facts: Happened[] = [];
+  /** What the domain calls a commit: `search on login on the start`. */
+  idOf(commit: string | undefined): string { return !commit || commit === zero || this.changeOf(commit) === "A" ? theStart : `${this.changeOf(commit)} on ${this.idOf(this.#commitOf(commit)!.parents[0])}`; }
   changeOf(commit: string) { return this.#commitOf(commit)!.message.trim(); }
   /** Everything that passed so far, and what is live: a commit that changes nothing of it needs no run. */
   readonly #passed = new Set<string>(); readonly #landedSaid = new Set<string>(); #live = "";
-  #checked(commit: string, found: string) {
+  #checked(commit: string, found: "its checks still run" | "it passed" | "it did not pass") {
     // Once it landed, checking it again changes nothing about how it got there.
     if (this.#landedSaid.has(commit) && this.#hasQueue) return;
     if (found === "it passed") this.#passed.add(read(this.files(commit)));
-    const fact = { _tag: "Checked", change: this.changeOf(commit), onto: this.idOf(this.#commitOf(commit)!.parents[0]), found };
-    this.fact("Candidate", this.idOf(commit), fact);
-    // The same commit may be checked again: whoever hears that it did not pass hears about this time.
-    if (found === "it did not pass") this.fact("Candidate", `${this.idOf(commit)}, that time`, fact);
+    this.facts.push(new (found === "it passed" ? ChecksPassed : found === "it did not pass" ? ChecksFailed : ChecksStarted)({ commit: this.idOf(commit) }));
   }
   readonly #started = new Set<string>(); readonly #shipped = new Set<string>();
   /** Main's own run of it can deploy once it started and the host has written down that the commit landed: that record gives the token. */
@@ -109,7 +110,7 @@ export class Sim {
     if (started) this.#started.add(commit);
     if (this.#shipped.has(commit) || !this.#started.has(commit) || !this.kv.get(`landed:main:${commit}`)) return;
     this.#shipped.add(commit); this.#live = read(this.files(commit));
-    this.fact("Candidate", this.idOf(commit), { _tag: "Shipped" });
+    this.facts.push(new Deployed({ commit: this.idOf(commit) }));
   }
   /** Main's own run of it starts, or its checks end. */
   #mains(commit: string, now: "starts" | "it passed" | "it did not pass") {
@@ -125,29 +126,28 @@ export class Sim {
     const was = before === zero || this.chain(commit).includes(before) ? this.#commitOf(commit)!.parents[0] : before;
     // Without a queue that is when Git put it there: no check began before.
     if (!this.#hasQueue) this.#checked(commit, "its checks still run");
-    this.fact("Candidate", this.idOf(commit), { _tag: "Landed", mainWas: this.idOf(was) });
+    this.facts.push(new Landed({ change: this.changeOf(commit), commit: this.idOf(commit), mainWas: this.idOf(was) }));
   }
   /** Our own three-way merge, not the host's: both sides changed that file since `base`, and not to the same. */
   #conflicts(push: { file: string; text: string; after: string }, onto: string) {
     const base = this.files(this.#commitOf(push.after)!.parents[0] ?? zero)[push.file], theirs = this.files(onto)[push.file];
     return theirs !== base && theirs !== push.text;
   }
-  #landings = 0; #pushed = 0;
-  readonly #came: Array<{ event: { by: string }; push: Sim["pushes"][number]; after: string }> = [];
+    readonly #came: Array<{ at: number; push: Sim["pushes"][number]; after: string }> = [];
   /** Which changes main gained and lost. A commit that carries a change's name and not its content brings nothing. */
   #moved(before: string, after: string) {
     const was = after === zero ? this.chain(before) : before === zero ? [] : this.chain(before), is = after === zero ? [] : this.chain(after);
-    for (const commit of was.filter(commit => !is.includes(commit))) this.fact("Change", this.changeOf(commit), { _tag: "LeftMain" });
+    for (const commit of was.filter(commit => !is.includes(commit))) this.facts.push(new LeftMain({ change: this.changeOf(commit) }));
     for (const commit of is.filter(commit => !was.includes(commit)).reverse()) {
       const push = this.pushes.find(({ name }) => name === this.changeOf(commit)), parent = this.#commitOf(commit)!.parents[0] ?? zero;
       if (!push) continue;
       if (JSON.stringify(Object.entries({ ...this.files(parent), [push.file]: push.text }).sort()) === JSON.stringify(Object.entries(this.files(commit)).sort())) {
-        const event = { _tag: "CameToMain", nth: ++this.#landings, by: "its own push" };
-        this.fact("Change", push.name, event); this.#came.push({ event, push, after });
+        this.#came.push({ at: this.facts.length, push, after });
+        this.facts.push(new CameToMain({ change: push.name, by: "its own push" }));
       }
       // It wrote over somebody's change that it never saw: main has lost that one.
       const lost = this.chain(parent).map(commit => this.pushes.find(({ name }) => name === this.changeOf(commit))).find(other => other?.file === push.file);
-      if (lost && this.#conflicts(push, parent)) this.fact("Change", lost.name, { _tag: "LeftMain" });
+      if (lost && this.#conflicts(push, parent)) this.facts.push(new LeftMain({ change: lost.name }));
     }
   }
   /** Whoever pushed it hears the end: we look for ourselves whether what they hear is so. */
@@ -157,17 +157,18 @@ export class Sim {
     push.told = told;
     // What it was built on comes along with it, as long as that has not landed. Under all of that is what it was checked on.
     const own = this.chain(push.after).map(commit => this.changeOf(commit)), under = (commit: string) => this.chain(commit).find(one => !own.includes(this.changeOf(one)) || this.#landedSaid.has(one));
-    const say = (answer: string, about: string, on?: string) => this.fact("Change", push.name, { _tag: "Heard", answer, about, onTopOf: this.idOf(on) });
+    const no = (why: Refused["why"], about: string, on?: string) => this.facts.push(new Refused({ change: push.name, why, about, onTopOf: this.idOf(on) }));
     if (landed) {
       // Main had the same change already, by another push.
-      if (this.changeOf(landed) !== push.name && !this.chain(landed).some(commit => this.changeOf(commit) === push.name) && this.files(landed)[push.file] === push.text) this.fact("Change", push.name, { _tag: "CameToMain", nth: 0, by: "another push" });
-      say("it landed", this.idOf(landed), under(landed));
-    } else if (runId) { const { revision } = this.runs.get(runId)!.params; say("it did not pass", `${this.idOf(revision)}, that time`, under(revision)); }
+      if (this.changeOf(landed) !== push.name && !this.chain(landed).some(commit => this.changeOf(commit) === push.name) && this.files(landed)[push.file] === push.text) this.facts.push(new CameToMain({ change: push.name, by: "another push" }));
+      this.facts.push(new HeardItLanded({ change: push.name, about: this.idOf(landed), onTopOf: this.idOf(under(landed)) }));
+    } else if (runId) { const { revision } = this.runs.get(runId)!.params; no("its checks failed", this.idOf(revision), under(revision)); }
     else if (error.startsWith("conflicts with")) {
       const onto = [...this.objects].find(([hash, { type }]) => type === "commit" && error.includes(`(${hash.slice(0, 7)})`))![0], id = `${push.name} on ${this.idOf(onto)}`;
-      if (this.pushes.some(each => own.includes(each.name) && this.#conflicts(each, onto))) this.fact("Candidate", id, { _tag: "Checked", change: push.name, onto: this.idOf(onto), found: "it conflicts with main" });
-      say("it conflicts with main", id, onto);
-    } else say(error, this.idOf(this.head));
+      if (this.pushes.some(each => own.includes(each.name) && this.#conflicts(each, onto))) this.facts.push(new Conflicted({ commit: id }));
+      no("it conflicts with main", id, onto);
+      // Any other answer is one that nobody should get: about main itself, whose checks never failed.
+    } else no("its checks failed", this.idOf(this.head));
   }
 
   // ── Git ──
@@ -205,7 +206,7 @@ export class Sim {
   /** Newest first. */
   chain(commit: string): string[] { const all: string[] = []; for (let at: string | undefined = commit; at && at !== zero; at = this.#commitOf(at)?.parents[0]) all.push(at); return all; }
   /** For people: `C`, or `C'` for the host's own rebase of it. */
-  name(commit: string) { return commit === zero ? nothing : `${this.changeOf(commit)}${this.pushes.some(({ after }) => after === commit) || this.changeOf(commit) === "A" ? "" : "'"}`; }
+  name(commit: string) { return commit === zero ? "nothing" : `${this.changeOf(commit)}${this.pushes.some(({ after }) => after === commit) || this.changeOf(commit) === "A" ? "" : "'"}`; }
 
   /** Storage's receive-pack: it stores the pack, then moves one ref when it is still where the caller says. */
   #receive(body: Uint8Array, by: string) {
@@ -233,9 +234,9 @@ export class Sim {
     const before = this.refs.get(ref) ?? zero;
     if (after === zero) this.refs.delete(ref); else this.refs.set(ref, after);
     if (ref !== main) return;
-    this.fact("Main", "main", { _tag: "MainMoved", to: this.idOf(after) });
-    this.#moved(before, after);
     if (by !== "a person" && after !== zero && !this.chain(before).includes(after)) this.#landed(after, before);
+    this.facts.push(new MainMoved({ to: this.idOf(after) }));
+    this.#moved(before, after);
     if (after !== zero) this.events.push({ before, after, by, delivered: 0 });
   }
 
@@ -340,7 +341,7 @@ export class Sim {
     this.pushes.push(push);
     // The Git endpoint refuses a force push to main before the queue hears of it (git-endpoint.ts gate).
     if (before !== zero && !this.chain(after).includes(before)) Object.assign(push, { outcome: { error: "not a fast-forward of main" } });
-    else { this.fact("Change", name, { _tag: "Pushed", nth: ++this.#pushed }); await this.#enqueue(push); }
+    else { this.facts.push(new Pushed({ change: name })); await this.#enqueue(push); }
     return after;
   }
   async #enqueue(push: Sim["pushes"][number]) {
@@ -354,6 +355,7 @@ export class Sim {
   raw(name: string, file: string, text: string) {
     const before = this.head, after = this.commit(before, { [file]: text }, name);
     this.pushes.push({ name, before, after, file, text, kind: "raw", lines: [] });
+    this.facts.push(new PushedAround({ change: name }));
     this.move(main, after, "a person");
   }
   async deliver(index: number) {
@@ -362,12 +364,14 @@ export class Sim {
     const body = { type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: "demo" }, payload: { ref: main, before: event.before, after: event.after } };
     await this.#step(({ environment, workflow, index }) => real.dispatchArtifactsPush(body, environment, workflow, index));
   }
+  /** What a scene says of the checks of a change, by commit, and which ask a person. Otherwise its files say it. */
+  readonly ends = new Map<string, (commit: string) => "passed" | "failed" | "stopped">(); readonly asks = new Set<string>();
   /** A run's checks end. One with a question waits first, until somebody says yes. It speaks before its instance reads complete, as on Cloudflare. */
-  async finish(id: string, passed?: boolean) {
-    const run = this.runs.get(id)!, files = this.files(run.params.revision), queue = run.params.queue;
-    passed ??= passes(files);
-    if (read(files).includes("ask") && queue && !run.asked) { run.asked = true; run.status = "waiting"; return "asks a question, and waits"; }
-    if (queue && this.pushes.some(({ name, text }) => text === "stop me" && name === this.changeOf(run.params.revision))) { this.stop(id); return "is stopped by somebody"; }
+  async finish(id: string) {
+    const run = this.runs.get(id)!, files = this.files(run.params.revision), queue = run.params.queue, commit = this.idOf(run.params.revision);
+    const end = this.ends.get(this.changeOf(run.params.revision))?.(commit) ?? (passes(files) ? "passed" : "failed"), passed = end === "passed";
+    if (queue && !run.asked && (read(files).includes("ask") || commit.split(" on ").some(change => this.asks.has(change)))) { run.asked = true; run.status = "waiting"; return "asks a question, and waits"; }
+    if (end === "stopped") { this.stop(id); return "is stopped by somebody"; }
     run.said = true;
     if (queue) this.#checked(run.params.revision, passed ? "it passed" : "it did not pass"); else if (run.params.ref === main) this.#mains(run.params.revision, passed ? "it passed" : "it did not pass");
     if (passed && queue && this.kv.has(`pending:${run.params.revision}`)) await this.#step(({ environment, workflow, index }) => real.landPendingMerge(environment, index, "demo", run.params.revision, workflow, run.params));
@@ -410,6 +414,6 @@ export class Sim {
       if (!this.undelivered().length && !this.running().length && !this.#closing.length && this.pushes.every(push => !push.id || push.outcome)) break;
     }
     // Whose push brought it, one can tell once everybody has heard: somebody else's, when that one hears that this commit landed, and its own author doesn't.
-    for (const { event, push, after } of this.#came) if (push.outcome && !push.outcome.landed && this.pushes.some(other => other.outcome?.landed === after)) event.by = "another push";
+    for (const { at, push, after } of this.#came) if (push.outcome && !push.outcome.landed && this.pushes.some(other => other.outcome?.landed === after)) this.facts[at] = new CameToMain({ change: push.name, by: "another push" });
   }
 }
