@@ -4,11 +4,15 @@ import { createHash } from "node:crypto";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { BranchState, runSuperseded, supersededExitCode, type BranchEvent } from "../../../../packages/cloudflare/src/branch-supersede.ts";
 import { commitChecks } from "../../src/commit-checks.ts";
+import type { EndDeploy } from "../../domain/shipping/shipping.ts";
 import { landedRunId, queueRef, startLandedRun, type RunIndex } from "../../src/artifacts-push.ts";
 import { plannedSteps } from "../../src/plan.test-support.ts";
 import { answering, Host, run, type Platform } from "../../src/standalone-run.test-support.ts";
 
-export type End = "passes" | "fails" | "loses its answer";
+export type End = typeof EndDeploy.fields.how.Type;
+/** What somebody outside sees of a step: what it does, or what it leaves live. `deploys`: whatever it is called. */
+export type Fact = { readonly by: string; readonly step: string; readonly deploys: boolean } & (
+  | { readonly did: "starts" | "is stopped" } | { readonly did: "ships"; readonly version: string; readonly half: boolean });
 const sha = (text: string) => createHash("sha1").update(text).digest("hex"), namespace = "acme";
 let worlds = 0;
 
@@ -63,8 +67,7 @@ export const world = (main = "main") => {
       return { status: async () => ({ status: said }) };
     },
   };
-  /** What happened, as somebody outside sees it: `Ada deploy starts`. `live`: what each deploy left there. */
-  const happened: string[] = [], live: string[] = [];
+  const happened: Fact[] = [];
   /** Each step that started, by its Container. */
   const started = new Map<string, { readonly step: string; readonly end: (how: End) => void; readonly stop: () => void }>();
   const branches = new Map<string, BranchState>();
@@ -101,24 +104,23 @@ export const world = (main = "main") => {
     onContainer: (name, _method, [, ...given]) => { if (JSON.stringify(given).includes('"CLOUDFLARE_API_TOKEN":')) allowed.add(name); },
     onLaunch: async ({ stepId, command, root, cwd, supersede }, options, name) => {
       const { by, files } = commits.get(supersede?.commit ?? outside.head)!, isDeploy = stepId === outside.deploy;
-      const step = `${by} ${stepId}`, container = `${supersede?.run} ${stepId}`;
+      const step = `${by} ${stepId}`, it = { by, step: stepId, deploys: isDeploy }, container = `${supersede?.run} ${stepId}`;
       let exitCode: number | undefined;
-      const ships = (what: string) => { if (isDeploy) live.push(what); };
+      const ships = (half: boolean) => { if (isDeploy) happened.push({ ...it, did: "ships", version: files.app, half }); };
       const stop = () => {
         if (exitCode !== undefined) return;
-        happened.push(`${step} is stopped`);
-        ships(`half of ${files.app}`);
+        happened.push({ ...it, did: "is stopped" });
+        ships(true);
         exitCode = 137;
       };
       const execute = () => new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve, reject) => {
         const over = (code: number) => { exitCode = code; resolve({ exitCode: code, stdout: "", stderr: "" }); };
         if (isDeploy && !allowed.has(name)) return over(CIInternal.checkExit.own);
-        happened.push(`${step} starts`);
+        happened.push({ ...it, did: "starts" });
         const end = (how: End) => {
           if (exitCode !== undefined) return;
-          if (how === "loses its answer") return reject(Error("Network connection lost."));
-          ships(how === "passes" ? files.app : `half of ${files.app}`);
-          happened.push(`${step} ${how}`);
+          if (how === "its answer gets lost") return reject(Error("Network connection lost."));
+          ships(how !== "passes");
           // It fails with the very code the host gives one that a newer commit replaced.
           over(how === "passes" ? 0 : supersededExitCode);
         };
@@ -143,7 +145,7 @@ export const world = (main = "main") => {
     return commitChecks(id, { status: status.get(id)!, output });
   };
   const runOf = (by: string) => landedRunId(repo, main, idOf(by)), ref = `refs/heads/${main}`;
-  return { repo, repository, ref, idOf, runOf, outside, workflow, index, environment, start, happened, live,
+  return { repo, repository, ref, idOf, runOf, outside, workflow, index, environment, start, happened,
     /** What main's records say of why a step waits. */
     log: async () => (await Promise.all([...branches.values()].map(each => each.timeline()))).flat(),
     commit: (by: string, app: string, readme = "") => { commits.set(idOf(by), { by, files: { app, readme } }); return idOf(by); },

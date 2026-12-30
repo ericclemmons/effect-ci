@@ -52,7 +52,7 @@ const sectionsOf = async (from: string): Promise<Readonly<Record<string, Readonl
       }
     }
     // Their names say it all.
-    const rules = ["rules.ts", "landing.ts"].flatMap(file => existsSync(at(file)) ? [...readFileSync(at(file), "utf8").matchAll(/^ {2,4}"(.+?)": \(/gm)].map(([, name]) => ({ name: name! })) : []);
+    const rules = ["rules.ts", "landing.ts", "shipping.ts"].flatMap(file => existsSync(at(file)) ? [...readFileSync(at(file), "utf8").matchAll(/^ {2,4}"(.+?)": \(/gm)].map(([, name]) => ({ name: name! })) : []);
     if (rules.length) sections.push({ title: "Rules, that hold in every case", entries: rules });
   }
   return found;
@@ -94,8 +94,8 @@ type Mark = "goes" | "waits" | "lands" | "ends" | "stops" | undefined;
 const says: Readonly<Partial<Record<string, ReadonlyArray<readonly [RegExp, Mark]>>>> = {
   landing: [[/^(?:PushToMain|PushAroundTheHost|LeftMain) (login|search|prices|the fix)/, "goes"], [/^Landed (login|search|prices|the fix)/, "lands"], [/^(?:Refused|StopChecks) (login|search|prices|the fix)/, "stops"],
     [/^FinishChecks (login|search|prices|the fix), failed/, "stops"], [/^(?:FinishChecks|AskAPerson|SayYes) (login|search|prices|the fix)/, "waits"]],
-  shipping: [[/^(Ada|Bob|Cid)'s deploy starts$/, "goes"], [/^(Ada|Bob|Cid)'s deploy waits$/, "waits"], [/^(Ada|Bob|Cid)'s deploy passes$/, "lands"], [/^(Ada|Bob|Cid)'s deploy isn't needed$/, "ends"], [/^(Ada|Bob|Cid)'s deploy (?:is stopped|never starts|fails.*)$/, "stops"],
-    [/^(Ada|Bob|Cid)(?:'s commit| goes back).*lands/, "waits"]],
+  shipping: [[/^DeployStarts commit: (Ada|Bob|Cid)$/, "goes"], [/^DeployWaits commit: (Ada|Bob|Cid)$/, "waits"], [/^EndDeploy commit: (Ada|Bob|Cid), how: passes$/, "lands"], [/^DeployIsntNeeded commit: (Ada|Bob|Cid)$/, "ends"],
+    [/^(?:DeployIsStopped|DeployNeverStarts|EndDeploy) commit: (Ada|Bob|Cid)/, "stops"], [/^Land commit: (Ada|Bob|Cid)/, "waits"]],
   reuse: [[/^(v\d(?: with a new README)?) (?:runs|lands on main)$/, "goes"], [/^(v\d(?: with a new README)?) waits/, "waits"], [/^(v\d(?: with a new README)?) (?:passes|takes its pass)$/, "ends"], [/^(v\d(?: with a new README)?) (?:fails|is stopped)$/, "stops"],
     [/ pushes (v\d(?: with a new README)?)$/, "goes"], [/^somebody stops (v\d(?: with a new README)?)$/, "stops"]],
 };
