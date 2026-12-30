@@ -4,8 +4,9 @@ import { mock } from "node:test";
 import { host } from "./host.ts";
 import { everyState, model, say, told, type Command } from "./model.ts";
 
-/** What happens has to come in the same order, but which run shows its end first is by chance. */
-const sorted = (what: string) => { const all = what.split("; "), shows = (one: string) => one.startsWith("ShowsAs"); return [...all.filter((one) => !shows(one)), ...all.filter(shows).sort()].join("; "); };
+/** What a deploy does has to come in the same order. Who waits, or doesn't deploy, and what a run shows, the host's side only notices once nothing moves. */
+const inOrder = /^(?:DeployStarts|DeployIsStopped|IsLive|HalfIsLive) /;
+const sorted = (what: string) => { const all = what.split("; "); return [...all.filter((one) => inOrder.test(one)), ...all.filter((one) => !inOrder.test(one)).sort()].join("; "); };
 /** Undefined, or the story up to where they differ. */
 const differs = async (story: ReadonlyArray<Command>) => {
   const here = host(), there = model(), lines: string[] = [];
