@@ -39,6 +39,7 @@ import { hostRepoName, projectHost } from "./project-host.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { cliVersion } from "./version.ts"
+import { FeedbackUsage, feedbackHint } from "./feedback.ts"
 import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
 import { changedVariables } from "./changed-variables.ts"
@@ -950,6 +951,9 @@ Usage:
   ci reject <commit>.<question>   The same with their no
   ci ssh <check> [-- <command>]  Run a failed check of your last push again, and get into its machine
   ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
+  ci feedback                   How to tell us about a paper cut in effect-ci (for agents and people)
+  ci feedback send --title <title> --actual <what happened> [--dry-run|--yes|--web]
+                                Open a GitHub issue about it, with gh or in the browser
   ci oidc [--worker <name>] [--scopes <list>] -- <deploy command>
   ci                            Show this help and project targets
   ci --version [-v]             Print the running effect-ci version (-v: which install runs)
@@ -1307,6 +1311,7 @@ const approvalDetails = (error: CI.ApprovalError, request: CI.ApprovalRequest) =
 
 const classifyFailure = (error: unknown): CliFailure => {
   if (error instanceof CliFailure) return error
+  if (error instanceof FeedbackUsage) return new CliFailure(error.code, ExitCode.usage, error.message)
   if (error instanceof LocalIsolateUnavailable) return new CliFailure(error.code, ExitCode.providerUnavailable, error.message)
 
   if (error instanceof CI.ApprovalError) {
@@ -1690,9 +1695,11 @@ export const main = async (
         ...(failedPlan ? { workflow: failedPlan.workflowId, ...(run ? runJson(run) : { plan: failedPlan }) } : {}),
         ...(logs.length ? { logs } : {}),
         ...(run && !CIInternal.onHost() ? { more: `ci profile ${run.id} --format=json` } : {}),
+        ...(CIInternal.onHost() ? {} : { feedback: feedbackHint }),
       })
     } else if (!(error instanceof CI.ApprovalError && hostedApprovals.has(error))) {
       console.error(`Error [${failure.code}]: ${failure.message}`)
+      if (!CIInternal.onHost()) console.error(feedbackHint)
     }
 
     if (failure.exitCode !== ExitCode.workflowFailure) return failure.exitCode
@@ -1728,7 +1735,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "approve", "reject", "profile", "doctor", "oidc", "login", "setup", "secrets", "connect", "ssh", "teardown"].includes(command ?? "")) {
+    if (!["push", "merge", "approve", "reject", "profile", "doctor", "oidc", "login", "setup", "secrets", "connect", "ssh", "teardown", "feedback"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1811,6 +1818,13 @@ export const runCli = async (
       await (await import("./connect.ts")).runConnect(args.slice(1), format === "json" ? "json" : "text")
       return
     }
+    if (args[0] === "feedback") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      const agent = "agent" in agentEnvironment ? agentEnvironment.agent?.name : undefined
+      await (await import("./feedback.ts")).runFeedback(args.slice(1), format === "json" ? "json" : "text", agent ? { agent } : {})
+      return
+    }
     if (args[0] === "ssh") {
       await runSsh(args.slice(1), cwd, value => { format = value })
       return
@@ -1871,11 +1885,12 @@ export const runCli = async (
       printJson({ schemaVersion: result ? 2 : 1, ok: false, ...result, error: {
         code: failure.code, message: failure.message,
         ...(failure.details === undefined ? {} : { details: failure.details }),
-      } })
+      }, ...(CIInternal.onHost() ? {} : { feedback: feedbackHint }) })
     } else {
       console.error(`Error [${failure.code}]: ${failure.message}`)
       // A push whose run also waits for a person: how to go on comes last.
       if (Array.isArray(failure.result?.last)) console.error(failure.result.last.join("\n"))
+      if (!CIInternal.onHost()) console.error(feedbackHint)
     }
     process.exitCode = failure.exitCode
   } finally {

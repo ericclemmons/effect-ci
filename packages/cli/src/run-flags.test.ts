@@ -46,7 +46,7 @@ test("run's unknown flags and --env-file fail as usage errors and never reach th
       const { error } = JSON.parse(json.output);
       assert.equal(error.code, "CI_USAGE_ERROR");
       if (typeof message === "string") {
-        assert.equal(text.output, `Error [CI_USAGE_ERROR]: ${message}\n`);
+        assert.equal(text.output, `Error [CI_USAGE_ERROR]: ${message}\neffect-ci in the way, not your code? Tell us: ci feedback\n`);
         assert.equal(error.message, message);
       } else {
         assert.match(error.message, message);
