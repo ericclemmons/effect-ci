@@ -152,7 +152,9 @@ export const outcomeOf = (lines: ReadonlyArray<string>, report: { readonly ok: b
   const url = lines.map(line => /https?:\/\/\S+\/runs\/[^\s):]+/.exec(line)?.[0]).find(Boolean);
   const verdicts = lines.filter(line => /^[✓✗⚡↷]/.test(line));
   const failed = lines.find(line => line.startsWith("✗"));
-  const description = (failed ?? verdicts.at(-1) ?? (report.ok ? "checks passed" : `refused: ${report.reason ?? "no reason given"}`)).slice(0, 140);
+  // The link is the status's own: `✓ feature 1a2b3c4: checks passed`, not the address after it.
+  const description = (failed ?? verdicts.at(-1) ?? (report.ok ? "checks passed" : `refused: ${report.reason ?? "no reason given"}`))
+    .replace(/:?\s*https?:\/\/\S+$/, "").slice(0, 140);
   return { state: !report.ok || failed ? "failure" : "success", description, ...(url ? { url } : {}) };
 };
 
@@ -230,11 +232,13 @@ export const mirrorPush = async (app: GitHubApp, push: GitHubPush, mirror: Mirro
     const answer = await mirror.host(new Request(`${git}/git-receive-pack`, { method: "POST", body, headers: {
       "content-type": "application/x-git-receive-pack-request", "effect-ci-default-branch": push.defaultBranch } }));
     if (!answer.ok || !answer.body) throw Error(`the host refused the push (HTTP ${answer.status})`);
-    let url: string | undefined;
+    let url: string | undefined, running: Promise<void> | undefined;
     const { lines, report } = await readPush(answer, line => {
       const found = /https?:\/\/\S+\/runs\/[^\s):]+/.exec(line)?.[0];
-      if (found && !url) void pending("checks are running", url = found);
+      if (found && !url) running = pending("checks are running", url = found);
     });
+    // GitHub shows the status written last: the result never goes before "running".
+    await running;
     const outcome = outcomeOf(lines, report);
     console.info("[github] push", { repository: push.repository, ref: push.ref, after: push.after, ...outcome });
     await status(outcome);
