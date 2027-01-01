@@ -2,6 +2,7 @@
  * How a run reads in a terminal, as it happens: one shared format for a local `ci run` and a
  * host run streamed back to `effect-ci push`.
  *
+ *   on Node.js 24.20.0 · …       what the commands run on, before the first of them
  *   ▸ test  $ pnpm test          a header per command: the step and the command underneath it
  *     test │ ✓ src/a.test.ts     each output line, live, prefixed with its step
  *   ✓ test  1.6s                 a footer: the result and how long it took
@@ -22,6 +23,8 @@ export type StepRenderStatus = "planned" | "queued" | "running" | "complete" | "
 export interface StepRenderer {
   /** A command starts: its header. */
   readonly command: (stepId: string, command: string, at?: number) => void
+  /** What the next commands run on: Node.js, system, size. */
+  readonly machine: (text: string) => void
   /** A chunk of a command's output, as it arrives. */
   readonly output: (stepId: string, stream: "stdout" | "stderr", text: string) => void
   /** All a step ran came from the tool's own cache: known at its end, just before its footer. */
@@ -123,6 +126,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       // A workflow-body command is its own step, named by the command: say it once.
       emit(stepId, `${paint.orange("▸")} ${paint.bold(stepId)}${command === stepId ? "" : `  ${paint.gray(`$ ${command}`)}`}`)
     },
+    machine: text => options.write(paint.gray(`on ${text}`), "stdout"),
     output: (stepId, stream, text) => {
       const step = state(stepId)
       step.shown = true

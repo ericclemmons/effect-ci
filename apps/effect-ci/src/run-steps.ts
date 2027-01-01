@@ -22,6 +22,8 @@ export interface HostStep {
   readonly rejected?: true;
   /** Failed: the command that looks inside it (ssh.ts). */
   readonly debug?: { readonly command: string };
+  /** What its commands ran on: `Node.js 24.20.0 · Debian 13 x64 · 4 CPUs · 4 GB`, as its own Container said. */
+  readonly machine?: string;
   /** The checks it waited for. */
   readonly needs?: ReadonlyArray<string>;
   /** What it needs that failed. */
@@ -37,6 +39,12 @@ export const installEnd = (output: unknown): number | undefined => {
   const spans = (output as { readonly spans?: ReadonlyArray<{ readonly install?: true; readonly end?: unknown } | null> } | null | undefined)?.spans;
   const end = Array.isArray(spans) ? spans.find(span => span?.install)?.end : undefined;
   return typeof end === "number" ? end : undefined;
+};
+
+/** What a check's commands ran on, from what it did (`machineCall` in packages/ci/src/internal.ts). For people only. */
+export const machineIn = (spans: unknown): string | undefined => {
+  const said = Array.isArray(spans) ? (spans as ReadonlyArray<{ readonly name?: unknown } | null>).flatMap(span => typeof span?.name === "string" && span.name.startsWith("machine: ") ? [span.name.slice(9, 209)] : []) : [];
+  return said[0];
 };
 
 /** The host's own steps: they run in the run's own Container, never a check's. */
@@ -127,6 +135,8 @@ export class RunSteps {
       if (installed !== undefined && step.own !== undefined) step.own = Math.min(timestamp, Math.max(step.own, installed));
       const [, needed] = result === "cancelled" && /^(.+) (?:failed|was cancelled)$/.exec(why ?? "") || [];
       step.status = result === "passed" ? "ran" : result === "reused" || result === "failed" ? result : needed ? "skipped" : "cancelled";
+      const machine = machineIn((value as { readonly spans?: unknown } | undefined)?.spans);
+      if (machine) step.machine = machine;
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
       if (step.status === "reused") Object.assign(step, reusedStep(id, { commit, why }));
       if (rejected) step.rejected = true;

@@ -46,6 +46,8 @@ export interface StepTime {
   readonly notKept?: string
   /** The Vite+ tasks it ran, when Vite+ reused some of them. */
   readonly tasks?: { readonly reused: number; readonly total: number }
+  /** On a host: what its commands ran on. */
+  readonly machine?: string
   /** No step of the project's: the host built its image. No count has it. */
   readonly image?: true
   readonly needs?: ReadonlyArray<string>
@@ -109,9 +111,9 @@ export const neededBy = (run: Pick<EndedRun, "steps">, id: string): ReadonlySet<
 
 const open = (status: StepTime["status"]) => status === "running" || status === "waiting"
 /** The checks of a push, from when the host had the code. One not over yet has its time until `ended`. */
-export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number, ended?: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, needs, waitsFor, why, because, commit, rejected, image }) => {
+export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number, ended?: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, needs, waitsFor, why, because, commit, rejected, image, machine }) => {
   const durationMs = start === undefined ? undefined : Math.max(0, (end ?? (open(status) ? ended : undefined) ?? start) - start), before = start === undefined || own === undefined ? 0 : Math.max(0, own - start - (waitMs ?? 0))
-  return { id, status, ...(image ? { image: true as const } : {}), ...(rejected ? { rejected } : {}), ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}), ...(needs ? { needs } : {}), ...(commit ? { commit } : {}),
+  return { id, status, ...(image ? { image: true as const } : {}), ...(machine ? { machine } : {}), ...(rejected ? { rejected } : {}), ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}), ...(needs ? { needs } : {}), ...(commit ? { commit } : {}),
     ...(waitsFor ? { why: { reason: "waits-for" as const, step: waitsFor } } : why ? { why: { reason: "replaced" as const, name: why } } : because ? { why: because as StepWhy } : {}) }
 })
 
@@ -239,8 +241,8 @@ export const runJson = (run: EndedRun, detail = false) => {
   const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet && !step.checkout && !open(step.status))
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
-  const steps = run.steps.map(({ id, title, status, rejected, startMs, durationMs, checkout, why, tasks, needs, from, commit, thenMs, waitMs, machineMs, image }) => ({
-    id, ...(image ? { image } : {}), ...(title === undefined ? {} : { title }), status, ...(rejected ? { rejected } : {}), ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
+  const steps = run.steps.map(({ id, title, status, rejected, startMs, durationMs, checkout, why, tasks, needs, from, commit, thenMs, waitMs, machineMs, image, machine }) => ({
+    id, ...(machine ? { machine } : {}), ...(image ? { image } : {}), ...(title === undefined ? {} : { title }), status, ...(rejected ? { rejected } : {}), ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
     ...(commit === undefined ? {} : { commit }), ...(checkout ? { checkout } : {}), ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
     ...(image || startMs === undefined || durationMs === undefined || status === "running" || status === "waiting" && run.host ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),

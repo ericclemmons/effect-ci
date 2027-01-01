@@ -23,6 +23,8 @@ export interface StepView {
   readonly why?: string;
   /** The commit whose pass it reuses, when `why` ends with it. */
   readonly commit?: string;
+  /** What its commands ran on. */
+  readonly machine?: string;
   readonly parts: ReadonlyArray<StepPart>;
   /** What a Turborepo or Vite+ step ran inside it. */
   readonly tasks: ReadonlyArray<string>;
@@ -160,7 +162,7 @@ const stepView = (step: HostStep, end: CheckEnd | undefined, until: number, aske
   const error = output && (firstError(output) ?? output.find(line => namesFailure(line)) ?? output.at(-1) ?? "It printed nothing.");
   return { id: step.id, status: step.status, ...(end?.optional ? { optional: true as const } : {}),
     ...(step.start === undefined ? {} : { start: step.start }), ...(step.end === undefined ? {} : { end: step.end }),
-    ...(why ? { why } : {}), ...(step.commit && why?.endsWith("since") ? { commit: step.commit } : {}), parts: partsOf(step, end, until, asked), tasks: tasksOf(end),
+    ...(why ? { why } : {}), ...(step.commit && why?.endsWith("since") ? { commit: step.commit } : {}), ...(step.machine ? { machine: step.machine } : {}), parts: partsOf(step, end, until, asked), tasks: tasksOf(end),
     ...(output ? { output, error: error!, errorAt: lineOf(output, error!) } : {}),
     notes, command: commandOf(step.id, end) };
 };

@@ -888,6 +888,18 @@ test("git push of a run that already ended before the push followed it still pri
   assert.ok(progress.slice(0, passed).some(line => line.endsWith("MergeQueue into main")), progress.join("\n"));
 });
 
+test("a push says what its checks ran on, passed or failed, and again only where it is another machine", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  const one = "Node.js 24.20.0 · Debian 13 x64 · 4 CPUs · 4 GB", two = one.replace("24.20.0", "22.19.0");
+  const body = [["lint", "passed", one], ["types", "passed", one], ["test", "failed", two]].map(([check, result, machine], at) => `${JSON.stringify({ eventId: at + 1, type: "step_completed",
+    stepName: `${checkEndStep(check!)}-1`, output: { check, result, spans: [{ name: `${CIInternal.machineCall}${machine}`, where: "exec", start: 1, end: 2 }] } })}\n`).join("");
+  setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
+  const { progress } = await push("refs/heads/feature", zero, broken);
+  assert.deepEqual(progress.map(line => line.replace(/^effect-ci: /, "")).filter(line => /^([✓×] (lint|types|test)\b| {2}on )/u.test(line)),
+    ["✓ lint: ran", `  on ${one}`, "✓ types: ran", "× test: failed", `  on ${two}`]);
+});
+
 test("a push says how each check ended, once, and a failed run names every check that failed it", async t => {
   const { push, setEvents, restore } = host();
   t.after(restore);
