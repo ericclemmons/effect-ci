@@ -1,4 +1,4 @@
-import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { DurableObject, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import type * as CI from "@effect-ci/ci";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -28,6 +28,8 @@ import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, run
 import { landingSettings, type LandingSettings } from "./landing-settings.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute } from "./event-ingest.ts";
+import * as GitHubMirror from "./github-mirror.ts";
+import { githubAppOf, githubWebhookPath, readWebhook } from "./github-mirror.ts";
 
 import { handedSecrets, hostSecrets, slackToken } from "./host-secrets.ts";
 import { SshAsk, sshKey, sshOf, sshRunId, sshStep, type SshStarted } from "./ssh.ts";
@@ -66,6 +68,8 @@ const ci = GitHubCloudflare.worker({
 type Environment = GitHubCloudflare.WorkerEnvironment & OperatorEnvironment & ArtifactsEnvironment & ReceiptEnvironment & DeployCredentialsEnvironment & {
   /** Signs `POST /events/<repo>` (event-ingest.ts). Unset: the host takes no events. */
   readonly EFFECT_CI_EVENTS_SECRET?: string;
+  /** The host's own GitHub App, which `ci connect github` made and wrote (github-mirror.ts). Unset: no GitHub. */
+  readonly EFFECT_CI_GITHUB_APP?: string;
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
@@ -256,6 +260,63 @@ const againHost = (environment: Environment, context: ExecutionContext): Paramet
   queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch),
 });
 
+/** The host's Git endpoint (git-endpoint.ts), for a request whose sign-in was checked, or that the host makes itself
+ * (a GitHub push it copies, github-mirror.ts). */
+const hostGit = async (request: Request, environment: Environment, context: ExecutionContext, calls = new Cloudflare.SpanLog()): Promise<Response> => {
+  const received = Date.now();
+    if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+    const origin = new URL(request.url).origin;
+    return gitEndpoint(request, {
+      calls: { time: calls.time.bind(calls), log: (request, more) => {
+        const made = { received, answered: Date.now(), calls: calls.take() };
+        console.info("[phase] push calls", { request, ...more, ms: made.answered - received, calls: callLines(made.calls, received) });
+        return made;
+      } },
+      environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
+      workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
+      index: runIndex(context.exports),
+      runUrl: id => `${origin}/runs/${id}`,
+      waiting: async (repo, branch, id) => {
+        const repository = await artifactsRemote(environment.ARTIFACTS!, repo), namespace = (context.exports as unknown as { readonly Branch: DurableObjectNamespace }).Branch;
+        return repository ? Cloudflare.branchCoordinator(namespace, repository, branch).waiting(id) : [];
+      },
+      answered: answered(environment, context.exports, calls, work => context.waitUntil(work)),
+      setupImage: repo => setupImage(environment, context.exports, repo),
+      prepare: (repo, repository, landing) => Promise.all([
+        calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
+        landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
+      protects: async (repo, defaultBranch) => landingOf(environment, context.exports, repo, defaultBranch),
+      queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
+      events: (id, cursor) => {
+        // The host's own event stream, under a one-request API token (as operatorRemote does).
+        const internal = crypto.randomUUID();
+        const target = new URL(`/runs/${id}/events`, origin);
+        if (cursor !== undefined) target.searchParams.set("cursor", String(cursor));
+        return ci.fetch(new Request(target, { headers: { authorization: `Bearer ${internal}` } }), { ...environment, EFFECT_CI_API_TOKEN: internal }, context);
+      },
+    });
+};
+
+/** One GitHub repository's branch (github-mirror.ts): copies its newest push, one at a time. The webhook answers GitHub at
+ * once; the copy and the run it starts take as long as they take, in the alarm. */
+export class GitHubPush extends DurableObject<Environment> {
+  async take(push: GitHubMirror.GitHubPush, origin: string): Promise<void> {
+    await this.ctx.storage.put("next", { push, origin });
+    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now());
+  }
+  override async alarm(): Promise<void> {
+    const next = await this.ctx.storage.get<{ push: GitHubMirror.GitHubPush; origin: string }>("next");
+    if (!next) return;
+    await this.ctx.storage.delete("next");
+    const app = GitHubMirror.githubAppOf(this.env.EFFECT_CI_GITHUB_APP);
+    if (app) await GitHubMirror.mirrorPush(app, next.push, { origin: next.origin, host: request => hostGit(request, this.env, {
+      // What the Git endpoint uses of a request's context, from this Object's own.
+      waitUntil: (work: Promise<unknown>) => this.ctx.waitUntil(work), exports: this.ctx.exports, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext) });
+    // A newer push came while this one ran: copy it too. An older one is in it, or was replaced on GitHub.
+    if (await this.ctx.storage.get("next")) await this.ctx.storage.setAlarm(Date.now());
+  }
+}
+
 async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
   {
     const path = new URL(request.url).pathname;
@@ -263,42 +324,29 @@ async function route(request: Request, environment: Environment, context: Execut
     // The host is the Git remote (git-endpoint.ts). Access skips /git/*, so plain
     // git reaches here; the host verifies the sign-in itself (git-auth.ts).
     if (isGitRoute(path)) {
-      const received = Date.now(), calls = new Cloudflare.SpanLog();
+      const calls = new Cloudflare.SpanLog();
       const signIn = access ? undefined : await calls.time("worker", "verifyGitSignIn", () => verifyGitSignIn(request, environment));
       if (signIn && !signIn.ok)
         return new Response(`effect-ci: sign in to ${new URL(request.url).origin} (${signIn.reason}). Run: effect-ci login ${new URL(request.url).origin}\n`,
           { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
-      if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
+      return hostGit(request, environment, context, calls);
+    }
+    // A push to a GitHub repository connected with `ci connect github` (github-mirror.ts). Access skips /events/*: the
+    // host checks GitHub's signature, answers at once, and copies the commit in its GitHubPush Object.
+    if (path === githubWebhookPath) {
+      if (request.method !== "POST") return new Response("POST a GitHub webhook\n", { status: 405 });
+      const result = await readWebhook(request, githubAppOf(environment.EFFECT_CI_GITHUB_APP));
+      console.info("[github] webhook", result.status === "push" ? { repository: result.push.repository, ref: result.push.ref, after: result.push.after } : result);
+      if (result.status !== "push") return Response.json(result, { status: result.status === "rejected" ? result.code : 202 });
       const origin = new URL(request.url).origin;
-      return gitEndpoint(request, {
-        calls: { time: calls.time.bind(calls), log: (request, more) => {
-          const made = { received, answered: Date.now(), calls: calls.take() };
-          console.info("[phase] push calls", { request, ...more, ms: made.answered - received, calls: callLines(made.calls, received) });
-          return made;
-        } },
-        environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
-        workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
-        index: runIndex(context.exports),
-        runUrl: id => `${origin}/runs/${id}`,
-        waiting: async (repo, branch, id) => {
-          const repository = await artifactsRemote(environment.ARTIFACTS!, repo), namespace = (context.exports as unknown as { readonly Branch: DurableObjectNamespace }).Branch;
-          return repository ? Cloudflare.branchCoordinator(namespace, repository, branch).waiting(id) : [];
-        },
-        answered: answered(environment, context.exports, calls, work => context.waitUntil(work)),
-        setupImage: repo => setupImage(environment, context.exports, repo),
-        prepare: (repo, repository, landing) => Promise.all([
-          calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
-          landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
-        protects: async (repo, defaultBranch) => landingOf(environment, context.exports, repo, defaultBranch),
-        queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
-        events: (id, cursor) => {
-          // The host's own event stream, under a one-request API token (as operatorRemote does).
-          const internal = crypto.randomUUID();
-          const target = new URL(`/runs/${id}/events`, origin);
-          if (cursor !== undefined) target.searchParams.set("cursor", String(cursor));
-          return ci.fetch(new Request(target, { headers: { authorization: `Bearer ${internal}` } }), { ...environment, EFFECT_CI_API_TOKEN: internal }, context);
-        },
-      });
+      await (context.exports as unknown as { GitHubPush: DurableObjectNamespace<GitHubPush> }).GitHubPush
+        .getByName(`${result.push.repository} ${result.push.ref}`).take(result.push, origin);
+      return Response.json({ status: "accepted", repository: result.push.repository, ref: result.push.ref }, { status: 202 });
+    }
+    if (path === "/github/install" && access) {
+      const app = githubAppOf(environment.EFFECT_CI_GITHUB_APP);
+      return app ? Response.redirect(`https://github.com/apps/${app.slug}/installations/new`, 302)
+        : new Response("This host has no GitHub App yet. Run: ci connect github\n", { status: 404 });
     }
     // Events that are not pushes (event-ingest.ts). Access skips /events/*, as it does /git/*:
     // providers can't sign in, so the host verifies each event's signature itself.

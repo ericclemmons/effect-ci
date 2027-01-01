@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -58,8 +59,9 @@ test(
               mainModule: "index.js",
               modules: { "index.js": { type: "esm", contents: code } },
             },
-            exports: { EffectCIWorkflow: { type: "workflow", name: "acme-self-host-workflow" } },
+            exports: { EffectCIWorkflow: { type: "workflow", name: "acme-self-host-workflow" }, GitHubPush: { type: "durable-object", storage: "sqlite" } },
             env: {
+              EFFECT_CI_GITHUB_APP: { type: "text", value: JSON.stringify({ id: 1, slug: "effect-ci-acme", privateKey: "unused", webhookSecret: "github-hook-secret" }) },
               GITHUB_APP_ID: { type: "text", value: "1234" },
               GITHUB_WEBHOOK_SECRET: { type: "text", value: "fixture-webhook-secret" },
               EFFECT_CI_API_TOKEN: { type: "text", value: "fixture-private-api-token" },
@@ -141,6 +143,19 @@ test(
       // Each commit's checks: signed in, with full hashes.
       assert.equal((await request("/api/checks?repo=app&commits=" + "a".repeat(40))).status, 401);
       assert.equal((await request("/api/checks?repo=app&commits=main", authenticated)).status, 400);
+      // A repository connected with `ci connect github`: GitHub can't sign in, so the host checks its signature itself.
+      const signed = async (event: string, payload: object) => {
+        const body = JSON.stringify(payload), key = createHmac("sha256", "github-hook-secret").update(body).digest("hex");
+        return request("/events/github/webhook", { method: "POST", body, headers: { "x-github-event": event, "x-github-delivery": "d-1", "x-hub-signature-256": `sha256=${key}` } });
+      };
+      assert.equal((await request("/events/github/webhook", { method: "POST", body: "{}", headers: { "x-github-event": "ping" } })).status, 401);
+      assert.deepEqual(await (await signed("ping", { zen: "hi" })).json(), { status: "ignored", reason: "pong" });
+      const push = { ref: "refs/heads/feature", after: "b".repeat(40), installation: { id: 7 },
+        repository: { full_name: "ada/app", name: "app", clone_url: "https://github.com/ada/app.git", default_branch: "main" } };
+      assert.equal((await (await signed("push", { ...push, ref: "refs/tags/v1" })).json() as { reason: string }).reason, "refs/tags/v1 is not a branch");
+      const accepted = await signed("push", push);
+      assert.equal(accepted.status, 202);
+      assert.deepEqual(await accepted.json(), { status: "accepted", repository: "ada/app", ref: "refs/heads/feature" });
       // No GitHub App, OIDC enrollment or deploy-token broker on a standalone host.
       for (const path of ["/webhooks/github", "/api/oidc/repositories", "/oidc/repositories", "/token"])
         assert.equal((await request(path, { ...authenticated, method: "POST", body: "{}" })).status, 404, path);

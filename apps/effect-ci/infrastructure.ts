@@ -374,6 +374,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       Branch: Cloudflare.DurableObject("Branch", { storage: "sqlite" }),
       // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
       GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
+      // One per connected GitHub repository and branch (`ci connect github`): copies its pushes into the host (github-mirror.ts).
+      GitHubPush: Cloudflare.DurableObject("GitHubPush", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
       // Vite+ task results (task-cache.ts) and what builds wrote. Every object expires a day after upload.
       ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
