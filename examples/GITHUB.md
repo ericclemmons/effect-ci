@@ -7,6 +7,7 @@ keep GitHub in the loop, choose the integration you need:
 | --- | --- |
 | Keep GitHub Actions; run the same authored workflow | [npm](./node-npm) or [pnpm](./node-pnpm), with comparison YAML beside the workflow. |
 | Run checks on Cloudflare from your own GitHub App | [GitHub CI on Cloudflare](./github-cloudflare-ci). The App receives events and reports checks. |
+| Push to GitHub, run on your host, no workflow file | `ci connect github`: your host's own GitHub App copies each push in; the commit shows "Effect CI". [Below](#connect-github). |
 | Run checks on your host without the GitHub App | [GitHub Actions bridge](./github-actions-bridge): the job runs `effect-ci push` and fails when a check fails. |
 | Keep deployment tools; remove a stored Cloudflare token | [cf OIDC](./oidc-cf). |
 | Approve a safe diff | [Safe-change approval](./small-change). |
@@ -27,6 +28,27 @@ effect-ci push
 
 Local users need an authorized Access session. The host runs the pushed commit,
 not uncommitted local edits. [Host setup](../apps/effect-ci/SELF-HOST.md), or run `effect-ci setup`.
+
+## Connect GitHub
+
+```sh
+$ ci connect github
+Your browser makes effect-ci-app's GitHub App. If it didn't open: http://127.0.0.1:53124/
+✓ Made https://github.com/apps/effect-ci-app, and stored it on effect-ci-app
+Pick the repositories in your browser…
+✓ Connected ada/app to https://effect-ci-app.ada.workers.dev
+Push to GitHub as usual: each push runs on effect-ci-app, and its result shows on the commit as "Effect CI".
+```
+
+| | What happens |
+| --- | --- |
+| `git push origin feature` | GitHub tells the host; the host copies the commit into its repository of the same name and runs it, as `ci push` would. |
+| On GitHub | The commit's "Effect CI" status: pending with a link to the run, then ✓ or ✗ with the host's own line, such as `✗ feature 1a2b3c4: checks failed: lint`. |
+| `main` on GitHub moves to a red commit | The host's `main` stays where it was, and the status says why. |
+
+Each host has its own App: GitHub gives an App one webhook address. Its key goes from GitHub to `ci` to the host's Worker
+secret `EFFECT_CI_GITHUB_APP`, and nowhere else. The App can read code and write commit statuses, nothing more; each push gets
+a token for its one repository. More repositories later: `ci connect github` again.
 
 ## Deployment credentials only
 

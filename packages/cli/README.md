@@ -776,6 +776,7 @@ agent split one long command into seven steps that run at the same time.
 | `ci secrets` | List the secrets on your host and where each may go, never a value ([secrets](../../apps/effect-ci/SELF-HOST.md#secrets)). |
 | `ci secrets set <NAME> --host <host>` | Set or replace a secret. It asks for the value without showing it, or reads it from stdin: `< token.txt`. `--host` is where it may go, such as `api.example.com`; repeat it for more. |
 | `ci secrets remove <NAME>` | Delete a secret. |
+| `ci connect github [--org <org>]` | Connect GitHub repositories to your host: each push to them runs there, and its result shows on the commit as "Effect CI", linked to the run. The first time, your browser makes the host's own private GitHub App in one click (`--org` makes it in an organization you own); then you pick repositories. After that it opens the picker ([GitHub](../../examples/GITHUB.md)). |
 | `ci teardown [--name <host>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. A host with other projects on it needs `--name`. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
 | `ci --env-file <path> push\|merge\|approve\|reject\|profile\|ssh\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
