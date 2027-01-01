@@ -58,7 +58,7 @@ test("a handler that fails says so under its heading, and the others still show;
   const plan = project(t, `CI.on({ Push: ({ branch }) => { if (branch !== "main") throw Error("no such branch"); return lint }, MergeQueue: test })`), broken = plan(["--format=text"])
   assert.deepEqual([broken.status, steps(broken.stdout)], [1, ["▸ Push to main", "○ lint", "▸ Push to another branch", "  Error [CI_WORKFLOW_FAILED]: no such branch", "▸ Merge queue", "○ test"]])
   const never = project(t, `CI.on(["Push", "MergeQueue"], () => { throw Error("never plans") })`)(["--format=text"])
-  assert.deepEqual([never.status, never.stdout, never.stderr], [1, "", "Error [CI_WORKFLOW_FAILED]: never plans\n"], "an error of every event is said once")
+  assert.deepEqual([never.status, never.stdout, never.stderr], [1, "", "Error [CI_WORKFLOW_FAILED]: never plans\neffect-ci in the way, not your code? Tell us: ci feedback\n"], "an error of every event is said once")
   const json = plan(["--format=json"])
   assert.equal(json.status, 1)
   assert.equal(JSON.parse(json.stdout).ok, false)
