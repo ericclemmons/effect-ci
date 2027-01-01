@@ -50,6 +50,11 @@ test("ci run streams a header per command, prefixed live output and a footer wit
     const { lines, code } = await timedRun(root)
     const text = lines.map(line => line.text)
     assert.equal(code, 0, text.join("\n"))
+    // What they run on comes first, once: the Node.js a command finds, not the CLI's own.
+    const on = text.filter(line => line.startsWith("on "))
+    assert.equal(on.length, 1, text.join("\n"))
+    assert.match(on[0]!, /^on Node\.js \d+\.\d+\.\d+ · \S.* (arm64|x64) · \d+ CPUs? · \d+ GB$/)
+    assert.ok(text.indexOf(on[0]!) < text.findIndex(line => line.startsWith("▸ ")), text.join("\n"))
     // The check and the command underneath it.
     assert.ok(text.includes("▸ test  $ node slow.mjs"), text.join("\n"))
     assert.ok(text.includes("▸ build  $ node -e \"console.log('built')\""), text.join("\n"))

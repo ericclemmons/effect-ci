@@ -47,7 +47,7 @@ export { contextSources, imageInputs } from "./image-inputs.ts"
 export { turboGoals, turboProject, type TurboGoals, type TurboManifest } from "./turbo-graph.ts"
 export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
-export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
+export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed, stepEnvironment } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 export { givenSteps, startsBody } from "./given-services.ts"
 
@@ -484,6 +484,11 @@ export const placeholderNotes = (printed: string): ReadonlyArray<string> =>
 
 /** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
 export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
+
+/** What the commands run on, asked before the first one that really runs in `cwd`. Unset: nobody says it (a Worker, which runs none itself). */
+export const MachineProfile = Context.Reference<((cwd: string) => Promise<string>) | undefined>("@effect-ci/MachineProfile", { defaultValue: () => undefined })
+/** The call that carries it to whoever reads a run's calls: a host's push, its run page and `ci profile`. */
+export const machineCall = "machine: "
 
 /** In a Container that started from its host's fallback image, not the one the host chose: nothing it
  * runs may be reused as if it ran there. */

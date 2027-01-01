@@ -41,7 +41,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, LimitAroundStep, lockfileNames, matchesCondition, OwnLookup, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, containerMemoryName, undoVariable, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
+  memoryMib, containerMemoryName, undoVariable, MachineProfile, machineCall, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -3194,6 +3194,18 @@ const makeRuntime = (
   render?: StepRenderer,
 ) =>
   Effect.gen(function* () {
+    const profile = yield* MachineProfile, profiles = new Map<string, Promise<string>>()
+    let machine: string | undefined
+    /** Before a command runs: what it runs on, where that isn't said yet. Another folder may have another Node.js. */
+    const sayMachine = (cwd: string) => profile === undefined || mode === "plan" ? Effect.void : Effect.promise(async () => {
+      const began = Date.now(), asked = profiles.get(cwd) ?? profile(cwd)
+      profiles.set(cwd, asked)
+      const found = await asked.catch(() => undefined)
+      if (found === undefined || found === machine) return
+      machine = found
+      recordCall(`${machineCall}${found}`, began)
+      render?.machine(found)
+    })
     const definitions = new Map<string, StepDefinition>()
     const bufferedEvents = new Map<string, Array<RuntimeEvent>>()
     const emitOutsideBody = emitEvent
@@ -4048,6 +4060,7 @@ const makeRuntime = (
 
         return started.pipe(
           Effect.andThen(verified),
+          Effect.tap(isVerified => isVerified || execOptions?.diagnostic ? Effect.void : sayMachine(workspace.cwd)),
           Effect.flatMap((isVerified) => {
             if (isVerified) {
               node.verifiedCommands++
@@ -4143,7 +4156,8 @@ const makeRuntime = (
       shared: {
         run: (workspace, command, shown, onOutput) => Effect.suspend(() => {
           const began = Date.now()
-          return commandExecutor.execute({ command, shown, commandIndex: 1, options: {}, stepId: "$workflow", workflowId, workspace, onOutput: (_, text) => onOutput(text) }).pipe(
+          return sayMachine(workspace.cwd).pipe(
+            Effect.andThen(commandExecutor.execute({ command, shown, commandIndex: 1, options: {}, stepId: "$workflow", workflowId, workspace, onOutput: (_, text) => onOutput(text) })),
             Effect.ensuring(Effect.sync(() => recordCall(`$ ${scrubSecrets(shown)}`, began))))
         }),
         started: (stepId, command, at) => Effect.suspend(() => {

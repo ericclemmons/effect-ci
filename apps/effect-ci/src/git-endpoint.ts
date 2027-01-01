@@ -21,7 +21,7 @@ import type { LandingSettings } from "./landing-settings.ts";
 import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
-import { RunSteps, whyRan } from "./run-steps.ts";
+import { machineIn, RunSteps, whyRan } from "./run-steps.ts";
 import { imageProgress } from "./image-build.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
@@ -703,6 +703,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   const failures = new Set<string>();
   /** The ones that said why, so the run's own error (the first of them) adds nothing. */
   const explained = new Set<string>();
+  /** The machine the last check that said so had. */
+  let on: string | undefined;
   /** What broke first in each: said again at the end, as an agent often reads only a push's last lines. */
   const first = new Map<string, string>();
   const failedLines = () => [...first].slice(0, 10).map(([check, line]) => `  ${check}: ${line}`);
@@ -783,6 +785,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
           const broke = end.optional ? undefined : firstError(end.failure?.lines ?? []);
           if (broke) first.set(end.check, broke);
           for (const text of checkEndLines(end)) progress(text);
+          // Most checks of a push have the same machine: said where it is another one.
+          const machine = machineIn(end.spans);
+          if (machine && machine !== on) progress(`  on ${on = machine}`);
           continue;
         }
         // How a run failed comes at its end, unless its checks said it.

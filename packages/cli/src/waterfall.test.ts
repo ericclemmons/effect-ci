@@ -131,6 +131,16 @@ test("checks reused because only the commit id changed: from which commit, in th
   assert.deepEqual(runJson(answered).run, { where: "host", earlier: true, commit, why: "only the commit id changed" })
 })
 
+test("a push's waterfall says what its checks ran on, and this computer's Node.js only where it is another one", () => {
+  const machine = "Node.js 24.20.0 · Debian 13 x64 · 4 CPUs · 4 GB", other = "Node.js 22.19.0 · Debian 13 x64 · 2 CPUs · 8 GB"
+  const run = (...machines: string[]) => ({ ok: true, totalMs: 10_000, host: { url: "https://host.example/runs/1" },
+    steps: hostSteps(machines.map((machine, at) => ({ id: `step${at}`, status: "ran" as const, start: 700, own: 1500, end: 3000, machine })), 0) })
+  const on = (text: string) => text.split("\n").filter(line => /^ {2}(on|here) /.test(line))
+  assert.deepEqual(on(renderWaterfall(run(machine, machine), { hereNode: "24.20.0" })), [`  on ${machine}`])
+  assert.deepEqual(on(renderWaterfall(run(machine, other), { hereNode: "26.15.1" })), [`  on ${machine}: step0`, `  on ${other}: step1`, "  here it is Node.js 26.15.1"])
+  assert.equal(runJson({ ...run(machine), calls: [] }).steps?.[0]?.machine, machine)
+})
+
 test("a push's waterfall: two totals, each check lighter until its own command began, and why it ran", () => {
   const steps = hostSteps([{ id: "lint", status: "reused" },
     { id: "test", status: "ran", start: 700, own: 3700, end: 9700, because: { reason: "inputs-changed", files: ["src/a.ts"] } },

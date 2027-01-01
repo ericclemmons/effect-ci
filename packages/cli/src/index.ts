@@ -2,6 +2,7 @@ import { homedir } from "node:os"
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { followRun, hostSteps, localRuns, localTimeline, neededBy, runJson, stepNamed, type EndedRun, type RunRecord } from "./run-record.ts"
+import { machineProfile, nodeIn } from "./machine-profile.ts"
 import { renderWaterfall, whyLines, whyText } from "./waterfall.ts"
 import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote, type PushResult } from "./push.ts"
 import type { RunEvent, Timeline } from "./profile.ts"
@@ -318,7 +319,7 @@ const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "
   const ok = result.status === 0 && !failed && !superseded, run = await pushedRun(result, ok, Date.now() - began, superseded !== undefined)
   // One that never reached a run is only Git's answer.
   // An answer's push only follows a run that others started: their waterfall isn't its own.
-  if (format === "text" && run.id && !answer) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+  if (format === "text" && run.id && !answer) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns, hereNode: run.steps.some(step => step.machine) ? await nodeIn(root) : undefined })}`)
   const last = result.checks?.last
   /** How the run ended, in the host's words: none while it waits for another answer. */
   const verdict = answer && verdictOf(result)
@@ -1600,7 +1601,7 @@ export const main = async (
             : configured.output && !event
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.Brought, brought), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.MachineProfile, machineProfile), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.Brought, brought), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       try {
         if (!every.length) {
           const done = await once()

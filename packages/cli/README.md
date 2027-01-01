@@ -32,11 +32,13 @@ Run commands:
 ```
 
 Run the checks you want. Effect CI installs once, then runs them side by side.
-Each command gets a header, each output line names its step as it arrives, and
-each step ends with its result and time (trimmed here):
+The first line says what the commands run on. Each command gets a header, each
+output line names its step as it arrives, and each step ends with its result and
+time (trimmed here). `ci push` says it of your host's machine too:
 
 ```console
 $ ci run lint build
+on Node.js 24.20.0 · macOS arm64 · 10 CPUs · 16 GB
 ▸ install  $ pnpm install --frozen-lockfile
   install │ Lockfile is up to date, resolution step is skipped
 ✓ install

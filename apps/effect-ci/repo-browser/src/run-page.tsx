@@ -68,6 +68,7 @@ function Step({ step, from, total, until, repo, open, toggle }: { step: StepView
       )}
       {open && (
         <div className="run-inside">
+          {step.machine && <p className="run-mute">on {step.machine}</p>}
           {step.parts.map((part, index) => (
             <div key={index} className="run-row">
               <span className="run-name">{part.code ? <code>{part.name}</code> : part.name}</span>

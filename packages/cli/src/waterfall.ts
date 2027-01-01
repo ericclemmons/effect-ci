@@ -45,7 +45,7 @@ const nameOf = (step: StepTime) => step.title ?? step.id
 const most = 12, widest = 80
 
 /** The end of a run in a terminal: what took how long, and which was longest. A row per step that ran; the bar says when. */
-export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" | "host">, { colour = false, columns = widest } = {}): string => {
+export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" | "host">, { colour = false, columns = widest, hereNode }: { readonly colour?: boolean; readonly columns?: number | undefined; /** The Node.js this folder has on this computer. */ readonly hereNode?: string | undefined } = {}): string => {
   const width = Math.min(widest, Math.max(40, columns))
   const paint = (code: string, text: string) => colour && text ? `\x1b[${code}m${text}\x1b[39m` : text
   const orange = (text: string) => paint("38;5;208", text), grey = (text: string) => paint("90", text)
@@ -103,5 +103,9 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   if (folded.length) lines.push(grey(`  ${folded.length} others  under ${seconds(Math.ceil(Math.max(...folded.map(step => step.durationMs ?? 0)) / 100) * 100)} each`))
   if (idle.length) lines.push(grey(cut(`  – ${idle.map(step => `${nameOf(step)}${step.why ? ` ${whyText(step.why)}` : ""}`).join(", ")}`, width)))
   const lighter = rows.some(step => step.waitMs || step.machineMs) ? [grey("  ░ before its command: its Container, the checkout and the install")] : []
-  return [...lines, ...lighter, "", host?.url, grey("ci profile · every call")].filter(line => line !== undefined).join("\n")
+  // What each step ran on, where a host ran it, and this computer's own Node.js where that is another one.
+  const machines = [...new Set(rows.flatMap(step => step.machine ?? []))]
+  const on = machines.map(machine => grey(`  on ${machine}${machines.length > 1 ? `: ${cut(rows.filter(step => step.machine === machine).map(nameOf).join(", "), 30)}` : ""}`))
+  if (hereNode && machines.some(machine => !machine.startsWith(`Node.js ${hereNode} `) && machine.startsWith("Node.js "))) on.push(grey(`  here it is Node.js ${hereNode}`))
+  return [...lines, ...lighter, ...on, "", host?.url, grey("ci profile · every call")].filter(line => line !== undefined).join("\n")
 }
